@@ -554,6 +554,32 @@ pub fn art_assets(app: AppHandle, id: String, sgdb_id: u32) {
     });
 }
 
+/// Imagen elegida del disco: se copia al arte del juego para que no dependa de
+/// la ruta original y se comprueba que de verdad sea una imagen.
+pub fn art_file(app: AppHandle, id: String, slot: String, chosen: String) {
+    let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
+    let service = app.state::<Service>();
+    let source = prefix::expand(&chosen);
+    if !source.is_file() {
+        service.toast("Ese archivo no existe".into());
+        return;
+    }
+    let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::manual_file(slot, &source));
+    let folder = target.parent().map(|folder| folder.to_path_buf());
+    let copied = folder
+        .map(|folder| std::fs::create_dir_all(folder).is_ok())
+        .unwrap_or(false)
+        && std::fs::copy(&source, &target).is_ok();
+    // Una imagen corrupta no debe dejar un archivo basura en el arte del juego.
+    if !copied || image::image_dimensions(&target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        service.toast("Esa imagen no se puede leer".into());
+        return;
+    }
+    set_art(&service, &id, slot, &target);
+    service.toast("Arte actualizado".into());
+}
+
 /// Descarga la imagen elegida y la coloca en su hueco del juego.
 pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
     let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
@@ -567,25 +593,28 @@ pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
             return;
         }
         let service = app.state::<Service>();
-        let mut previous = None;
-        {
-            let mut lib = service.library.lock().unwrap();
-            if let Some(stored) = lib.get_mut(&id) {
-                previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.clone());
-            }
-            lib.save();
-        }
-        // El arte anterior de ese hueco ya no lo usa nadie.
-        if let Some(previous) = previous.filter(|path| path != &target) {
-            if previous.parent() == target.parent() {
-                let _ = std::fs::remove_file(previous);
-            }
-        }
-        // El fondo cacheado era del arte anterior.
-        backdrop::invalidate(&id);
-        service.emit_library();
+        set_art(&service, &id, slot, &target);
         service.toast("Arte actualizado".into());
     });
+}
+
+/// Guarda la imagen en su hueco y limpia lo que dependía del arte anterior.
+fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std::path::Path) {
+    let mut previous = None;
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(id) {
+            previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.to_path_buf());
+        }
+        lib.save();
+    }
+    if let Some(previous) = previous.filter(|path| path.as_path() != target) {
+        if previous.parent() == target.parent() {
+            let _ = std::fs::remove_file(previous);
+        }
+    }
+    backdrop::invalidate(id);
+    service.emit_library();
 }
 
 /// Prefijo elegido a mano en el diálogo del juego: se valida y se saca el
@@ -633,6 +662,48 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
     }
     service.emit_library();
     service.toast("Ejecutable asignado".into());
+}
+
+/// Abre una carpeta en el gestor de archivos del sistema.
+pub fn open_path(path: String) {
+    let target = prefix::expand(&path);
+    #[cfg(target_os = "linux")]
+    let command = "xdg-open";
+    #[cfg(target_os = "windows")]
+    let command = "explorer";
+    #[cfg(target_os = "macos")]
+    let command = "open";
+    let _ = std::process::Command::new(command).arg(target).spawn();
+}
+
+pub fn create_shortcut(app: AppHandle, id: String) {
+    let service = app.state::<Service>();
+    let Some(game) = service.games().into_iter().find(|game| game.id == id) else {
+        return;
+    };
+    match crate::shortcut::create(&game) {
+        Ok(path) => service.toast(format!("Atajo creado en {}", path.display())),
+        Err(error) => service.toast(error),
+    }
+}
+
+/// Capa de compatibilidad elegida a mano; vacío vuelve a la automática.
+pub fn set_proton(app: AppHandle, id: String, label: String) {
+    let service = app.state::<Service>();
+    let proton = if label.trim().is_empty() {
+        None
+    } else {
+        Some(label)
+    };
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&id) {
+            stored.proton = proton;
+        }
+        lib.save();
+    }
+    service.emit_library();
+    service.toast("Capa de compatibilidad actualizada".into());
 }
 
 pub fn compute_size(app: AppHandle, id: String) {

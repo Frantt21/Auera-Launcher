@@ -297,6 +297,8 @@
     onPrefsChange={(p) => applyPrefs(p)}
     back={view === "detail"}
     onBack={() => { view = "library"; showBackdrop(null); }}
+    settings={view === "settings"}
+    onSettings={() => { view = "settings"; showBackdrop(null); }}
   />
   <Rail
     {view}
@@ -331,6 +333,7 @@
         {mediaBase}
         accent={selectedAccent}
         accentRgb={selectedAccentRgb}
+        {protons}
         onChanged={onChanged}
         bind:optionsOpen={detailOptions}
       />

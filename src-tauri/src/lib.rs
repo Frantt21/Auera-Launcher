@@ -12,6 +12,7 @@ pub mod model;
 pub mod prefix;
 pub mod prefs;
 pub mod scan;
+pub mod shortcut;
 pub mod vdf;
 
 mod commands;
@@ -20,14 +21,35 @@ mod service;
 
 use tauri::Manager;
 
+/// `auera --play <id>` abre el juego directamente: es lo que ejecutan los
+/// atajos creados desde las opciones del juego.
 pub fn run() {
+    let mut args = std::env::args().skip(1);
+    let mut play_id = None;
+    while let Some(arg) = args.next() {
+        if arg == "--play" {
+            play_id = args.next();
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("auera", |_ctx, request| media::respond(&request))
-        .setup(|app| {
+        .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
             service::start_background(app.handle().clone());
+
+            if let Some(id) = play_id {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    let service = handle.state::<service::Service>();
+                    if let Err(error) = service.play(&id) {
+                        service.toast(error);
+                    }
+                });
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 let cfg = config::Config::load();
@@ -47,7 +69,11 @@ pub fn run() {
             commands::art_games,
             commands::art_assets,
             commands::art_apply,
+            commands::art_file,
             commands::compute_size,
+            commands::open_path,
+            commands::create_shortcut,
+            commands::set_proton,
             commands::create_prefix,
             commands::detect_prefix,
             commands::pick_prefix,

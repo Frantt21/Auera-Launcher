@@ -10,6 +10,8 @@
   export let onPrefsChange = () => {};
   export let back = false;
   export let onBack = () => {};
+  export let settings = false;
+  export let onSettings = () => {};
 
   const sorts = [
     { value: "recent", label: "Recientes" },
@@ -75,6 +77,16 @@
     </button>
     <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
   </div>
+
+  <button
+    class="title-settings"
+    class:active={settings}
+    data-tauri-drag-region="false"
+    onclick={onSettings}
+    aria-label="Ajustes"
+  >
+    <Icon name="settings" size={15} />
+  </button>
 
   <div class="window-cluster" data-tauri-drag-region="false">
     <button aria-label="Minimizar" onclick={minimize}><Icon name="min" size={12} /></button>

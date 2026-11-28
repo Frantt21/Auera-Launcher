@@ -11,8 +11,10 @@
   export let accent = "#e6e6ec";
   export let accentRgb = { r: 230, g: 230, b: 236 };
   export let onChanged = () => {};
+  export let protons = [];
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
+  let optionsTab = "compat";
 
   const LOGO_WIDTH = 512;
 
@@ -43,6 +45,9 @@
     icon: { ratio: "1 / 1", min: 96 },
   };
   $: artShape = ART_SHAPES[artTab] ?? ART_SHAPES.hero;
+  $: protonNames = [...new Set([...(game.proton ? [game.proton] : []), ...protons.map((proton) => proton.name)])];
+  $: artList = artAssets.filter((asset) => asset.slot === artTab);
+  $: artLabel = (ART_SLOTS.find((slot) => slot.key === artTab)?.label ?? "").toLowerCase();
 
   onMount(() => {
     const stops = [];
@@ -68,13 +73,19 @@
     return () => stops.forEach((stop) => stop());
   });
 
-  function openArt() {
+  function openArt(slot = artTab) {
+    artTab = slot;
     artOpen = true;
     artQuery = game.title;
     artGames = [];
     artAssets = [];
     artPicked = null;
     searchArt();
+  }
+
+  async function closeArt() {
+    artOpen = false;
+    if (optionsOpen && optionsTab === "art") await loadPreviews();
   }
 
   async function searchArt() {
@@ -96,6 +107,21 @@
     artApplied = asset.url;
     onChanged();
   }
+
+  // Imagen del disco para el tipo abierto; el backend la copia y la valida.
+  async function pickArtFile(slot) {
+    const label = ART_SLOTS.find((entry) => entry.key === slot)?.label ?? slot;
+    const path = await open({
+      multiple: false,
+      title: `Elegir ${label.toLowerCase()} del disco`,
+      filters: [{ name: "Imagen", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    if (typeof path !== "string") return;
+    await invoke("art_file", { id: game.id, slot, path });
+    artApplied = null;
+    await onChanged();
+    if (optionsOpen && optionsTab === "art") await loadPreviews();
+  }
   let logoPath = null;
   let logoUrl = null;
 
@@ -110,6 +136,59 @@
     await warmMedia(path, LOGO_WIDTH);
     if (logoPath !== path) return;
     logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
+  }
+
+  function openOptions() {
+    optionsTab = "compat";
+    optionsOpen = true;
+  }
+
+  async function openTab(tab) {
+    optionsTab = tab;
+    if (tab === "art") await loadPreviews();
+  }
+
+  // Miniaturas de lo que tiene puesto el juego; se preparan antes de pedirlas
+  // para que el protocolo no tenga que redimensionar en el hilo de la interfaz.
+  let artPreview = {};
+  async function loadPreviews() {
+    const widths = { hero: 480, cover: 320, logo: 420, icon: 96 };
+    const next = {};
+    for (const slot of ART_SLOTS) {
+      const path = game.art?.[slot.key];
+      if (!path) continue;
+      await warmMedia(path, widths[slot.key]);
+      next[slot.key] = mediaUrl(mediaBase, path, widths[slot.key]);
+    }
+    artPreview = next;
+  }
+
+  async function setProton(label) {
+    await invoke("set_proton", { id: game.id, label });
+    onChanged();
+  }
+
+  async function detectPrefix() {
+    await invoke("detect_prefix", { id: game.id });
+    onChanged();
+  }
+
+  async function createPrefix() {
+    await invoke("create_prefix", { id: game.id, protonLabel: game.proton ?? "" });
+    onChanged();
+  }
+
+  async function openFolder() {
+    await invoke("open_path", { path: game.install_dir });
+  }
+
+  async function createShortcut() {
+    await invoke("create_shortcut", { id: game.id });
+  }
+
+  async function recalcSize() {
+    await invoke("compute_size", { id: game.id });
+    onChanged();
   }
 
   // Editables a mano: el selector nativo devuelve la ruta y el backend la valida.
@@ -163,7 +242,7 @@
       >
         Jugar
       </button>
-      <button class="detail-options" onclick={() => (optionsOpen = true)} aria-label="Opciones">
+      <button class="detail-options" onclick={openOptions} aria-label="Opciones">
         <Icon name="settings" size={20} />
       </button>
     </div>
@@ -178,30 +257,94 @@
 
 {#if optionsOpen}
   <div class="modal-backdrop" onclick={() => (optionsOpen = false)}>
-    <div class="modal glass" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin-top:0;">Opciones</h3>
-      <dl class="game-paths">
-        <dt>Ejecutable</dt>
-        <dd class:empty={!game.executable}>{game.executable ?? "Sin detectar"}</dd>
-        <dt>Prefijo</dt>
-        <dd class:empty={!game.prefix}>{game.prefix ?? "Sin detectar"}</dd>
-        {#if game.proton}
-          <dt>Proton</dt>
-          <dd>{game.proton}</dd>
-        {/if}
-      </dl>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="ghost" onclick={pickPrefix}>Elegir prefijo…</button>
-        <button class="ghost" onclick={pickExecutable}>Elegir ejecutable…</button>
+    <div class="modal glass options-modal" onclick={(e) => e.stopPropagation()}>
+      <h3 style="margin:0 0 14px;">Ajustes de «{game.title}»</h3>
+      <div class="side-layout">
+        <nav class="side-nav">
+          <button class:active={optionsTab === "compat"} onclick={() => openTab("compat")}>Compatibilidad</button>
+          <button class:active={optionsTab === "files"} onclick={() => openTab("files")}>Archivos</button>
+          <button class:active={optionsTab === "art"} onclick={() => openTab("art")}>Personalización</button>
+        </nav>
+
+        <div class="side-pane">
+          {#if optionsTab === "compat"}
+            <section class="side-section">
+              <h4>Prefijo Wine</h4>
+              <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? "Sin detectar"}</p>
+              <div class="side-row">
+                <button class="ghost" onclick={pickPrefix}>Elegir…</button>
+                <button class="ghost" onclick={detectPrefix}>Detectar</button>
+                <button class="ghost" onclick={createPrefix}>Crear</button>
+              </div>
+            </section>
+
+            <section class="side-section">
+              <h4>Capa de compatibilidad</h4>
+              <label class="side-select">
+                <select value={game.proton ?? ""} onchange={(e) => setProton(e.currentTarget.value)}>
+                  <option value="">Automática</option>
+                  {#each protonNames as name (name)}
+                    <option value={name}>{name}</option>
+                  {/each}
+                </select>
+                <Icon name="chevron" size={12} />
+              </label>
+              <p class="side-hint">Proton con el que se lanza el juego. «Automática» usa el que indique el prefijo.</p>
+            </section>
+          {:else if optionsTab === "files"}
+            <section class="side-section">
+              <h4>Ejecutable</h4>
+              <p class="side-path" class:empty={!game.executable}>{game.executable ?? "Sin detectar"}</p>
+              <button class="ghost" onclick={pickExecutable}>Elegir ejecutable…</button>
+            </section>
+
+            <section class="side-section">
+              <h4>Carpeta de instalación</h4>
+              <p class="side-path">{game.install_dir}</p>
+              <div class="side-row">
+                <button class="ghost" onclick={openFolder}>Ver carpeta</button>
+                <button class="ghost" onclick={createShortcut}>Crear atajo</button>
+              </div>
+            </section>
+
+            <section class="side-section">
+              <h4>Tamaño</h4>
+              <p class="side-path">{size}</p>
+              <button class="ghost" onclick={recalcSize}>Calcular tamaño</button>
+            </section>
+          {:else}
+            <section class="side-section">
+              <h4>Arte actual</h4>
+              <p class="side-hint">Toca una imagen para cambiarla manualmente desde el disco.</p>
+              <div class="art-previews">
+                {#each ART_SLOTS as slot}
+                  <button
+                    class="art-preview"
+                    data-slot={slot.key}
+                    title={`Cambiar ${slot.label.toLowerCase()} desde el disco`}
+                    onclick={() => pickArtFile(slot.key)}
+                  >
+                    {#if artPreview[slot.key]}
+                      <img src={artPreview[slot.key]} alt={slot.label} />
+                    {:else}
+                      <span class="empty">Sin {slot.label.toLowerCase()}</span>
+                    {/if}
+                    <em>{slot.label}</em>
+                  </button>
+                {/each}
+              </div>
+            </section>
+
+            <section class="side-section">
+              <h4>Buscar arte</h4>
+              <p class="side-hint">Resultados de Steam y SteamGridDB por tipo.</p>
+              <button class="ghost" onclick={() => openArt()}>Buscar arte…</button>
+            </section>
+          {/if}
+        </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-        <button class="ghost" onclick={async () => { await invoke("detect_prefix", { id: game.id }); onChanged(); }}>Detectar prefijo</button>
-        <button class="ghost" onclick={async () => { await invoke("create_prefix", { id: game.id, protonLabel: game.proton ?? "" }); onChanged(); }}>Crear prefijo</button>
-      </div>
-      <div style="margin-top:12px;">
-        <button class="ghost" onclick={openArt}>Personalizar arte…</button>
-      </div>
-      <div style="margin-top:16px;text-align:right;">
+
+      <div class="side-footer">
         <button class="ghost" onclick={() => (optionsOpen = false)}>Cerrar</button>
       </div>
     </div>
@@ -209,7 +352,7 @@
 {/if}
 
 {#if artOpen}
-  <div class="modal-backdrop" onclick={() => (artOpen = false)}>
+  <div class="modal-backdrop" onclick={closeArt}>
     <div class="modal glass art-modal" onclick={(e) => e.stopPropagation()}>
       <h3 style="margin-top:0;">Arte de «{game.title}»</h3>
       <div class="art-search">
@@ -225,27 +368,26 @@
             <button class="ghost" class:active={id === artPicked} onclick={() => loadAssets(id)}>{name}</button>
           {/each}
         </div>
-      {:else if !artAssets.length}
-        <div class="art-hint">Sin resultados. Prueba otro nombre.</div>
       {/if}
 
-      {#if artAssets.length}
-        <div class="art-tabs">
-          {#each ART_SLOTS as slot}
-            {@const count = artAssets.filter((asset) => asset.slot === slot.key).length}
-            <button
-              class="art-tab"
-              class:active={artTab === slot.key}
-              disabled={count === 0}
-              title={slot.hint}
-              onclick={() => (artTab = slot.key)}
-            >
-              {slot.label}<span>{count}</span>
-            </button>
-          {/each}
-        </div>
+      <div class="art-tabs">
+        {#each ART_SLOTS as slot}
+          {@const count = artAssets.filter((asset) => asset.slot === slot.key).length}
+          <button
+            class="art-tab"
+            class:active={artTab === slot.key}
+            title={slot.hint}
+            onclick={() => (artTab = slot.key)}
+          >
+            {slot.label}<span>{count}</span>
+          </button>
+        {/each}
+        <button class="art-file" onclick={() => pickArtFile(artTab)}>Archivo…</button>
+      </div>
+
+      {#if artList.length}
         <div class="art-grid" style={`--tile-ratio:${artShape.ratio};--tile-min:${artShape.min}px;`}>
-          {#each artAssets.filter((asset) => asset.slot === artTab) as asset}
+          {#each artList as asset}
             <button
               class="art-tile"
               class:applied={asset.url === artApplied}
@@ -256,10 +398,14 @@
             </button>
           {/each}
         </div>
+      {:else}
+        <div class="art-hint">
+          Sin {artLabel} para este juego. Puedes elegir una imagen del disco con «Archivo…».
+        </div>
       {/if}
 
       <div style="margin-top:16px;text-align:right;">
-        <button class="ghost" onclick={() => (artOpen = false)}>Cerrar</button>
+        <button class="ghost" onclick={closeArt}>Cerrar</button>
       </div>
     </div>
   </div>

@@ -210,6 +210,26 @@ pub fn asset_file(slot: Slot, url: &str) -> String {
     format!("{}-{:08x}.{}", slot.key(), hash(url), extension)
 }
 
+/// Nombre para una imagen elegida a mano. Depende del archivo, así que volver
+/// a elegirlo tras editarlo cambia la ruta y refresca la caché.
+pub fn manual_file(slot: Slot, source: &Path) -> String {
+    let extension = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_lowercase)
+        .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+        .unwrap_or_else(|| "png".to_string());
+    let meta = std::fs::metadata(source).ok();
+    let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+    let modified = meta
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    let key = format!("{}|{size}|{modified}", source.display());
+    format!("{}-manual-{:08x}.{}", slot.key(), hash(&key), extension)
+}
+
 fn hash(value: &str) -> u32 {
     value
         .bytes()
@@ -300,3 +320,21 @@ pub fn fetch_assets(
     (art, Some(sgdb_id))
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nombra_la_imagen_elegida_a_mano() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/art-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("panel.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]))
+            .save(&source)
+            .unwrap();
+        let name = super::manual_file(super::Slot::Cover, &source);
+        assert!(name.starts_with("cover-manual-"));
+        assert!(name.ends_with(".png"));
+        assert_eq!(name, super::manual_file(super::Slot::Cover, &source));
+        assert_ne!(name, super::manual_file(super::Slot::Hero, &source));
+    }
+}

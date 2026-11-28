@@ -16,9 +16,6 @@
   <button class="ghost" onclick={() => onNavigate("library")} class:active={view === "library"}>
     <Icon name="library" size={20} />
   </button>
-  <button class="ghost" onclick={() => onNavigate("settings")} class:active={view === "settings"}>
-    <Icon name="settings" size={20} />
-  </button>
   <div class="rail-favorites">
     {#each favorites as game (game.id)}
       <button

@@ -66,6 +66,26 @@ pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
 }
 
 #[tauri::command]
+pub fn art_file(app: AppHandle, id: String, slot: String, path: String) {
+    service::art_file(app, id, slot, path);
+}
+
+#[tauri::command]
+pub fn open_path(path: String) {
+    service::open_path(path);
+}
+
+#[tauri::command]
+pub fn create_shortcut(app: AppHandle, id: String) {
+    service::create_shortcut(app, id);
+}
+
+#[tauri::command]
+pub fn set_proton(app: AppHandle, id: String, label: String) {
+    service::set_proton(app, id, label);
+}
+
+#[tauri::command]
 pub fn compute_size(app: AppHandle, id: String) {
     service::compute_size(app, id);
 }
