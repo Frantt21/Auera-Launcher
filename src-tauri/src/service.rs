@@ -481,34 +481,140 @@ pub fn start_prefix_scan(app: AppHandle) {
     });
 }
 
-pub fn search_art(app: AppHandle, id: String, query: String) {
-    let cfg = app.state::<Service>().cfg();
-    let key = cfg.steamgrid_key.trim();
-    if key.is_empty() {
-        app.state::<Service>().toast("Configura SteamGridDB".into());
-        return;
-    };
-            let client = api::steamgrid::Client::new(key);
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            let results = client
-                .map(|c| c.search_games(&query))
-                .unwrap_or_default();
-            let _ = app2.emit("candidates", Candidates { id, results });
-        });
+#[derive(Clone, serde::Serialize)]
+pub struct ArtAssets {
+    pub id: String,
+    pub sgdb_id: u32,
+    pub assets: Vec<api::steamgrid::Asset>,
 }
 
-pub fn pick_art(app: AppHandle, id: String, sgdb_id: u32) {
+fn steamgrid_key(service: &Service) -> Option<String> {
+    let key = service.cfg().steamgrid_key.trim().to_string();
+    if key.is_empty() {
+        service.toast("Configura SteamGridDB".into());
+        return None;
+    }
+    Some(key)
+}
+
+/// Juegos de SteamGridDB que coinciden con el término (para desambiguar).
+pub fn art_games(app: AppHandle, id: String, query: String) {
     let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let mut results = client.search_games(&query);
+        if results.is_empty() {
+            let app_id = app2
+                .state::<Service>()
+                .games()
+                .into_iter()
+                .find(|game| game.id == id)
+                .and_then(|game| game.app_id);
+            if let Some(found) = app_id.and_then(|app_id| client.game_by_steam(app_id)) {
+                results.push((found, query));
+            }
+        }
+        let _ = app2.emit("art-games", Candidates { id, results });
+    });
+}
+
+/// Todas las imágenes de un juego, ya separadas por tipo.
+pub fn art_assets(app: AppHandle, id: String, sgdb_id: u32) {
+    let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let mut assets = Vec::new();
+        // Banners de Steam primero: 3840x1240 y capturas 1080p sin clave de API.
+        let game = app.state::<Service>().games().into_iter().find(|g| g.id == id);
+        let app_id = game.as_ref().and_then(|game| game.app_id).or_else(|| {
+            game.as_ref()
+                .and_then(|game| api::steamart::app_id_by_title(&game.title))
+        });
+        if let Some(app_id) = app_id {
+            assets.extend(api::steamart::banners(app_id));
+        }
+        for slot in api::steamgrid::Slot::ALL {
+            assets.extend(client.list(slot, sgdb_id));
+            // Límite público de la API: 2 peticiones por segundo.
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+        // Se recuerda el id para las descargas automáticas de la biblioteca.
+        {
+            let service = app.state::<Service>();
+            let mut lib = service.library.lock().unwrap();
+            if let Some(stored) = lib.get_mut(&id) {
+                stored.sgdb_id = Some(sgdb_id);
+            }
+            lib.save();
+        }
+        let _ = app.emit("art-assets", ArtAssets { id, sgdb_id, assets });
+    });
+}
+
+/// Imagen elegida del disco: se copia al arte del juego para que no dependa de
+/// la ruta original y se comprueba que de verdad sea una imagen.
+pub fn art_file(app: AppHandle, id: String, slot: String, chosen: String) {
+    let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
+    let service = app.state::<Service>();
+    let source = prefix::expand(&chosen);
+    if !source.is_file() {
+        service.toast("Ese archivo no existe".into());
+        return;
+    }
+    let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::manual_file(slot, &source));
+    let folder = target.parent().map(|folder| folder.to_path_buf());
+    let copied = folder
+        .map(|folder| std::fs::create_dir_all(folder).is_ok())
+        .unwrap_or(false)
+        && std::fs::copy(&source, &target).is_ok();
+    // Una imagen corrupta no debe dejar un archivo basura en el arte del juego.
+    if !copied || image::image_dimensions(&target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        service.toast("Esa imagen no se puede leer".into());
+        return;
+    }
+    set_art(&service, &id, slot, &target);
+    service.toast("Arte actualizado".into());
+}
+
+/// Descarga la imagen elegida y la coloca en su hueco del juego.
+pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
+    let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
+    let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::asset_file(slot, &url));
+        if client.download(&url, &target).is_none() {
+            app.state::<Service>().toast("No se pudo descargar la imagen".into());
+            return;
+        }
+        let service = app.state::<Service>();
+        set_art(&service, &id, slot, &target);
+        service.toast("Arte actualizado".into());
+    });
+}
+
+/// Guarda la imagen en su hueco y limpia lo que dependía del arte anterior.
+fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std::path::Path) {
+    let mut previous = None;
     {
         let mut lib = service.library.lock().unwrap();
-        if let Some(stored) = lib.get_mut(&id) {
-            stored.art = crate::model::Art::default();
-            stored.sgdb_id = Some(sgdb_id);
+        if let Some(stored) = lib.get_mut(id) {
+            previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.to_path_buf());
         }
         lib.save();
     }
-    start_art(app.clone(), Some(id));
+    if let Some(previous) = previous.filter(|path| path.as_path() != target) {
+        if previous.parent() == target.parent() {
+            let _ = std::fs::remove_file(previous);
+        }
+    }
+    backdrop::invalidate(id);
+    service.emit_library();
 }
 
 /// Prefijo elegido a mano en el diálogo del juego: se valida y se saca el
@@ -556,6 +662,48 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
     }
     service.emit_library();
     service.toast("Ejecutable asignado".into());
+}
+
+/// Abre una carpeta en el gestor de archivos del sistema.
+pub fn open_path(path: String) {
+    let target = prefix::expand(&path);
+    #[cfg(target_os = "linux")]
+    let command = "xdg-open";
+    #[cfg(target_os = "windows")]
+    let command = "explorer";
+    #[cfg(target_os = "macos")]
+    let command = "open";
+    let _ = std::process::Command::new(command).arg(target).spawn();
+}
+
+pub fn create_shortcut(app: AppHandle, id: String) {
+    let service = app.state::<Service>();
+    let Some(game) = service.games().into_iter().find(|game| game.id == id) else {
+        return;
+    };
+    match crate::shortcut::create(&game) {
+        Ok(path) => service.toast(format!("Atajo creado en {}", path.display())),
+        Err(error) => service.toast(error),
+    }
+}
+
+/// Capa de compatibilidad elegida a mano; vacío vuelve a la automática.
+pub fn set_proton(app: AppHandle, id: String, label: String) {
+    let service = app.state::<Service>();
+    let proton = if label.trim().is_empty() {
+        None
+    } else {
+        Some(label)
+    };
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&id) {
+            stored.proton = proton;
+        }
+        lib.save();
+    }
+    service.emit_library();
+    service.toast("Capa de compatibilidad actualizada".into());
 }
 
 pub fn compute_size(app: AppHandle, id: String) {

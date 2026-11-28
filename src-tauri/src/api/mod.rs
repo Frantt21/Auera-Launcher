@@ -1,4 +1,5 @@
 pub mod protondb;
+pub mod steamart;
 pub mod steamgrid;
 
 use std::time::Duration;

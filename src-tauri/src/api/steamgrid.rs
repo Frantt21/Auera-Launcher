@@ -17,6 +17,68 @@ pub struct AssetUrls {
     pub icon: Option<String>,
 }
 
+/// Los cuatro huecos de arte que guarda la biblioteca.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slot {
+    Hero,
+    Cover,
+    Logo,
+    Icon,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 4] = [Slot::Hero, Slot::Cover, Slot::Logo, Slot::Icon];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Hero => "hero",
+            Self::Cover => "cover",
+            Self::Logo => "logo",
+            Self::Icon => "icon",
+        }
+    }
+
+    pub fn from_key(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|slot| slot.key() == value)
+    }
+
+    /// Filtros de la API para que cada hueco reciba lo que le corresponde:
+    /// paneles de 600x900 o 512x512 y logos/iconos en png o webp.
+    fn path(self, game_id: u32) -> String {
+        match self {
+            Self::Hero => format!("heroes/game/{game_id}?types=static"),
+            Self::Cover => {
+                format!("grids/game/{game_id}?dimensions=600x900,512x512&types=static")
+            }
+            Self::Logo => format!("logos/game/{game_id}?mimes=image/png,image/webp"),
+            Self::Icon => format!("icons/game/{game_id}?mimes=image/png"),
+        }
+    }
+}
+
+/// Una imagen concreta de SteamGridDB, con su miniatura para el selector.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Asset {
+    pub slot: Slot,
+    /// Origen de la imagen: "SteamGridDB" o "Steam".
+    pub source: &'static str,
+    pub url: String,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Hueco de `Art` al que corresponde cada tipo.
+pub fn slot_mut(art: &mut crate::model::Art, slot: Slot) -> &mut Option<PathBuf> {
+    match slot {
+        Slot::Hero => &mut art.hero,
+        Slot::Cover => &mut art.cover,
+        Slot::Logo => &mut art.logo,
+        Slot::Icon => &mut art.icon,
+    }
+}
+
 impl Client {
     pub fn new(key: &str) -> Option<Self> {
         Some(Self {
@@ -79,6 +141,41 @@ impl Client {
         }
     }
 
+    /// Imágenes disponibles de un tipo; la miniatura evita descargar la grande
+    /// solo para verla en el selector.
+    pub fn list(&self, slot: Slot, game_id: u32) -> Vec<Asset> {
+        const LIMIT: usize = 32;
+        let Some(body) = self.get(&slot.path(game_id)) else {
+            return Vec::new();
+        };
+        body.get("data")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let url = item.get("url")?.as_str()?.to_string();
+                        let thumb = item
+                            .get("thumb")
+                            .and_then(Value::as_str)
+                            .filter(|thumb| !thumb.is_empty())
+                            .unwrap_or(&url)
+                            .to_string();
+                        Some(Asset {
+                            slot,
+                            source: "SteamGridDB",
+                            thumb,
+                            url,
+                            width: item.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
+                            height: item.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+                        })
+                    })
+                    .take(LIMIT)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn first_url(&self, path: &str) -> Option<String> {
         let body = self.get(path)?;
         body.get("data")?.as_array()?.iter().find_map(|asset| {
@@ -99,6 +196,44 @@ impl Client {
 
 pub fn cache_dir(game_id: &str) -> PathBuf {
     crate::config::art_dir().join(sanitize(game_id))
+}
+
+/// Nombre estable por URL: al cambiar de imagen cambia la ruta y con ella la
+/// miniatura y el acento guardados en caché.
+pub fn asset_file(slot: Slot, url: &str) -> String {
+    let extension = url
+        .rsplit('.')
+        .next()
+        .filter(|ext| ext.len() <= 4 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("png")
+        .to_lowercase();
+    format!("{}-{:08x}.{}", slot.key(), hash(url), extension)
+}
+
+/// Nombre para una imagen elegida a mano. Depende del archivo, así que volver
+/// a elegirlo tras editarlo cambia la ruta y refresca la caché.
+pub fn manual_file(slot: Slot, source: &Path) -> String {
+    let extension = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_lowercase)
+        .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+        .unwrap_or_else(|| "png".to_string());
+    let meta = std::fs::metadata(source).ok();
+    let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+    let modified = meta
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    let key = format!("{}|{size}|{modified}", source.display());
+    format!("{}-manual-{:08x}.{}", slot.key(), hash(&key), extension)
+}
+
+fn hash(value: &str) -> u32 {
+    value
+        .bytes()
+        .fold(2166136261, |acc, byte| (acc ^ byte as u32).wrapping_mul(16777619))
 }
 
 fn sanitize(value: &str) -> String {
@@ -153,24 +288,53 @@ pub fn fetch_assets(
 
     let urls = client.assets(sgdb_id);
     let dir = cache_dir(game_id);
-    let store = |url: Option<String>, name: &str, current: &mut Option<PathBuf>| {
+    let store = |url: Option<String>, name: &str, current: &mut Option<PathBuf>| -> bool {
         let Some(url) = url else {
-            return;
+            return false;
         };
         let downloaded = current.as_ref().map(|path| path.is_file()).unwrap_or(false);
         if !force && downloaded {
-            return;
+            return true;
         }
         let extension = if url.contains(".png") { "png" } else { "jpg" };
         let target = dir.join(format!("{name}.{extension}"));
         if client.download(&url, &target).is_some() {
             *current = Some(target);
+            return true;
         }
+        current.as_ref().map(|path| path.is_file()).unwrap_or(false)
     };
 
-    store(urls.hero, "hero", &mut art.hero);
+    // El hero 2x de Steam tiene más resolución que el de SteamGridDB; solo se
+    // recurre a SteamGridDB cuando esa app no lo publica.
+    let steam_hero = game
+        .app_id
+        .map(|app_id| store(Some(super::steamart::large_hero(app_id)), "hero", &mut art.hero))
+        .unwrap_or(false);
+    if !steam_hero {
+        store(urls.hero, "hero", &mut art.hero);
+    }
     store(urls.cover, "cover", &mut art.cover);
     store(urls.logo, "logo", &mut art.logo);
     store(urls.icon, "icon", &mut art.icon);
     (art, Some(sgdb_id))
+}
+
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nombra_la_imagen_elegida_a_mano() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/art-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("panel.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]))
+            .save(&source)
+            .unwrap();
+        let name = super::manual_file(super::Slot::Cover, &source);
+        assert!(name.starts_with("cover-manual-"));
+        assert!(name.ends_with(".png"));
+        assert_eq!(name, super::manual_file(super::Slot::Cover, &source));
+        assert_ne!(name, super::manual_file(super::Slot::Hero, &source));
+    }
 }
