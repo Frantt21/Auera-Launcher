@@ -9,10 +9,32 @@ use crate::config;
 const MAX_SIDE: u32 = 1600;
 const QUALITY: u8 = 82;
 
-pub fn cache_path(id: &str) -> PathBuf {
-    config::data_dir()
-        .join("backdrops")
-        .join(format!("{}.jpg", slug(id)))
+/// El nombre incluye una huella del arte de origen: al cambiar el banner cambia
+/// la ruta y el frontend no reutiliza la imagen vieja de su caché.
+pub fn cache_path(id: &str, source: &Path) -> PathBuf {
+    let folder = config::data_dir().join("backdrops");
+    folder.join(format!("{}-{:016x}.jpg", slug(id), fingerprint(source)))
+}
+
+fn fingerprint(source: &Path) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut push = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    push(source.to_string_lossy().as_bytes());
+    if let Ok(meta) = std::fs::metadata(source) {
+        push(&meta.len().to_le_bytes());
+        if let Ok(since) = meta.modified().and_then(|time| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .map_err(std::io::Error::other)
+        }) {
+            push(&since.as_millis().to_le_bytes());
+        }
+    }
+    hash
 }
 
 /// Nombre corto y estable: ids de carpeta pueden superar el límite del sistema de archivos.
@@ -32,7 +54,7 @@ fn slug(id: &str) -> String {
 
 /// Reduce el arte original y lo guarda para reutilizarlo entre arranques.
 pub fn generate(id: &str, source: &Path) -> Option<PathBuf> {
-    let path = cache_path(id);
+    let path = cache_path(id, source);
     if path.is_file() {
         return Some(path);
     }
@@ -84,10 +106,17 @@ fn encode(source: &Path, path: &Path) -> bool {
     }
 }
 
+/// Borra todos los fondos de ese juego, incluidos los de artes anteriores.
 pub fn invalidate(id: &str) {
-    let path = cache_path(id);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("tmp"));
+    let prefix = format!("{}-", slug(id));
+    let Ok(entries) = std::fs::read_dir(config::data_dir().join("backdrops")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn temp_path(path: &Path) -> PathBuf {
@@ -115,6 +144,36 @@ mod tests {
         assert!(target.is_file());
         let written = image::open(&target).unwrap();
         assert!(written.width().max(written.height()) <= MAX_SIDE);
+    }
+
+    #[test]
+    fn regenera_el_fondo_al_cambiar_el_arte() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/backdrop-test");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::env::set_var("XDG_DATA_HOME", &data);
+        let a = dir.join("banner-a.png");
+        let b = dir.join("banner-b.png");
+        image::RgbImage::from_pixel(80, 40, image::Rgb([10, 20, 30]))
+            .save(&a)
+            .unwrap();
+        image::RgbImage::from_pixel(80, 40, image::Rgb([200, 20, 30]))
+            .save(&b)
+            .unwrap();
+
+        let first = generate("steam:1", &a).unwrap();
+        let second = generate("steam:1", &b).unwrap();
+        assert_ne!(first, second);
+        assert!(first.is_file() && second.is_file());
+        assert_eq!(generate("steam:1", &a).unwrap(), first);
+    }
+
+    #[test]
+    fn el_fondo_depende_del_arte_de_origen() {
+        let a = cache_path("steam:1", Path::new("/juegos/a.png"));
+        let b = cache_path("steam:1", Path::new("/juegos/b.png"));
+        assert_ne!(a, b);
+        assert_eq!(a.extension().and_then(|e| e.to_str()), Some("jpg"));
     }
 
 }

@@ -481,34 +481,111 @@ pub fn start_prefix_scan(app: AppHandle) {
     });
 }
 
-pub fn search_art(app: AppHandle, id: String, query: String) {
-    let cfg = app.state::<Service>().cfg();
-    let key = cfg.steamgrid_key.trim();
-    if key.is_empty() {
-        app.state::<Service>().toast("Configura SteamGridDB".into());
-        return;
-    };
-            let client = api::steamgrid::Client::new(key);
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            let results = client
-                .map(|c| c.search_games(&query))
-                .unwrap_or_default();
-            let _ = app2.emit("candidates", Candidates { id, results });
-        });
+#[derive(Clone, serde::Serialize)]
+pub struct ArtAssets {
+    pub id: String,
+    pub sgdb_id: u32,
+    pub assets: Vec<api::steamgrid::Asset>,
 }
 
-pub fn pick_art(app: AppHandle, id: String, sgdb_id: u32) {
-    let service = app.state::<Service>();
-    {
-        let mut lib = service.library.lock().unwrap();
-        if let Some(stored) = lib.get_mut(&id) {
-            stored.art = crate::model::Art::default();
-            stored.sgdb_id = Some(sgdb_id);
-        }
-        lib.save();
+fn steamgrid_key(service: &Service) -> Option<String> {
+    let key = service.cfg().steamgrid_key.trim().to_string();
+    if key.is_empty() {
+        service.toast("Configura SteamGridDB".into());
+        return None;
     }
-    start_art(app.clone(), Some(id));
+    Some(key)
+}
+
+/// Juegos de SteamGridDB que coinciden con el término (para desambiguar).
+pub fn art_games(app: AppHandle, id: String, query: String) {
+    let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let mut results = client.search_games(&query);
+        if results.is_empty() {
+            let app_id = app2
+                .state::<Service>()
+                .games()
+                .into_iter()
+                .find(|game| game.id == id)
+                .and_then(|game| game.app_id);
+            if let Some(found) = app_id.and_then(|app_id| client.game_by_steam(app_id)) {
+                results.push((found, query));
+            }
+        }
+        let _ = app2.emit("art-games", Candidates { id, results });
+    });
+}
+
+/// Todas las imágenes de un juego, ya separadas por tipo.
+pub fn art_assets(app: AppHandle, id: String, sgdb_id: u32) {
+    let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let mut assets = Vec::new();
+        // Banners de Steam primero: 3840x1240 y capturas 1080p sin clave de API.
+        let game = app.state::<Service>().games().into_iter().find(|g| g.id == id);
+        let app_id = game.as_ref().and_then(|game| game.app_id).or_else(|| {
+            game.as_ref()
+                .and_then(|game| api::steamart::app_id_by_title(&game.title))
+        });
+        if let Some(app_id) = app_id {
+            assets.extend(api::steamart::banners(app_id));
+        }
+        for slot in api::steamgrid::Slot::ALL {
+            assets.extend(client.list(slot, sgdb_id));
+            // Límite público de la API: 2 peticiones por segundo.
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+        // Se recuerda el id para las descargas automáticas de la biblioteca.
+        {
+            let service = app.state::<Service>();
+            let mut lib = service.library.lock().unwrap();
+            if let Some(stored) = lib.get_mut(&id) {
+                stored.sgdb_id = Some(sgdb_id);
+            }
+            lib.save();
+        }
+        let _ = app.emit("art-assets", ArtAssets { id, sgdb_id, assets });
+    });
+}
+
+/// Descarga la imagen elegida y la coloca en su hueco del juego.
+pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
+    let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
+    let service = app.state::<Service>();
+    let Some(key) = steamgrid_key(&service) else { return };
+    std::thread::spawn(move || {
+        let Some(client) = api::steamgrid::Client::new(&key) else { return };
+        let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::asset_file(slot, &url));
+        if client.download(&url, &target).is_none() {
+            app.state::<Service>().toast("No se pudo descargar la imagen".into());
+            return;
+        }
+        let service = app.state::<Service>();
+        let mut previous = None;
+        {
+            let mut lib = service.library.lock().unwrap();
+            if let Some(stored) = lib.get_mut(&id) {
+                previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.clone());
+            }
+            lib.save();
+        }
+        // El arte anterior de ese hueco ya no lo usa nadie.
+        if let Some(previous) = previous.filter(|path| path != &target) {
+            if previous.parent() == target.parent() {
+                let _ = std::fs::remove_file(previous);
+            }
+        }
+        // El fondo cacheado era del arte anterior.
+        backdrop::invalidate(&id);
+        service.emit_library();
+        service.toast("Arte actualizado".into());
+    });
 }
 
 /// Prefijo elegido a mano en el diálogo del juego: se valida y se saca el

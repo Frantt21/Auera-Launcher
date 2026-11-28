@@ -36,7 +36,6 @@
   let hoverTimer = null;
 
   let gamepadName = null;
-  let candidates = null;
   let contextMenu = null;
   let pendingDelete = null;
   let detailOptions = false;
@@ -182,11 +181,10 @@
       return;
     }
 
-    await listen("library", (e) => { games = e.payload; });
+    await listen("library", (e) => applyLibrary(e.payload));
     await listen("busy", (e) => { busy = e.payload; });
     await listen("log", (e) => { log = e.payload; });
     await listen("toast", (e) => { pushToast(e.payload); });
-    await listen("candidates", (e) => { candidates = e.payload; });
     await listen("gamepad-name", (e) => { gamepadName = e.payload; });
     await listen("gamepad", (e) => { handleGamepad(e.payload); });
 
@@ -248,10 +246,27 @@
     contextMenu = null;
     await invoke("toggle_favorite", { id: game.id });
   }
+  // El arte de origen del fondo: cambiarlo obliga a regenerarlo.
+  function artSource(game) {
+    return game ? game.art.hero ?? game.art.cover ?? null : null;
+  }
+
+  // La biblioteca puede llegar por el evento `library` o por `bootstrap`; en
+  // ambos casos el arte del juego abierto se refresca en caliente.
+  function applyLibrary(next) {
+    const before = artSource(games.find((g) => g.id === selectedId));
+    games = next;
+    const after = artSource(next.find((g) => g.id === selectedId));
+    if (view !== "detail" || !selectedId || after === before) return;
+    const { [selectedId]: _old, ...rest } = accentMap;
+    accentMap = rest;
+    bgKey = null;
+    showBackdrop(selectedId);
+  }
+
   async function onChanged() {
-    // refresh game list
     const b = await invoke("bootstrap");
-    games = b.games;
+    applyLibrary(b.games);
   }
 
   async function applyPrefs(p) {
@@ -263,11 +278,7 @@
     await invoke("set_config", { cfg: c });
   }
 
-  async function pickCandidate(sgdbId) {
-    if (!candidates) return;
-    await invoke("pick_art", { id: candidates.id, sgdbId });
-    candidates = null;
-  }
+  
 </script>
 
 <div class="shell">
@@ -359,26 +370,6 @@
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
           <button class="ghost" onclick={() => (pendingDelete = null)}>Cancelar</button>
           <button class="danger" onclick={deleteGame}>Eliminar</button>
-        </div>
-      </div>
-    </div>
-  {/if}
-
-  {#if candidates}
-    <div class="modal-backdrop" onclick={() => (candidates = null)}>
-      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
-        <h3 style="margin-top:0;">Resultados</h3>
-        {#if candidates.results.length === 0}
-          <div>Sin resultados</div>
-        {:else}
-          {#each candidates.results as [id, name]}
-            <button class="ghost" style="display:block;width:100%;text-align:left;margin:4px 0;" onclick={() => pickCandidate(id)}>
-              {name} (#{id})
-            </button>
-          {/each}
-        {/if}
-        <div style="text-align:right;margin-top:10px;">
-          <button class="ghost" onclick={() => (candidates = null)}>Cerrar</button>
         </div>
       </div>
     </div>

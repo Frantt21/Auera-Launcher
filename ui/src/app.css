@@ -620,6 +620,128 @@ button.danger {
 
 .game-paths dd.empty { color: var(--muted); }
 
+/* Selector de arte: resultados agrupados por banner, panel, logo e icono. */
+.art-modal {
+    width: min(920px, 92vw);
+    max-height: 86vh;
+    overflow-y: auto;
+}
+
+.art-search {
+    display: flex;
+    gap: 8px;
+}
+
+.art-search input {
+    flex: 1;
+    padding: 8px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+}
+
+.art-search input:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.art-hint {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.art-games {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.art-games button.active {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.art-tabs {
+    display: flex;
+    gap: 4px;
+    margin: 14px 0 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.art-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+
+.art-tab:hover:not(:disabled) {
+    color: var(--text);
+}
+
+.art-tab.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+}
+
+.art-tab:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.art-tab span {
+    font-weight: 400;
+    letter-spacing: 0;
+    opacity: 0.6;
+}
+
+.art-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-min, 132px), 1fr));
+    gap: 8px;
+}
+
+.art-tile {
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: var(--surface-high);
+    aspect-ratio: var(--tile-ratio, 16 / 9);
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.art-tile:hover {
+    border-color: var(--accent);
+}
+
+.art-tile.applied {
+    border-color: var(--ok);
+}
+
+.art-tile img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
 .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
