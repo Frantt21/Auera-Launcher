@@ -12,11 +12,9 @@
   export let accentRgb = { r: 230, g: 230, b: 236 };
   export let onChanged = () => {};
   export let protons = [];
-  export let isWindows = false;
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
   let optionsTab = "compat";
-  $: if (isWindows && optionsTab === "compat") optionsTab = "files";
 
   const LOGO_WIDTH = 512;
 
@@ -141,7 +139,7 @@
   }
 
   function openOptions() {
-    optionsTab = isWindows ? "files" : "compat";
+    optionsTab = "compat";
     optionsOpen = true;
   }
 
@@ -263,15 +261,13 @@
       <h3 style="margin:0 0 14px;">Ajustes de «{game.title}»</h3>
       <div class="side-layout">
         <nav class="side-nav">
-          {#if !isWindows}
-            <button class:active={optionsTab === "compat"} onclick={() => openTab("compat")}>Compatibilidad</button>
-          {/if}
+          <button class:active={optionsTab === "compat"} onclick={() => openTab("compat")}>Compatibilidad</button>
           <button class:active={optionsTab === "files"} onclick={() => openTab("files")}>Archivos</button>
           <button class:active={optionsTab === "art"} onclick={() => openTab("art")}>Personalización</button>
         </nav>
 
         <div class="side-pane">
-          {#if !isWindows && optionsTab === "compat"}
+          {#if optionsTab === "compat"}
             <section class="side-section">
               <h4>Prefijo Wine</h4>
               <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? "Sin detectar"}</p>

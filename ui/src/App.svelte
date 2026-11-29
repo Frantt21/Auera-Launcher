@@ -17,7 +17,6 @@
   let prefs = { sort: "recent", source: null, platform: null, favorites_only: false };
   let games = [];
   let protons = [];
-  let isWindows = false;
   let mediaBase = "";
   let busy = { scanning: false, art: false, tiers: false, prefix: false };
   let log = [];
@@ -47,18 +46,12 @@
   let accentWorkers = 0;
   const accentTries = new Map();
   let fatal = null;
-  let loadedDetailId = null;
 
   $: queueAccents(games.filter((g) => !accentMap[g.id]));
   $: selectedGame = games.find((g) => g.id === selectedId) ?? null;
   $: visibleGames = sortGames(games, prefs);
   $: favoriteGames = visibleGames.filter((g) => g.favorite);
-  $: if (view === "detail" && selectedId && selectedId !== loadedDetailId) {
-    loadedDetailId = selectedId;
-    loadSelected(selectedId);
-  } else if (view !== "detail") {
-    loadedDetailId = null;
-  }
+  $: if (view === "detail" && selectedGame) loadSelected(selectedGame.id);
 
   function sortGames(list, p) {
     let out = [...list];
@@ -180,7 +173,6 @@
         Object.entries(b.accents ?? {}).map(([id, c]) => [id, rgbToHex(c.r, c.g, c.b)])
       );
       protons = b.protons;
-      isWindows = Boolean(b.is_windows);
       mediaBase = b.media_base;
       busy = b.busy;
       log = b.log;
@@ -269,7 +261,6 @@
     const { [selectedId]: _old, ...rest } = accentMap;
     accentMap = rest;
     bgKey = null;
-    loadedDetailId = null;
     showBackdrop(selectedId);
   }
 
@@ -343,14 +334,12 @@
         accent={selectedAccent}
         accentRgb={selectedAccentRgb}
         {protons}
-        {isWindows}
         onChanged={onChanged}
         bind:optionsOpen={detailOptions}
       />
     {:else if view === "settings" && cfg}
       <Settings
         cfg={cfg}
-        {isWindows}
         {log}
         {busy}
         onScan={scan}

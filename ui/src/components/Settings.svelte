@@ -2,7 +2,6 @@
   import { invoke } from "@tauri-apps/api/core";
 
   export let cfg;
-  export let isWindows = false;
   export let log = [];
   export let busy = { scanning: false, art: false, tiers: false, prefix: false };
   export let onScan = () => {};
@@ -103,20 +102,18 @@
           </div>
         </section>
 
-        {#if !isWindows}
-          <section class="side-section">
-            <h4>ProtonDB</h4>
-            <label class="check-row">
-              <input type="checkbox" bind:checked={cfg.protondb_enabled} onchange={save} />
-              Consultar compatibilidad
-            </label>
-            <div class="side-row" style="margin-top:8px;">
-              <button class="ghost" disabled={busy.tiers} onclick={onFetchTiers}>
-                {busy.tiers ? "Sincronizando…" : "Sincronizar tiers"}
-              </button>
-            </div>
-          </section>
-        {/if}
+        <section class="side-section">
+          <h4>ProtonDB</h4>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={cfg.protondb_enabled} onchange={save} />
+            Consultar compatibilidad
+          </label>
+          <div class="side-row" style="margin-top:8px;">
+            <button class="ghost" disabled={busy.tiers} onclick={onFetchTiers}>
+              {busy.tiers ? "Sincronizando…" : "Sincronizar tiers"}
+            </button>
+          </div>
+        </section>
       {:else}
         <section class="side-section">
           <h4>Registro</h4>
