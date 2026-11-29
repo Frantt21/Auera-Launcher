@@ -34,7 +34,11 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .register_uri_scheme_protocol("auera", |_ctx, request| media::respond(&request))
+        .register_asynchronous_uri_scheme_protocol("auera", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(media::respond(&request));
+            });
+        })
         .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);

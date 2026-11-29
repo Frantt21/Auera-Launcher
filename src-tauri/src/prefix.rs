@@ -31,6 +31,9 @@ impl Proton {
 }
 
 pub fn detect_protons() -> Vec<Proton> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let mut found: Vec<Proton> = Vec::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in steam_roots() {
@@ -486,6 +489,9 @@ pub fn proton_label(compat: &Path) -> Option<String> {
 /// Primero por el id del lanzador, luego comparando la instalación con sus
 /// bases (Hydra, Steam, Lutris) y al final por prefijos junto al juego.
 pub fn detect_for(game: &Game) -> Option<(PathBuf, Option<String>)> {
+    if cfg!(windows) {
+        return None;
+    }
     if let Some(prefix) = game.prefix.as_ref().filter(|p| p.exists()) {
         return Some((prefix.clone(), game.proton.clone()));
     }

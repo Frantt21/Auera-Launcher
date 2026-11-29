@@ -55,14 +55,20 @@ impl Service {
         let prefs = Prefs::load();
         let mut library = Library::load();
         let protons = prefix::detect_protons();
-        let cache = crate::api::protondb::load_cache();
-        for game in &mut library.games {
-            if let Some(tier) = game.app_id.and_then(|id| cache.get(&id)) {
-                game.tier = *tier;
-            }
-            if let Some(label) = game.proton.as_ref() {
-                if let Some(p) = prefix::best_proton(&protons, label) {
-                    game.proton = Some(p);
+        let cache = if cfg!(windows) {
+            std::collections::HashMap::new()
+        } else {
+            crate::api::protondb::load_cache()
+        };
+        if !cfg!(windows) {
+            for game in &mut library.games {
+                if let Some(tier) = game.app_id.and_then(|id| cache.get(&id)) {
+                    game.tier = *tier;
+                }
+                if let Some(label) = game.proton.as_ref() {
+                    if let Some(p) = prefix::best_proton(&protons, label) {
+                        game.proton = Some(p);
+                    }
                 }
             }
         }
@@ -302,7 +308,9 @@ impl Service {
 // --- funciones libres que lanzan trabajo en segundo plano ---
 
 pub fn start_background(app: AppHandle) {
-    start_prefix_scan(app.clone());
+    if !cfg!(windows) {
+        start_prefix_scan(app.clone());
+    }
     start_gamepad(app);
 }
 
@@ -327,8 +335,10 @@ pub fn start_scan(app: AppHandle) {
         service.emit_library();
         service.emit_busy();
         start_art(app2.clone(), None);
-        start_tiers(app2.clone());
-        start_prefix_scan(app2.clone());
+        if !cfg!(windows) {
+            start_tiers(app2.clone());
+            start_prefix_scan(app2.clone());
+        }
     });
 }
 
@@ -400,6 +410,9 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
 }
 
 pub fn start_tiers(app: AppHandle) {
+    if cfg!(windows) {
+        return;
+    }
     let service = app.state::<Service>();
     if service.tier_fetching.swap(true, Ordering::SeqCst) {
         return;
@@ -435,6 +448,9 @@ pub fn start_tiers(app: AppHandle) {
 }
 
 pub fn start_prefix_scan(app: AppHandle) {
+    if cfg!(windows) {
+        return;
+    }
     let service = app.state::<Service>();
     let pending: Vec<Game> = service
         .games()
@@ -620,6 +636,9 @@ fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std
 /// Prefijo elegido a mano en el diálogo del juego: se valida y se saca el
 /// Proton del propio prefijo cuando lo tiene.
 pub fn pick_prefix(app: AppHandle, id: String, chosen: String) {
+    if cfg!(windows) {
+        return;
+    }
     let service = app.state::<Service>();
     let Some(prefix) = prefix::normalize(&prefix::expand(&chosen)) else {
         service.toast("Esa carpeta no es un prefijo Wine".into());
@@ -689,6 +708,9 @@ pub fn create_shortcut(app: AppHandle, id: String) {
 
 /// Capa de compatibilidad elegida a mano; vacío vuelve a la automática.
 pub fn set_proton(app: AppHandle, id: String, label: String) {
+    if cfg!(windows) {
+        return;
+    }
     let service = app.state::<Service>();
     let proton = if label.trim().is_empty() {
         None
@@ -726,6 +748,9 @@ pub fn compute_size(app: AppHandle, id: String) {
 }
 
 pub fn create_prefix(app: AppHandle, id: String, proton_label: String) {
+    if cfg!(windows) {
+        return;
+    }
     let app2 = app.clone();
     std::thread::spawn(move || {
         let service = app2.state::<Service>();
@@ -760,6 +785,9 @@ pub fn create_prefix(app: AppHandle, id: String, proton_label: String) {
 }
 
 pub fn detect_prefix(app: AppHandle, id: String) {
+    if cfg!(windows) {
+        return;
+    }
     let app2 = app.clone();
     std::thread::spawn(move || {
         let service = app2.state::<Service>();
