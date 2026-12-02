@@ -4,7 +4,7 @@ use std::process::Command;
 use serde::Serialize;
 
 use crate::config;
-use crate::model::{Game, Platform, Source};
+use crate::model::{Game, Source};
 use crate::scan::{hydra, steam, steam_roots};
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +300,24 @@ fn hydra_prefix_for_dir(install_dir: &Path) -> Option<(PathBuf, Option<String>)>
     None
 }
 
+/// Prefijo de Hydra para un juego que se escaneó como carpeta y no comparte id:
+/// se empareja por título con la biblioteca de Hydra (instalada o no).
+fn hydra_prefix_by_title(title: &str) -> Option<(PathBuf, Option<String>)> {
+    let needle = crate::scan::normalize(title);
+    if needle.is_empty() {
+        return None;
+    }
+    for entry in hydra::entries() {
+        if crate::scan::normalize(&entry.title) != needle {
+            continue;
+        }
+        if let Some(found) = hydra_convention_prefix(&entry.object_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Una de las rutas contiene a la otra como carpeta, no como prefijo de texto.
 fn related_paths(a: &str, b: &str) -> bool {
     let under = |root: &str, path: &str| {
@@ -487,9 +505,15 @@ pub fn proton_label(compat: &Path) -> Option<String> {
 /// bases (Hydra, Steam, Lutris) y al final por prefijos junto al juego.
 pub fn detect_for(game: &Game) -> Option<(PathBuf, Option<String>)> {
     if let Some(prefix) = game.prefix.as_ref().filter(|p| p.exists()) {
-        return Some((prefix.clone(), game.proton.clone()));
+        // Sin capa elegida se deduce del propio prefijo, no se deja vacía.
+        let proton = game
+            .proton
+            .clone()
+            .or_else(|| proton_label(&compat_dir(prefix)));
+        return Some((prefix.clone(), proton));
     }
-    if game.platform != Platform::Windows {
+    // Un `.exe` usa Wine aunque la plataforma se haya fijado a mano.
+    if !game.needs_wine() {
         return None;
     }
 
@@ -497,6 +521,9 @@ pub fn detect_for(game: &Game) -> Option<(PathBuf, Option<String>)> {
         return Some(found);
     }
     if let Some(found) = by_install_dir(&game.install_dir) {
+        return Some(found);
+    }
+    if let Some(found) = hydra_prefix_by_title(&game.title) {
         return Some(found);
     }
 

@@ -168,6 +168,11 @@
     onChanged();
   }
 
+  async function setPlatform(platform) {
+    await invoke("set_platform", { id: game.id, platform: platform || null });
+    onChanged();
+  }
+
   async function detectPrefix() {
     await invoke("detect_prefix", { id: game.id });
     onChanged();
@@ -251,7 +256,7 @@
   <div class="detail-info glass">
     <div><span>Horas jugadas</span><b>{playtime}</b></div>
     <div><span>Peso</span><b>{size}</b></div>
-    <div><span>Plataforma</span><b class="detail-platform">{game.platform}</b></div>
+    <div><span>Plataforma</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
   </div>
 </div>
 
@@ -290,6 +295,25 @@
                 <Icon name="chevron" size={12} />
               </label>
               <p class="side-hint">Proton con el que se lanza el juego. «Automática» usa el que indique el prefijo.</p>
+            </section>
+
+            <section class="side-section">
+              <h4>Plataforma</h4>
+              <label class="side-select">
+                <select
+                  value={game.platform_locked ? game.platform : ""}
+                  onchange={(e) => setPlatform(e.currentTarget.value)}
+                >
+                  <option value="">Automática</option>
+                  <option value="windows">Windows</option>
+                  <option value="linux">Linux</option>
+                </select>
+                <Icon name="chevron" size={12} />
+              </label>
+              <p class="side-hint">
+                «Automática» la deduce del ejecutable. Fijada a mano, los escaneos no la cambian y los .exe siguen
+                lanzándose con Proton.
+              </p>
             </section>
           {:else if optionsTab === "files"}
             <section class="side-section">

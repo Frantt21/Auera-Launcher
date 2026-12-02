@@ -269,6 +269,10 @@
     applyLibrary(b.games);
   }
 
+  function clearFilters() {
+    applyPrefs({ ...prefs, source: null, platform: null, favorites_only: false });
+  }
+
   async function applyPrefs(p) {
     prefs = p;
     await invoke("set_prefs", { prefs: p });
@@ -326,6 +330,8 @@
         onHover={(g) => hoverBackdrop(g ? g.id : null)}
         onContext={openContext}
         {query}
+        filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only)}
+        onClearFilters={clearFilters}
       />
     {:else if view === "detail" && selectedGame}
       <Detail
@@ -372,7 +378,7 @@
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
           <button class="ghost" onclick={() => (pendingDelete = null)}>Cancelar</button>
-          <button class="danger" onclick={deleteGame}>Eliminar</button>
+          <button class="danger2" onclick={deleteGame}>Eliminar</button>
         </div>
       </div>
     </div>

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -20,6 +19,13 @@ pub struct HydraGame {
     pub steam_shortcut: Option<u32>,
     pub playtime_min: u64,
     pub last_played: Option<i64>,
+}
+
+/// Entrada de la biblioteca de Hydra sin exigir que esté instalada.
+#[derive(Debug, Clone)]
+pub struct HydraEntry {
+    pub object_id: String,
+    pub title: String,
 }
 
 /// Hydra guarda su biblioteca en LevelDB (`hydra-db`), sin formato público.
@@ -105,46 +111,102 @@ fn fingerprint() -> u64 {
 
 fn read_all() -> Vec<HydraGame> {
     let mut found = Vec::new();
-    let mut seen = HashSet::new();
     for path in db_files() {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
         for game in read_games(&bytes) {
-            if seen.insert(game.object_id.clone()) {
-                found.push(game);
-            }
+            merge_entry(&mut found, game);
         }
     }
     found
 }
 
-/// Los juegos están serializados empezando por `canonicalId`, así que se parsea
-/// desde esa marca. Trocear los segmentos por bytes no ASCII descartaba
-/// cualquier título con acentos o símbolos.
+/// Los registros de LevelDB mezclan JSON con bytes binarios y no todos empiezan
+/// por el mismo campo: los de tienda abren con `canonicalId` y los personales
+/// con `title`. Se intenta parsear desde cada `{` y se salta el objeto entero
+/// cuando es válido, así se recorren los segmentos una sola vez.
 fn read_games(bytes: &[u8]) -> Vec<HydraGame> {
-    const MARKER: &str = "{\"canonicalId\"";
-    const MAX_OBJECT: usize = 16 * 1024;
-
-    let text = String::from_utf8_lossy(bytes);
-    let mut games = Vec::new();
-    let mut search = 0;
-    while let Some(found) = text[search..].find(MARKER) {
-        let start = search + found;
-        search = start + MARKER.len();
-        let end = (start + MAX_OBJECT).min(text.len());
-        let slice = text.get(start..end).unwrap_or(&text[start..]);
-        let mut stream = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
-        if let Some(Ok(value)) = stream.next() {
-            if let Some(game) = to_entry(&value) {
-                games.push(game);
-            }
+    let mut games: Vec<HydraGame> = Vec::new();
+    each_object(bytes, |value| {
+        if let Some(game) = to_entry(value) {
+            merge_entry(&mut games, game);
         }
-    }
+    });
     games
 }
 
+/// Biblioteca completa: sirve para emparejar un juego de carpeta con su prefijo.
+pub fn entries() -> Vec<HydraEntry> {
+    static CACHE: OnceLock<Mutex<(u64, Vec<HydraEntry>)>> = OnceLock::new();
+    let stamp = fingerprint();
+    let cache = CACHE.get_or_init(|| Mutex::new((0, Vec::new())));
+    let mut guard = cache.lock().unwrap();
+    if guard.0 == stamp && !guard.1.is_empty() {
+        return guard.1.clone();
+    }
+    let mut found: Vec<HydraEntry> = Vec::new();
+    for path in db_files() {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        each_object(&bytes, |value| {
+            let Some(entry) = to_header(value) else {
+                return;
+            };
+            if !found.iter().any(|seen| seen.object_id == entry.object_id) {
+                found.push(entry);
+            }
+        });
+    }
+    *guard = (stamp, found.clone());
+    found
+}
+
+fn to_header(value: &Value) -> Option<HydraEntry> {
+    if value.get("isDeleted").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    Some(HydraEntry {
+        title: value.get("title")?.as_str()?.to_string(),
+        object_id: value.get("objectId")?.as_str()?.to_string(),
+    })
+}
+
+/// Recorre los objetos JSON de los segmentos saltando el binario de LevelDB.
+fn each_object(bytes: &[u8], mut visit: impl FnMut(&Value)) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut index = 0;
+    while let Some(offset) = text[index..].find('{') {
+        let start = index + offset;
+        let mut stream = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        match stream.next() {
+            Some(Ok(value)) => {
+                index = start + stream.byte_offset().max(1);
+                visit(&value);
+            }
+            _ => index = start + 1,
+        }
+    }
+}
+
+/// Los segmentos repiten el mismo juego al cambiar el tiempo jugado: gana el
+/// registro más reciente.
+fn merge_entry(games: &mut Vec<HydraGame>, fresh: HydraGame) {
+    match games.iter_mut().find(|g| g.object_id == fresh.object_id) {
+        Some(existing) => {
+            if fresh.last_played.unwrap_or(0) >= existing.last_played.unwrap_or(0) {
+                *existing = fresh;
+            }
+        }
+        None => games.push(fresh),
+    }
+}
+
 fn to_entry(value: &Value) -> Option<HydraGame> {
+    if value.get("isDeleted").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
     let title = value.get("title")?.as_str()?.to_string();
     let object_id = value.get("objectId")?.as_str()?.to_string();
     let shop = value.get("shop").and_then(Value::as_str).unwrap_or("hydra");
@@ -232,3 +294,40 @@ fn parse_timestamp(raw: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3_600 + minute * 60 + second as i64)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(id: &str, start: &str, exe: &str, extra: &str) -> String {
+        format!(
+            "{{{start}\"title\":\"Juego ñ\",\"objectId\":\"{id}\",\"shop\":\"custom\",\"executablePath\":\"{exe}\",\"playTimeInMilliseconds\":600000{extra}}}",
+        )
+    }
+
+    #[test]
+    fn lee_tienda_y_juego_personal() {
+        let exe = std::env::current_exe().unwrap().to_string_lossy().to_string();
+        let raw = format!(
+            "ruido\u{1}\u{2}{}{}",
+            object("a", "\"canonicalId\":\"228980\",", &exe, ",\"lastTimePlayed\":\"2026-11-29T10:00:00.000Z\""),
+            object("b", "", &exe, ",\"lastTimePlayed\":\"2026-11-30T10:00:00.000Z\"")
+        );
+        let games = read_games(raw.as_bytes());
+        assert_eq!(games.len(), 2);
+    }
+
+    #[test]
+    fn ignora_borrados_y_gana_el_registro_reciente() {
+        let exe = std::env::current_exe().unwrap().to_string_lossy().to_string();
+        let raw = format!(
+            "{}{}{}",
+            object("a", "", &exe, ",\"lastTimePlayed\":\"2026-11-29T10:00:00.000Z\""),
+            object("a", "", &exe, ",\"isDeleted\":true"),
+            object("a", "", &exe, ",\"lastTimePlayed\":\"2026-11-30T10:00:00.000Z\",\"playTimeInMilliseconds\":900000")
+        );
+        let games = read_games(raw.as_bytes());
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].playtime_min, 15);
+    }
+}

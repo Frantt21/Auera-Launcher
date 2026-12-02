@@ -4,6 +4,7 @@
   export let value;
   export let options = [];
   export let onChange = () => {};
+  export let prefix = "";
   // Acciones sueltas bajo el separador, como marcar solo favoritos.
   export let extras = [];
 
@@ -36,6 +37,7 @@
 
 <div class="dropdown">
   <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? (open = false) : show())}>
+    {#if prefix}<span class="dropdown-prefix">{prefix}</span>{/if}
     <span>{current}</span>
     <Icon name="chevron" size={12} />
   </button>

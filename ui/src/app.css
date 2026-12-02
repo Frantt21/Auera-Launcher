@@ -84,6 +84,15 @@ button.danger {
     cursor: pointer;
 }
 
+button.danger2 {
+    background: var(--danger);
+    color: #ffffff;
+    border: none;
+    padding: 6px 12px;
+    cursor: pointer;
+    border-radius: var(--radius);
+}
+
 .dropdown {
     display: inline-flex;
 }
@@ -104,6 +113,11 @@ button.danger {
 
 .dropdown-toggle:hover {
     background: rgba(255, 255, 255, 0.09);
+}
+
+.dropdown-prefix {
+    color: var(--muted);
+    font-size: 12px;
 }
 
 .dropdown-scrim {
@@ -184,13 +198,10 @@ button.danger {
 .scroll {
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-width: none;
 }
 .scroll::-webkit-scrollbar {
-    width: 8px;
-}
-.scroll::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: 4px;
+    display: none;
 }
 
 .backdrop {
@@ -452,6 +463,7 @@ button.danger {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -459,11 +471,7 @@ button.danger {
 }
 
 .rail-favorites::-webkit-scrollbar {
-    width: 4px;
-}
-.rail-favorites::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: 2px;
+    display: none;
 }
 
 .rail-fav {
@@ -641,11 +649,14 @@ button.danger {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 18px;
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
-    background: var(--glass);
     border-radius: var(--radius);
-    backdrop-filter: blur(18px);
+}
+
+.side-nav2{
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: var(--radius);
 }
 
 .side-nav button {
@@ -927,6 +938,16 @@ button.danger {
     gap: 20px;
     height: 100%;
     padding: 18px;
+}
+
+.library-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    margin-top: 40px;
+    font-size: 13px;
+    color: var(--muted);
 }
 
 .check-row {

@@ -6,7 +6,7 @@
 
   export let query = "";
   export let onQuery = () => {};
-  export let prefs = { sort: "recent", favorites_only: false };
+  export let prefs = { sort: "recent", source: null, platform: null, favorites_only: false };
   export let onPrefsChange = () => {};
   export let back = false;
   export let onBack = () => {};
@@ -18,6 +18,22 @@
     { value: "name", label: "Nombre" },
     { value: "playtime", label: "Tiempo" },
     { value: "size", label: "Tamaño" },
+  ];
+
+  const sources = [
+    { value: "", label: "Todos" },
+    { value: "steam", label: "Steam" },
+    { value: "epic", label: "Epic" },
+    { value: "heroic", label: "Heroic" },
+    { value: "hydra", label: "Hydra" },
+    { value: "desktop", label: "Desktop" },
+    { value: "manual", label: "Carpetas" },
+  ];
+
+  const platforms = [
+    { value: "", label: "Todas" },
+    { value: "windows", label: "Windows" },
+    { value: "linux", label: "Linux" },
   ];
 
   $: extras = [
@@ -76,6 +92,18 @@
       <Icon name="search" size={14} />
     </button>
     <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
+    <Dropdown
+      prefix="Origen"
+      value={prefs.source ?? ""}
+      options={sources}
+      onChange={(source) => update({ source: source || null })}
+    />
+    <Dropdown
+      prefix="Plataforma"
+      value={prefs.platform ?? ""}
+      options={platforms}
+      onChange={(platform) => update({ platform: platform || null })}
+    />
   </div>
 
   <button

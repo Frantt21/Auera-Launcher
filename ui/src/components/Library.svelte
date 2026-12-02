@@ -8,6 +8,8 @@
   export let onHover = () => {};
   export let onContext = () => {};
   export let query = "";
+  export let filtersActive = false;
+  export let onClearFilters = () => {};
 
   $: filtered = games.filter((g) =>
     g.title.toLowerCase().includes(query.toLowerCase())
@@ -21,6 +23,11 @@
     {/each}
   </div>
   {#if filtered.length === 0}
-    <div style="opacity:.6;text-align:center;margin-top:40px;">Sin juegos</div>
+    <div class="library-empty">
+      <span>{filtersActive ? "Ningún juego coincide con los filtros" : "Sin juegos"}</span>
+      {#if filtersActive}
+        <button class="ghost" onclick={onClearFilters}>Quitar filtros</button>
+      {/if}
+    </div>
   {/if}
 </div>

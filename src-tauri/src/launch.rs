@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::{Child, Command};
 
-use crate::model::{Game, Platform};
+use crate::model::Game;
 use crate::prefix::{self, Proton};
 
 pub struct Plan {
@@ -33,7 +33,7 @@ pub fn plan(game: &Game, protons: &[Proton]) -> Result<Plan, String> {
         .unwrap_or(&game.install_dir)
         .to_path_buf();
 
-    if cfg!(windows) || game.platform == Platform::Linux {
+    if cfg!(windows) || !game.needs_wine() {
         return native(executable, cwd);
     }
 
@@ -108,7 +108,7 @@ fn native(executable: PathBuf, cwd: PathBuf) -> Result<Plan, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Source;
+    use crate::model::{Platform, Source};
 
     fn juego(prefix: Option<&str>) -> Game {
         let mut game = Game::new(
@@ -118,7 +118,7 @@ mod tests {
             PathBuf::from("/tmp"),
         );
         game.platform = Platform::Windows;
-        game.executable = Some(PathBuf::from("/bin/true"));
+        game.executable = Some(PathBuf::from("/tmp/juego.exe"));
         game.prefix = prefix.map(PathBuf::from);
         game
     }

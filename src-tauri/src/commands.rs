@@ -86,6 +86,11 @@ pub fn set_proton(app: AppHandle, id: String, label: String) {
 }
 
 #[tauri::command]
+pub fn set_platform(app: AppHandle, id: String, platform: Option<String>) {
+    service::set_platform(app, id, platform);
+}
+
+#[tauri::command]
 pub fn compute_size(app: AppHandle, id: String) {
     service::compute_size(app, id);
 }

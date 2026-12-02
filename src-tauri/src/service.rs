@@ -203,7 +203,7 @@ impl Service {
             return Err("Ya hay un juego en ejecución".into());
         }
 
-        if cfg!(unix) && game.platform == Platform::Windows && game.proton.is_none() {
+        if cfg!(unix) && game.needs_wine() && game.proton.is_none() {
             if let Some(prefix) = game.prefix.clone() {
                 let compat = prefix::compat_dir(&prefix::expand(&prefix.to_string_lossy()));
                 if let Some(name) = prefix::proton_label(&compat)
@@ -221,7 +221,7 @@ impl Service {
             }
         }
 
-        if cfg!(unix) && game.platform == Platform::Windows && game.prefix.is_none() {
+        if cfg!(unix) && game.needs_wine() && game.prefix.is_none() {
             if let Some((prefix, proton)) = prefix::detect_for(&game) {
                 game.prefix = Some(prefix);
                 if let Some(label) = proton {
@@ -238,7 +238,7 @@ impl Service {
             }
         }
 
-        if cfg!(unix) && game.platform == Platform::Windows && game.proton.is_some() {
+        if cfg!(unix) && game.needs_wine() && game.proton.is_some() {
             if game.prefix.is_none() || game.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true) {
                 match prefix::ensure(&mut game, &self.protons) {
                     Ok(p) => {
@@ -706,6 +706,32 @@ pub fn set_proton(app: AppHandle, id: String, label: String) {
     service.toast("Capa de compatibilidad actualizada".into());
 }
 
+/// Plataforma elegida a mano; vacío vuelve a la detectada por el ejecutable.
+pub fn set_platform(app: AppHandle, id: String, platform: Option<String>) {
+    let service = app.state::<Service>();
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&id) {
+            match platform.as_deref() {
+                Some("windows") => {
+                    stored.platform = Platform::Windows;
+                    stored.platform_locked = true;
+                }
+                Some("linux") => {
+                    stored.platform = Platform::Linux;
+                    stored.platform_locked = true;
+                }
+                _ => {
+                    stored.platform_locked = false;
+                    stored.platform = scan::detect_platform(stored.executable.as_ref());
+                }
+            }
+        }
+        lib.save();
+    }
+    service.emit_library();
+}
+
 pub fn compute_size(app: AppHandle, id: String) {
     let app2 = app.clone();
     std::thread::spawn(move || {
@@ -783,7 +809,7 @@ pub fn detect_prefix(app: AppHandle, id: String) {
             }
             service.emit_library();
             service.log("Prefijo detectado".into());
-        } else if game.platform == Platform::Windows {
+        } else if game.needs_wine() {
             app2.state::<Service>().toast("No se encontró prefijo".into());
         } else {
             app2.state::<Service>().toast("Juego nativo: no necesita prefijo".into());

@@ -74,6 +74,7 @@ pub fn run() {
             commands::open_path,
             commands::create_shortcut,
             commands::set_proton,
+            commands::set_platform,
             commands::create_prefix,
             commands::detect_prefix,
             commands::pick_prefix,

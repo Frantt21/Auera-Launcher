@@ -61,8 +61,18 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
     }
     folders::scan(&cfg.watched_folders, &mut games);
 
-    let mut seen = HashSet::new();
-    games.retain(|g| seen.insert(g.install_dir.clone()));
+    // Un mismo juego puede llegar por launcher y por carpeta vigilada: se
+    // conserva el primero (más metadatos) y se descarta el resto.
+    let mut seen_dirs = HashSet::new();
+    let mut seen_exes = HashSet::new();
+    games.retain(|g| {
+        seen_dirs.insert(g.install_dir.clone())
+            && g
+                .executable
+                .as_ref()
+                .map(|exe| seen_exes.insert(exe.clone()))
+                .unwrap_or(true)
+    });
     games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
     games
 }

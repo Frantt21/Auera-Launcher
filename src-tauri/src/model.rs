@@ -193,6 +193,14 @@ impl Game {
         }
     }
 
+    /// Un `.exe` necesita Wine/Proton aunque la plataforma se elija a mano.
+    pub fn needs_wine(&self) -> bool {
+        match self.executable.as_ref().and_then(|path| path.extension()) {
+            Some(ext) => ext.eq_ignore_ascii_case("exe"),
+            None => self.platform == Platform::Windows,
+        }
+    }
+
     /// Un juego de Windows es lanzable en Linux mediante Proton.
     pub fn compatible(&self) -> bool {
         if self.blocked {
@@ -235,4 +243,20 @@ pub fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_exe_necesita_wine_aunque_se_marque_linux() {
+        let mut game = Game::new("x".into(), "X".into(), Source::Manual, PathBuf::from("/tmp"));
+        game.platform = Platform::Linux;
+        game.executable = Some(PathBuf::from("/tmp/juego.exe"));
+        assert!(game.needs_wine());
+
+        game.executable = Some(PathBuf::from("/tmp/juego.sh"));
+        assert!(!game.needs_wine());
+    }
 }
