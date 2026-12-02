@@ -33,6 +33,17 @@
     open = false;
     if (next !== value) onChange(next);
   }
+
+  // El menú vive en <body> para que ningún `backdrop-filter` ancestro lo
+  // convierta en un bloque contenedor de `position: fixed`.
+  function portal(node) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
 </script>
 
 <div class="dropdown">
@@ -42,8 +53,8 @@
     <Icon name="chevron" size={12} />
   </button>
   {#if open}
-    <div class="dropdown-scrim" onclick={() => (open = false)}></div>
-    <div class="dropdown-menu glass" style={`top:${anchor.top}px;left:${anchor.left}px;`}>
+    <div use:portal class="dropdown-scrim" onclick={() => (open = false)}></div>
+    <div use:portal class="dropdown-menu glass" style={`top:${anchor.top}px;left:${anchor.left}px;`}>
       {#each options as opt (opt.value)}
         <button class:active={opt.value === value} onclick={() => choose(opt.value)}>{opt.label}</button>
       {/each}

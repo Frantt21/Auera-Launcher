@@ -1,5 +1,6 @@
 <script>
   import { onMount } from "svelte";
+  import { fly, fade } from "svelte/transition";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import Titlebar from "./components/Titlebar.svelte";
@@ -8,6 +9,7 @@
   import Detail from "./components/Detail.svelte";
   import Settings from "./components/Settings.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import LightRays from "./components/LightRays.svelte";
   import Icon from "./components/Icon.svelte";
   import { rgbToHex } from "./lib/tauri";
   import { locale, t } from "./lib/i18n";
@@ -460,6 +462,9 @@
 />
 
 <div class="shell" class:adjusting>
+  {#if cfg?.light_rays}
+    <LightRays paused={bgActive >= 0} />
+  {/if}
   {#if bgUrls[0]}
     <div class="backdrop" class:visible={bgActive === 0}>
       <img class="backdrop-image" src={bgUrls[0]} alt="" style={style0} />
@@ -496,49 +501,64 @@
 
   <div class="content">
     {#if fatal}
-      <div class="glass" style="padding:20px;">
-        <strong>{$t("app.initError")}</strong>
-        <div class="muted" style="margin-top:8px;font-size:13px;">{fatal}</div>
+      <div class="screen" in:fade={{ duration: 180 }} out:fade={{ duration: 120 }}>
+        <div class="glass" style="padding:20px;">
+          <strong>{$t("app.initError")}</strong>
+          <div class="muted" style="margin-top:8px;font-size:13px;">{fatal}</div>
+        </div>
       </div>
     {:else if view === "library"}
-      <Library
-        games={visibleGames}
-        {mediaBase}
-        {running}
-        accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
-        onSelect={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
-        onHover={(g) => hoverBackdrop(g ? g.id : null)}
-        onContext={openContext}
-        {query}
-        filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only)}
-        onClearFilters={clearFilters}
-      />
+      <div
+        class="screen"
+        in:fly={{ y: 14, duration: 280, delay: 20 }}
+        out:fly={{ y: -10, duration: 160 }}
+      >
+        <Library
+          games={visibleGames}
+          {mediaBase}
+          {running}
+          accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
+          onSelect={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
+          onHover={(g) => hoverBackdrop(g ? g.id : null)}
+          onContext={openContext}
+          {query}
+          filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only)}
+          onClearFilters={clearFilters}
+        />
+      </div>
     {:else if view === "detail" && selectedGame}
-      <Detail
-        game={selectedGame}
-        {mediaBase}
-        accent={selectedAccent}
-        accentRgb={selectedAccentRgb}
-        {protons}
-        {running}
-        onToast={pushToast}
-        onChanged={onChanged}
-        onAdjustBackground={startAdjust}
-        bind:optionsOpen={detailOptions}
-      />
+      {#key selectedGame.id}
+        <div class="screen" in:fade={{ duration: 200 }} out:fade={{ duration: 140 }}>
+          <Detail
+            game={selectedGame}
+            {mediaBase}
+            accent={selectedAccent}
+            accentRgb={selectedAccentRgb}
+            {protons}
+            {running}
+            onToast={pushToast}
+            onChanged={onChanged}
+            onAdjustBackground={startAdjust}
+            bind:optionsOpen={detailOptions}
+          />
+        </div>
+      {/key}
     {:else if view === "settings" && cfg}
-      <Settings
-        cfg={cfg}
-        {log}
-        {busy}
-        {protons}
-        {dataDir}
-        linux={os === "linux"}
-        onScan={scan}
-        onFetchArt={fetchArt}
-        onFetchTiers={fetchTiers}
-        onLang={(lang) => locale.set(lang)}
-      />
+      <div class="screen" in:fly={{ y: 10, duration: 240 }} out:fade={{ duration: 140 }}>
+        <Settings
+          cfg={cfg}
+          {log}
+          {busy}
+          {protons}
+          {dataDir}
+          linux={os === "linux"}
+          onScan={scan}
+          onFetchArt={fetchArt}
+          onFetchTiers={fetchTiers}
+          onLang={(lang) => locale.set(lang)}
+          onConfig={(next) => (cfg = next)}
+        />
+      </div>
     {/if}
   </div>
 
