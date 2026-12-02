@@ -1,6 +1,7 @@
 <script>
   import Icon from "./Icon.svelte";
   import { mediaUrl } from "../lib/tauri";
+  import { t } from "../lib/i18n";
 
   export let view;
   export let onNavigate;
@@ -40,7 +41,9 @@
       class="rail-running"
       class:launching={running.launching}
       onclick={() => onOpen(running)}
-      title={`${running.launching ? "Iniciando" : "En juego"}: ${running.title}`}
+      title={running.launching
+        ? $t("rail.launchingTitle", { values: { name: running.title } })
+        : $t("rail.inGameTitle", { values: { name: running.title } })}
     >
       {#if running.art?.icon}
         <img src={mediaUrl(mediaBase, running.art.icon, 104)} alt={running.title} loading="lazy" />

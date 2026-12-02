@@ -16,7 +16,9 @@
     "vite": "^8.3.8"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.86.0",
     "@tauri-apps/api": "^2.12.5",
-    "@tauri-apps/plugin-dialog": "^2.8.4"
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "svelte-i18n": "^4.0.1"
   }
 }

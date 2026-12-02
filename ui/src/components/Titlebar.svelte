@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
+  import { t } from "../lib/i18n";
 
   export let query = "";
   export let onQuery = () => {};
@@ -13,32 +14,32 @@
   export let settings = false;
   export let onSettings = () => {};
 
-  const sorts = [
-    { value: "recent", label: "Recientes" },
-    { value: "name", label: "Nombre" },
-    { value: "playtime", label: "Tiempo" },
-    { value: "size", label: "Tamaño" },
+  $: sorts = [
+    { value: "recent", label: $t("titlebar.sortRecent") },
+    { value: "name", label: $t("titlebar.sortName") },
+    { value: "playtime", label: $t("titlebar.sortPlaytime") },
+    { value: "size", label: $t("titlebar.sortSize") },
   ];
 
-  const sources = [
-    { value: "", label: "Todos" },
+  $: sources = [
+    { value: "", label: $t("titlebar.sourceAll") },
     { value: "steam", label: "Steam" },
     { value: "epic", label: "Epic" },
     { value: "heroic", label: "Heroic" },
     { value: "hydra", label: "Hydra" },
     { value: "desktop", label: "Desktop" },
-    { value: "manual", label: "Carpetas" },
+    { value: "manual", label: $t("titlebar.sourceFolders") },
   ];
 
-  const platforms = [
-    { value: "", label: "Todas" },
+  $: platforms = [
+    { value: "", label: $t("titlebar.platformAll") },
     { value: "windows", label: "Windows" },
     { value: "linux", label: "Linux" },
   ];
 
   $: extras = [
     {
-      label: "Solo favoritos",
+      label: $t("titlebar.favoritesOnly"),
       active: prefs.favorites_only,
       onSelect: () => update({ favorites_only: !prefs.favorites_only }),
     },
@@ -94,50 +95,52 @@
 
 <div class="titlebar" data-tauri-drag-region="deep" use:noMaximize>
   {#if back}
-    <button class="title-back" data-tauri-drag-region="false" onclick={onBack} aria-label="Volver">
+    <button class="title-back" data-tauri-drag-region="false" onclick={onBack} aria-label={$t("titlebar.back")}>
       <Icon name="back" size={16} />
     </button>
   {/if}
 
-  <div class="title-search" class:open data-tauri-drag-region="false">
-    <input
-      bind:this={inputEl}
-      value={query}
-      placeholder="Buscar..."
-      oninput={(e) => onQuery(e.currentTarget.value)}
-      onkeydown={(e) => { if (e.key === "Escape") toggleSearch(); }}
-    />
-    <button class="title-search-btn" onclick={toggleSearch} aria-label={open ? "Cerrar búsqueda" : "Buscar"}>
-      <Icon name="search" size={14} />
-    </button>
-    <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
-    <Dropdown
-      prefix="Origen"
-      value={prefs.source ?? ""}
-      options={sources}
-      onChange={(source) => update({ source: source || null })}
-    />
-    <Dropdown
-      prefix="Plataforma"
-      value={prefs.platform ?? ""}
-      options={platforms}
-      onChange={(platform) => update({ platform: platform || null })}
-    />
-  </div>
+  {#if !back && !settings}
+    <div class="title-search" class:open data-tauri-drag-region="false">
+      <input
+        bind:this={inputEl}
+        value={query}
+        placeholder={$t("titlebar.searchPlaceholder")}
+        oninput={(e) => onQuery(e.currentTarget.value)}
+        onkeydown={(e) => { if (e.key === "Escape") toggleSearch(); }}
+      />
+      <button class="title-search-btn" onclick={toggleSearch} aria-label={open ? $t("titlebar.closeSearch") : $t("titlebar.search")}>
+        <Icon name="search" size={14} />
+      </button>
+      <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
+      <Dropdown
+        prefix={$t("titlebar.source")}
+        value={prefs.source ?? ""}
+        options={sources}
+        onChange={(source) => update({ source: source || null })}
+      />
+      <Dropdown
+        prefix={$t("titlebar.platform")}
+        value={prefs.platform ?? ""}
+        options={platforms}
+        onChange={(platform) => update({ platform: platform || null })}
+      />
+    </div>
+  {/if}
 
   <button
     class="title-settings"
     class:active={settings}
     data-tauri-drag-region="false"
     onclick={onSettings}
-    aria-label="Ajustes"
+    aria-label={$t("titlebar.settings")}
   >
     <Icon name="settings" size={15} />
   </button>
 
   <div class="window-cluster" data-tauri-drag-region="false">
-    <button aria-label="Minimizar" onclick={minimize}><Icon name="min" size={12} /></button>
+    <button aria-label={$t("titlebar.minimize")} onclick={minimize}><Icon name="min" size={12} /></button>
     <span class="cluster-divider"></span>
-    <button class="danger" aria-label="Cerrar" onclick={close}><Icon name="close" size={12} /></button>
+    <button class="danger" aria-label={$t("titlebar.close")} onclick={close}><Icon name="close" size={12} /></button>
   </div>
 </div>
