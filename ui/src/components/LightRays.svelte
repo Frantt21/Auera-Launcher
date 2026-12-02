@@ -1,11 +1,13 @@
 <script>
   import { onMount } from "svelte";
+  import { fpsInterval, normalizeFps } from "../lib/fps";
 
   export let paused = false;
+  export let color = "#e6e6ec";
+  export let fps = 30;
 
   const MAX_PULSES = 4;
   const PIXEL_BUDGET = 1.6e6;
-  const FPS = 30;
 
   const ORIGINS = {
     "top-left": { anchor: [0, -0.2], dir: [0, 1] },
@@ -221,7 +223,7 @@ void main() {
     return x * x * x * (x * (x * 6 - 15) + 10);
   };
 
-  function createEngine(canvas) {
+  function createEngine(canvas, colorValue) {
     const container = canvas.parentElement;
     const gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -237,7 +239,7 @@ void main() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const settings = {
       origin: ORIGINS["top-center"],
-      color: parseColor("#e6e6ec") || [1, 1, 1],
+      color: parseColor(colorValue) || [1, 1, 1],
       speed: reduced ? 0.25 : 0.7,
       spread: 0.52,
       length: 2.7,
@@ -270,6 +272,7 @@ void main() {
     let raf = 0;
     let last = 0;
     let lastFrame = 0;
+    let framerate = normalizeFps(fps);
     let resizePending = false;
     let visible = document.visibilityState !== "hidden";
     let paused = false;
@@ -306,7 +309,8 @@ void main() {
         resizePending = false;
         applyResize();
       }
-      if (now - lastFrame < 1000 / FPS) {
+      const interval = fpsInterval(framerate);
+      if (interval && now - lastFrame < interval - 1) {
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -418,6 +422,9 @@ void main() {
     wake();
 
     return {
+      setColor(next) {
+        settings.color = parseColor(next) || [1, 1, 1];
+      },
       setPaused(next) {
         paused = next;
         if (paused) {
@@ -426,6 +433,11 @@ void main() {
         } else {
           wake();
         }
+      },
+      setFps(next) {
+        framerate = normalizeFps(next);
+        lastFrame = 0;
+        wake();
       },
       destroy() {
         cancelAnimationFrame(raf);
@@ -445,9 +457,11 @@ void main() {
   let engine = null;
 
   $: if (engine) engine.setPaused(paused);
+  $: if (engine) engine.setColor(color);
+  $: if (engine) engine.setFps(fps);
 
   onMount(() => {
-    engine = createEngine(canvas);
+    engine = createEngine(canvas, color);
     return () => {
       engine?.destroy();
       engine = null;

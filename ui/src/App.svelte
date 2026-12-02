@@ -10,11 +10,32 @@
   import Settings from "./components/Settings.svelte";
   import Toasts from "./components/Toasts.svelte";
   import LightRays from "./components/LightRays.svelte";
+  import Aurora from "./components/Aurora.svelte";
+  import GridDistortion from "./components/GridDistortion.svelte";
+  import GhostFibers from "./components/GhostFibers.svelte";
   import Icon from "./components/Icon.svelte";
   import { rgbToHex } from "./lib/tauri";
   import { locale, t } from "./lib/i18n";
 
   const DEFAULT_ACCENT = "#e6e6ec";
+  const NEUTRAL_STOPS = ["#f7f7ff", "#c3c7d6", "#f7f7ff"];
+
+  function mixHex(a, b, amount) {
+    const from = hexChannels(a);
+    const to = hexChannels(b);
+    return `#${from
+      .map((value, index) => Math.round(value + (to[index] - value) * amount).toString(16).padStart(2, "0"))
+      .join("")}`;
+  }
+
+  function hexChannels(value) {
+    const hex = /^#[0-9a-f]{6}$/i.test(value) ? value.slice(1) : "e6e6ec";
+    return [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16));
+  }
+
+  function accentStops(accent) {
+    return [mixHex(accent, "#ffffff", 0.5), accent, mixHex(accent, "#ffffff", 0.72)];
+  }
 
   let cfg = null;
   let prefs = { sort: "recent", source: null, platform: null, favorites_only: false };
@@ -46,6 +67,7 @@
   ];
   let bgActive = -1;
   let bgKey = null;
+  let bgAccentId = null;
   let bgRequest = Promise.resolve();
   let hoverTimer = null;
   let viewport = { w: window.innerWidth, h: window.innerHeight };
@@ -78,6 +100,16 @@
   $: layer1 = adjusting && bgActive === 1 ? adjustView : bgViews[1];
   $: style0 = backdropStyle(layer0, bgSizes[0], viewport);
   $: style1 = backdropStyle(layer1, bgSizes[1], viewport);
+  $: effectAccent =
+    cfg?.background_colors === "accent"
+      ? bgAccentId
+        ? accentMap[bgAccentId] ?? DEFAULT_ACCENT
+        : selectedAccent ?? DEFAULT_ACCENT
+      : DEFAULT_ACCENT;
+  $: raysColor = cfg?.background_colors === "accent" ? effectAccent : DEFAULT_ACCENT;
+  $: auroraStops = cfg?.background_colors === "accent" ? accentStops(effectAccent) : NEUTRAL_STOPS;
+  $: ghostColor = cfg?.background_colors === "accent" ? effectAccent : "#c3c7d6";
+  $: effectFps = cfg?.background_fps ?? 30;
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -175,6 +207,7 @@
       await setBackdrop(null);
       return;
     }
+    bgAccentId = id;
     const url = await invoke("backdrop", { id }).catch(() => null);
     if (id !== bgKey) return;
     const game = games.find((g) => g.id === id);
@@ -182,10 +215,18 @@
   }
 
   // Retrasa la carga del fondo mientras el ratón barre varias tarjetas.
-  // Al salir se conserva el último fondo: el cambio solo ocurre sobre otro juego.
+  // Al salir se conserva o se limpia según la configuración.
   function hoverBackdrop(id) {
     clearTimeout(hoverTimer);
-    if (!id || id === bgKey) return;
+    if (!id) {
+      if (cfg?.bg_clear_on_leave && view === "library") {
+        hoverTimer = setTimeout(() => {
+          if (view === "library") showBackdrop(null);
+        }, 80);
+      }
+      return;
+    }
+    if (id === bgKey) return;
     hoverTimer = setTimeout(() => showBackdrop(id), 60);
   }
 
@@ -463,7 +504,13 @@
 
 <div class="shell" class:adjusting>
   {#if cfg?.light_rays}
-    <LightRays paused={bgActive >= 0} />
+    {#if cfg.background_effect === "aurora"}
+      <Aurora paused={bgActive >= 0} colorStops={auroraStops} fps={effectFps} />
+    {:else if cfg.background_effect === "ghost_fibers"}
+      <GhostFibers paused={bgActive >= 0} glowColor={ghostColor} fps={effectFps} />
+    {:else if cfg.background_effect !== "grid_distortion"}
+      <LightRays paused={bgActive >= 0} color={raysColor} fps={effectFps} />
+    {/if}
   {/if}
   {#if bgUrls[0]}
     <div class="backdrop" class:visible={bgActive === 0}>
@@ -474,6 +521,9 @@
     <div class="backdrop" class:visible={bgActive === 1}>
       <img class="backdrop-image" src={bgUrls[1]} alt="" style={style1} />
     </div>
+  {/if}
+  {#if cfg?.light_rays && cfg.background_effect === "grid_distortion" && !adjusting && bgActive >= 0 && bgUrls[bgActive]}
+    <GridDistortion imageSrc={bgUrls[bgActive]} view={bgViews[bgActive]} fps={effectFps} />
   {/if}
   <div class="backdrop-dim" class:visible={bgActive >= 0}></div>
 
