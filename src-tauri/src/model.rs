@@ -166,6 +166,17 @@ pub struct Game {
     pub sgdb_id: Option<u32>,
     #[serde(default)]
     pub tier: Tier,
+    /// Encuadre del fondo: desplazamiento normalizado (-1..1) y zoom (>= 1).
+    #[serde(default)]
+    pub bg_x: f32,
+    #[serde(default)]
+    pub bg_y: f32,
+    #[serde(default = "default_bg_zoom")]
+    pub bg_zoom: f32,
+}
+
+fn default_bg_zoom() -> f32 {
+    1.0
 }
 
 impl Game {
@@ -190,6 +201,9 @@ impl Game {
             art: Art::default(),
             sgdb_id: None,
             tier: Tier::Unknown,
+            bg_x: 0.0,
+            bg_y: 0.0,
+            bg_zoom: 1.0,
         }
     }
 
@@ -258,5 +272,20 @@ mod tests {
 
         game.executable = Some(PathBuf::from("/tmp/juego.sh"));
         assert!(!game.needs_wine());
+    }
+
+    #[test]
+    fn un_juego_sin_encuadre_usa_el_centro() {
+        let raw = r#"{
+            "id": "x",
+            "title": "X",
+            "source": "manual",
+            "install_dir": "/tmp",
+            "platform": "linux"
+        }"#;
+        let game: Game = serde_json::from_str(raw).unwrap();
+        assert_eq!(game.bg_x, 0.0);
+        assert_eq!(game.bg_y, 0.0);
+        assert_eq!(game.bg_zoom, 1.0);
     }
 }

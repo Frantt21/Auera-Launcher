@@ -12,6 +12,7 @@
   export let accentRgb = { r: 230, g: 230, b: 236 };
   export let onChanged = () => {};
   export let onToast = () => {};
+  export let onAdjustBackground = () => {};
   export let protons = [];
   export let running = null;
   // Se puede abrir desde el menú contextual de una tarjeta.
@@ -392,6 +393,18 @@
               <h4>Buscar arte</h4>
               <p class="side-hint">Resultados de Steam y SteamGridDB por tipo.</p>
               <button class="ghost" onclick={() => openArt()}>Buscar arte…</button>
+            </section>
+
+            <section class="side-section">
+              <h4>Fondo</h4>
+              <p class="side-hint">Mueve y amplía la imagen de fondo del juego.</p>
+              <button
+                class="ghost"
+                onclick={() => { optionsOpen = false; onAdjustBackground(game); }}
+                disabled={!game.art?.hero && !game.art?.cover}
+              >
+                Ajustar fondo…
+              </button>
             </section>
           {/if}
         </div>

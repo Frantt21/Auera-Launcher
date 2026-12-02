@@ -87,6 +87,7 @@ pub fn run() {
             commands::warm_media,
             commands::set_config,
             commands::set_prefs,
+            commands::set_backdrop_view,
             commands::update_game,
             commands::remove_game,
             commands::toggle_favorite,

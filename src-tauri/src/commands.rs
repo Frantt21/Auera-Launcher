@@ -178,6 +178,20 @@ pub fn set_prefs(state: State<Service>, prefs: Prefs) {
     *state.prefs.lock().unwrap() = prefs;
 }
 
+/// Guarda el encuadre del fondo (desplazamiento normalizado y zoom).
+#[tauri::command]
+pub fn set_backdrop_view(state: State<Service>, id: String, x: f32, y: f32, zoom: f32) {
+    let mut lib = state.library.lock().unwrap();
+    if let Some(game) = lib.get_mut(&id) {
+        game.bg_x = x.clamp(-1.0, 1.0);
+        game.bg_y = y.clamp(-1.0, 1.0);
+        game.bg_zoom = zoom.clamp(1.0, 4.0);
+    }
+    lib.save();
+    drop(lib);
+    state.emit_library();
+}
+
 #[tauri::command]
 pub fn update_game(state: State<Service>, game: Game) {
     let mut lib = state.library.lock().unwrap();

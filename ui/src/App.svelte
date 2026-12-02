@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import Titlebar from "./components/Titlebar.svelte";
@@ -31,10 +31,25 @@
 
   // Fondo del juego enfocado: dos capas alternas que se cruzan con fundido.
   let bgUrls = [null, null];
-  let bgNodes = [null, null];
+  let bgViews = [
+    { x: 0, y: 0, zoom: 1 },
+    { x: 0, y: 0, zoom: 1 },
+  ];
+  let bgSizes = [
+    { w: 0, h: 0 },
+    { w: 0, h: 0 },
+  ];
   let bgActive = -1;
   let bgKey = null;
+  let bgRequest = Promise.resolve();
   let hoverTimer = null;
+  let viewport = { w: window.innerWidth, h: window.innerHeight };
+
+  // Encuadre del fondo: se edita sobre el fondo real y se guarda por juego.
+  let adjusting = false;
+  let adjustGame = null;
+  let adjustView = { x: 0, y: 0, zoom: 1 };
+  let drag = null;
 
   let gamepadName = null;
   let contextMenu = null;
@@ -54,6 +69,38 @@
   $: visibleGames = sortGames(games, prefs);
   $: favoriteGames = visibleGames.filter((g) => g.favorite);
   $: if (view === "detail" && selectedGame) loadSelected(selectedGame.id);
+  $: layer0 = adjusting && bgActive === 0 ? adjustView : bgViews[0];
+  $: layer1 = adjusting && bgActive === 1 ? adjustView : bgViews[1];
+  $: style0 = backdropStyle(layer0, bgSizes[0], viewport);
+  $: style1 = backdropStyle(layer1, bgSizes[1], viewport);
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function gameView(game) {
+    return {
+      x: clamp(Number(game?.bg_x ?? 0), -1, 1),
+      y: clamp(Number(game?.bg_y ?? 0), -1, 1),
+      zoom: clamp(Number(game?.bg_zoom ?? 1), 1, 4),
+    };
+  }
+
+  function coverSize(size, boxW, boxH) {
+    if (!size?.w || !size?.h || !boxW || !boxH) return { w: boxW, h: boxH };
+    const scale = Math.max(boxW / size.w, boxH / size.h);
+    return { w: size.w * scale, h: size.h * scale };
+  }
+
+  function backdropStyle(view, size, viewport) {
+    const cover = coverSize(size, viewport.w, viewport.h);
+    const scale = (size.w ? cover.w / size.w : 1) * view.zoom;
+    const maxX = Math.max(0, (cover.w * view.zoom - viewport.w) / 2);
+    const maxY = Math.max(0, (cover.h * view.zoom - viewport.h) / 2);
+    const tx = (view.x ?? 0) * maxX;
+    const ty = (view.y ?? 0) * maxY;
+    return `transform: translate(-50%, -50%) translate(${tx}px, ${ty}px) scale(${scale});`;
+  }
 
   function sortGames(list, p) {
     let out = [...list];
@@ -88,32 +135,45 @@
 
   // La capa nueva solo se muestra cuando su imagen ya está decodificada:
   // así el fundido no deja un fotograma vacío entre juegos.
-  async function setBackdrop(url) {
+  async function setBackdrop(url, view = { x: 0, y: 0, zoom: 1 }) {
     if (!url) {
       bgActive = -1;
       return;
     }
-    if (bgActive >= 0 && bgUrls[bgActive] === url) return;
+    if (bgActive >= 0 && bgUrls[bgActive] === url) {
+      const active = bgActive;
+      bgViews = active === 0 ? [view, bgViews[1]] : [bgViews[0], view];
+      return;
+    }
     const next = bgActive === 0 ? 1 : 0;
     bgUrls = next === 0 ? [url, bgUrls[1]] : [bgUrls[0], url];
-    await tick();
-    const node = bgNodes[next];
-    if (node) await node.decode().catch(() => {});
+    bgViews = next === 0 ? [view, bgViews[1]] : [bgViews[0], view];
+    const image = new Image();
+    image.src = url;
+    await image.decode().catch(() => {});
     if (bgUrls[next] !== url) return;
+    const size = { w: image.naturalWidth, h: image.naturalHeight };
+    bgSizes = next === 0 ? [size, bgSizes[1]] : [bgSizes[0], size];
     bgActive = next;
   }
 
-  async function showBackdrop(id) {
+  function showBackdrop(id) {
+    if (id === bgKey) return bgRequest;
+    bgRequest = loadBackdrop(id);
+    return bgRequest;
+  }
+
+  async function loadBackdrop(id) {
     clearTimeout(hoverTimer);
-    if (id === bgKey) return;
     bgKey = id;
     if (!id) {
-      setBackdrop(null);
+      await setBackdrop(null);
       return;
     }
     const url = await invoke("backdrop", { id }).catch(() => null);
     if (id !== bgKey) return;
-    setBackdrop(url);
+    const game = games.find((g) => g.id === id);
+    await setBackdrop(url, game ? gameView(game) : { x: 0, y: 0, zoom: 1 });
   }
 
   // Retrasa la carga del fondo mientras el ratón barre varias tarjetas.
@@ -127,6 +187,102 @@
   // En la ficha manda el fondo del juego abierto: el rail no lo cambia.
   function hoverRail(game) {
     if (view !== "detail") hoverBackdrop(game ? game.id : null);
+  }
+
+  // Ajuste del fondo: se entra desde la ficha y se guarda por juego.
+  async function startAdjust(game) {
+    if (!game) return;
+    if (bgKey !== game.id) await showBackdrop(game.id);
+    else await bgRequest;
+    if (bgActive < 0) {
+      pushToast("Este juego no tiene fondo");
+      return;
+    }
+    adjustGame = game;
+    adjustView = gameView(game);
+    adjusting = true;
+  }
+
+  function cancelAdjust() {
+    adjusting = false;
+    adjustGame = null;
+    drag = null;
+  }
+
+  function resetAdjust() {
+    adjustView = { x: 0, y: 0, zoom: 1 };
+  }
+
+  async function saveAdjust() {
+    if (!adjustGame) return;
+    const view = { ...adjustView };
+    try {
+      await invoke("set_backdrop_view", {
+        id: adjustGame.id,
+        x: view.x,
+        y: view.y,
+        zoom: view.zoom,
+      });
+      if (bgActive >= 0) {
+        const active = bgActive;
+        bgViews = active === 0 ? [view, bgViews[1]] : [bgViews[0], view];
+      }
+      pushToast("Fondo ajustado");
+      adjusting = false;
+      adjustGame = null;
+      drag = null;
+    } catch (e) {
+      pushToast(String(e));
+    }
+  }
+
+  function panBy(dx, dy) {
+    const cover = coverSize(bgSizes[bgActive], viewport.w, viewport.h);
+    const maxX = (cover.w * adjustView.zoom - viewport.w) / 2;
+    const maxY = (cover.h * adjustView.zoom - viewport.h) / 2;
+    adjustView = {
+      ...adjustView,
+      x: maxX > 0 ? clamp(adjustView.x + dx / maxX, -1, 1) : 0,
+      y: maxY > 0 ? clamp(adjustView.y + dy / maxY, -1, 1) : 0,
+    };
+  }
+
+  function zoomBy(deltaY) {
+    const factor = Math.exp(-deltaY * 0.0015);
+    adjustView = { ...adjustView, zoom: clamp(adjustView.zoom * factor, 1, 4) };
+  }
+
+  function adjustPointerDown(e) {
+    if (e.button !== 0) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
+
+  function adjustPointerMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag = { ...drag, x: e.clientX, y: e.clientY };
+    panBy(dx, dy);
+  }
+
+  function adjustPointerUp(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+  }
+
+  function wheelZoom(node) {
+    const handler = (event) => {
+      event.preventDefault();
+      zoomBy(event.deltaY);
+    };
+    node.addEventListener("wheel", handler, { passive: false });
+    return {
+      destroy() {
+        node.removeEventListener("wheel", handler);
+      },
+    };
   }
 
   // Prepara los fondos de la primera pantalla para que el primer hover sea inmediato.
@@ -231,7 +387,8 @@
     const url = await invoke("refresh_backdrop", { id: game.id }).catch(() => null);
     if (!url) return;
     bgKey = game.id;
-    setBackdrop(url);
+    bgRequest = setBackdrop(url, gameView(game));
+    await bgRequest;
   }
 
   async function deleteGame() {
@@ -290,12 +447,21 @@
   
 </script>
 
-<div class="shell">
+<svelte:window
+  onkeydown={(e) => { if (adjusting && e.key === "Escape") cancelAdjust(); }}
+  onresize={() => (viewport = { w: window.innerWidth, h: window.innerHeight })}
+/>
+
+<div class="shell" class:adjusting>
   {#if bgUrls[0]}
-    <img class="backdrop" class:visible={bgActive === 0} src={bgUrls[0]} alt="" bind:this={bgNodes[0]} />
+    <div class="backdrop" class:visible={bgActive === 0}>
+      <img class="backdrop-image" src={bgUrls[0]} alt="" style={style0} />
+    </div>
   {/if}
   {#if bgUrls[1]}
-    <img class="backdrop" class:visible={bgActive === 1} src={bgUrls[1]} alt="" bind:this={bgNodes[1]} />
+    <div class="backdrop" class:visible={bgActive === 1}>
+      <img class="backdrop-image" src={bgUrls[1]} alt="" style={style1} />
+    </div>
   {/if}
   <div class="backdrop-dim" class:visible={bgActive >= 0}></div>
 
@@ -350,6 +516,7 @@
         {running}
         onToast={pushToast}
         onChanged={onChanged}
+        onAdjustBackground={startAdjust}
         bind:optionsOpen={detailOptions}
       />
     {:else if view === "settings" && cfg}
@@ -363,6 +530,31 @@
       />
     {/if}
   </div>
+
+  {#if adjusting}
+    <div
+      class="bg-adjust"
+      class:dragging={drag !== null}
+      role="application"
+      aria-label="Ajustar fondo"
+      use:wheelZoom
+      onpointerdown={adjustPointerDown}
+      onpointermove={adjustPointerMove}
+      onpointerup={adjustPointerUp}
+      onpointercancel={adjustPointerUp}
+    ></div>
+    <div class="bg-adjust-bar glass">
+      <div class="bg-adjust-title">
+        <strong>Ajustar fondo</strong>
+        <span>Arrastra para mover · Rueda para zoom · Esc para cancelar</span>
+      </div>
+      <div class="bg-adjust-actions">
+        <button class="ghost" onclick={resetAdjust}>Restablecer</button>
+        <button class="ghost" onclick={cancelAdjust}>Cancelar</button>
+        <button class="primary" onclick={saveAdjust}>Guardar</button>
+      </div>
+    </div>
+  {/if}
 
   {#if contextMenu}
     <div
