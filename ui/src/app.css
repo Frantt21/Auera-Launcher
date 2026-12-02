@@ -606,6 +606,33 @@ button.danger2 {
     border-color: rgba(255, 255, 255, 0.36);
 }
 
+.detail-stop {
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5);
+    color: var(--text);
+    cursor: pointer;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease,
+        opacity 0.12s ease;
+}
+
+.detail-stop:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 75%, transparent);
+    color: #ffffff;
+}
+
+.detail-stop:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .detail-info {
     position: absolute;
     right: 0;
@@ -1096,4 +1123,86 @@ button.danger2 {
     background: rgba(0, 0, 0, 0.75);
     border: 1px solid rgba(255, 255, 255, 0.1);
     font-size: 13px;
+}
+
+/* Estado «en juego»: punto verde compartido por detalle, tarjetas y rail. */
+.running-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+    animation: running-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes running-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+.detail-play.in-game {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: color-mix(in srgb, var(--ok) 20%, var(--surface-high));
+    color: var(--ok);
+    cursor: not-allowed;
+}
+
+.detail-running-hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.game-card.in-game {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent);
+}
+
+.game-card .running-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.7);
+    color: var(--ok);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.game-card .running-badge .running-dot {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
+}
+
+.rail-running {
+    border-radius: 12px;
+    border: none;
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.rail-running img {
+    width: 90%;
+    height: 90%;
+    object-fit: contain;
+    display: block;
+}
+
+.rail-running.launching {
+    animation: running-glow 1.2s ease-in-out infinite;
+}
+
+@keyframes running-glow {
+    0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent); }
+    50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 25%, transparent); }
 }

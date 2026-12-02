@@ -57,6 +57,25 @@
     appWindow.minimize();
   }
 
+  // En Linux `maximizable: false` no llega al gestor de ventanas y el doble
+  // clic del arrastre maximiza igual. Bloqueamos solo ese gesto en el fondo.
+  function noMaximize(node) {
+    function onMouseDown(e) {
+      if (e.button !== 0 || e.detail !== 2) return;
+      if (!(e.target instanceof HTMLElement)) return;
+      if (!e.target.closest('[data-tauri-drag-region="deep"]')) return;
+      if (e.target.closest('[data-tauri-drag-region="false"]')) return;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    node.addEventListener("mousedown", onMouseDown, true);
+    return {
+      destroy() {
+        node.removeEventListener("mousedown", onMouseDown, true);
+      },
+    };
+  }
+
   function close() {
     appWindow.close();
   }
@@ -73,7 +92,7 @@
   }
 </script>
 
-<div class="titlebar" data-tauri-drag-region="deep">
+<div class="titlebar" data-tauri-drag-region="deep" use:noMaximize>
   {#if back}
     <button class="title-back" data-tauri-drag-region="false" onclick={onBack} aria-label="Volver">
       <Icon name="back" size={16} />

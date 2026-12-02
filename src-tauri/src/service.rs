@@ -33,6 +33,17 @@ pub struct Candidates {
     pub results: Vec<(u32, String)>,
 }
 
+/// Juego que está abierto ahora mismo. La interfaz lo usa para mostrar el
+/// estado «en juego» y bloquear el lanzamiento de otro juego.
+#[derive(Clone, serde::Serialize)]
+pub struct RunningGame {
+    pub id: String,
+    pub title: String,
+    pub launching: bool,
+    #[serde(skip)]
+    pub pid: Option<u32>,
+}
+
 pub struct Service {
     pub app: AppHandle,
     pub cfg: Mutex<Config>,
@@ -46,7 +57,7 @@ pub struct Service {
     pub prefix_scanning: AtomicBool,
     pub art_fetching: AtomicBool,
     pub tier_fetching: AtomicBool,
-    pub running: AtomicBool,
+    pub running: Mutex<Option<RunningGame>>,
 }
 
 impl Service {
@@ -79,7 +90,62 @@ impl Service {
             prefix_scanning: AtomicBool::new(false),
             art_fetching: AtomicBool::new(false),
             tier_fetching: AtomicBool::new(false),
-            running: AtomicBool::new(false),
+            running: Mutex::new(None),
+        }
+    }
+
+    pub fn running(&self) -> Option<RunningGame> {
+        self.running.lock().unwrap().clone()
+    }
+
+    pub fn emit_running(&self) {
+        let _ = self.app.emit("running", self.running());
+    }
+
+    fn clear_running(&self) {
+        *self.running.lock().unwrap() = None;
+        self.emit_running();
+    }
+
+    /// Cierra el juego en curso matando su grupo de procesos. El hilo que
+    /// espera al proceso se encarga de limpiar el estado y sumar el tiempo.
+    pub fn stop_game(&self) -> Result<(), String> {
+        let pid = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|running| running.pid)
+            .ok_or("El juego todavía se está iniciando")?;
+
+        #[cfg(unix)]
+        {
+            let status = std::process::Command::new("kill")
+                .args(["-KILL", "--", &format!("-{pid}")])
+                .status()
+                .map_err(|e| format!("No se pudo cerrar el juego: {e}"))?;
+            if !status.success() {
+                return Err("No se pudo cerrar el juego".into());
+            }
+            return Ok(());
+        }
+
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .status()
+                .map_err(|e| format!("No se pudo cerrar el juego: {e}"))?;
+            if !status.success() {
+                return Err("No se pudo cerrar el juego".into());
+            }
+            return Ok(());
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = pid;
+            Err("Cerrar juegos no está soportado en este sistema".into())
         }
     }
 
@@ -199,9 +265,19 @@ impl Service {
         if !game.compatible() {
             return Err(format!("{} no se puede lanzar en este sistema", game.title));
         }
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Err("Ya hay un juego en ejecución".into());
+        {
+            let mut running = self.running.lock().unwrap();
+            if let Some(current) = running.as_ref() {
+                return Err(format!("Ya hay un juego en ejecución: {}", current.title));
+            }
+            *running = Some(RunningGame {
+                id: id.to_string(),
+                title: game.title.clone(),
+                launching: true,
+                pid: None,
+            });
         }
+        self.emit_running();
 
         if cfg!(unix) && game.needs_wine() && game.proton.is_none() {
             if let Some(prefix) = game.prefix.clone() {
@@ -253,7 +329,7 @@ impl Service {
                         }
                     }
                     Err(e) => {
-                        self.running.store(false, Ordering::SeqCst);
+                        self.clear_running();
                         return Err(format!("{}: {e}", game.title));
                     }
                 }
@@ -263,17 +339,23 @@ impl Service {
         let plan = match crate::launch::plan(&game, &self.protons) {
             Ok(p) => p,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.clear_running();
                 return Err(format!("{}: {e}", game.title));
             }
         };
         let mut child = match plan.spawn() {
             Ok(c) => c,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.clear_running();
                 return Err(format!("{}: {e}", game.title));
             }
         };
+        let pid = child.id();
+        if let Some(running) = self.running.lock().unwrap().as_mut() {
+            running.launching = false;
+            running.pid = Some(pid);
+        }
+        self.emit_running();
 
         self.log(format!("Lanzando {}", game.title));
         let app = self.app.clone();
@@ -291,7 +373,7 @@ impl Service {
                 }
                 lib.save();
             }
-            service.running.store(false, Ordering::SeqCst);
+            service.clear_running();
             service.log(format!("Sesión finalizada (+{minutes} min)"));
             service.emit_library();
         });

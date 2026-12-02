@@ -4,16 +4,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::config;
 
-/// Lado máximo del fondo cacheado: suficiente para pantalla completa sin arrastrar
-/// el arte original, que en SteamGridDB puede llegar a 4K o más.
-const MAX_SIDE: u32 = 1600;
-const QUALITY: u8 = 82;
+/// Lado máximo del fondo cacheado. Los héroes de Steam pueden ser 3840×1240 y
+/// en pantallas HiDPI el fondo se pinta a más de 1600 px, así que recortar a
+/// 1600 lo dejaba visiblemente blando. Mantener el 4K evita ese reescalado.
+const MAX_SIDE: u32 = 3840;
+const QUALITY: u8 = 90;
+/// Cambiar el proceso de generación invalida las cachés anteriores.
+const VERSION: u32 = 2;
 
 /// El nombre incluye una huella del arte de origen: al cambiar el banner cambia
 /// la ruta y el frontend no reutiliza la imagen vieja de su caché.
 pub fn cache_path(id: &str, source: &Path) -> PathBuf {
     let folder = config::data_dir().join("backdrops");
-    folder.join(format!("{}-{:016x}.jpg", slug(id), fingerprint(source)))
+    folder.join(format!("{}-v{VERSION}-{:016x}.jpg", slug(id), fingerprint(source)))
 }
 
 fn fingerprint(source: &Path) -> u64 {
@@ -74,7 +77,7 @@ fn encode(source: &Path, path: &Path) -> bool {
         image.resize(
             ((width as f32 * scale).round() as u32).max(1),
             ((height as f32 * scale).round() as u32).max(1),
-            image::imageops::FilterType::Triangle,
+            image::imageops::FilterType::Lanczos3,
         )
     } else {
         image
@@ -134,7 +137,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/backdrop-test");
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("origen.png");
-        image::RgbImage::from_pixel(2400, 800, image::Rgb([30, 60, 120]))
+        image::RgbImage::from_pixel(4000, 800, image::Rgb([30, 60, 120]))
             .save(&source)
             .unwrap();
         let target = dir.join("copia.jpg");

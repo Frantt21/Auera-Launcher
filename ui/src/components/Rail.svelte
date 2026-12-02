@@ -7,6 +7,7 @@
   export let gamepadName = null;
   export let favorites = [];
   export let mediaBase = "";
+  export let running = null;
   export let onOpen = () => {};
   export let onHover = () => {};
   export let onContext = () => {};
@@ -34,6 +35,20 @@
       </button>
     {/each}
   </div>
+  {#if running}
+    <button
+      class="rail-running"
+      class:launching={running.launching}
+      onclick={() => onOpen(running)}
+      title={`${running.launching ? "Iniciando" : "En juego"}: ${running.title}`}
+    >
+      {#if running.art?.icon}
+        <img src={mediaUrl(mediaBase, running.art.icon, 104)} alt={running.title} loading="lazy" />
+      {:else}
+        <i class="running-dot"></i>
+      {/if}
+    </button>
+  {/if}
   {#if gamepadName}
     <div title={gamepadName} style="opacity:.8;"><Icon name="gamepad" size={18} /></div>
   {/if}

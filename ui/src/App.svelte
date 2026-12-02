@@ -19,6 +19,7 @@
   let protons = [];
   let mediaBase = "";
   let busy = { scanning: false, art: false, tiers: false, prefix: false };
+  let running = null;
   let log = [];
   let toasts = [];
 
@@ -49,6 +50,7 @@
 
   $: queueAccents(games.filter((g) => !accentMap[g.id]));
   $: selectedGame = games.find((g) => g.id === selectedId) ?? null;
+  $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
   $: visibleGames = sortGames(games, prefs);
   $: favoriteGames = visibleGames.filter((g) => g.favorite);
   $: if (view === "detail" && selectedGame) loadSelected(selectedGame.id);
@@ -175,6 +177,7 @@
       protons = b.protons;
       mediaBase = b.media_base;
       busy = b.busy;
+      running = b.running ?? null;
       log = b.log;
     } catch (e) {
       fatal = String(e);
@@ -183,6 +186,7 @@
 
     await listen("library", (e) => applyLibrary(e.payload));
     await listen("busy", (e) => { busy = e.payload; });
+    await listen("running", (e) => { running = e.payload ?? null; });
     await listen("log", (e) => { log = e.payload; });
     await listen("toast", (e) => { pushToast(e.payload); });
     await listen("gamepad-name", (e) => { gamepadName = e.payload; });
@@ -266,6 +270,7 @@
 
   async function onChanged() {
     const b = await invoke("bootstrap");
+    running = b.running ?? null;
     applyLibrary(b.games);
   }
 
@@ -310,6 +315,7 @@
     {gamepadName}
     favorites={favoriteGames}
     {mediaBase}
+    running={runningGame}
     onOpen={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
     onHover={hoverRail}
     onContext={openContext}
@@ -325,6 +331,7 @@
       <Library
         games={visibleGames}
         {mediaBase}
+        {running}
         accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
         onSelect={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
         onHover={(g) => hoverBackdrop(g ? g.id : null)}
@@ -340,6 +347,8 @@
         accent={selectedAccent}
         accentRgb={selectedAccentRgb}
         {protons}
+        {running}
+        onToast={pushToast}
         onChanged={onChanged}
         bind:optionsOpen={detailOptions}
       />

@@ -18,6 +18,12 @@ impl Plan {
         for (key, value) in &self.env {
             command.env(key, value);
         }
+        // Grupo propio para poder cerrar el juego (y sus hijos de Proton) de una vez.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         command.spawn().map_err(|e| e.to_string())
     }
 }

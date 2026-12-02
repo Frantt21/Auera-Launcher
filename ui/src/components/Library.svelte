@@ -3,6 +3,7 @@
 
   export let games = [];
   export let mediaBase = "";
+  export let running = null;
   export let accentFor = () => "#e6e6ec";
   export let onSelect = () => {};
   export let onHover = () => {};
@@ -19,7 +20,7 @@
 <div class="scroll" style="height:100%;padding:8px 20px 30px 20px;">
   <div class="card-grid">
     {#each filtered as game (game.id)}
-      <GameCard {game} {mediaBase} accent={accentFor(game)} onClick={onSelect} {onHover} {onContext} />
+      <GameCard {game} {mediaBase} accent={accentFor(game)} running={running} onClick={onSelect} {onHover} {onContext} />
     {/each}
   </div>
   {#if filtered.length === 0}

@@ -54,8 +54,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let cfg = config::Config::load();
                 let size = tauri::LogicalSize::new(
-                    cfg.window_size[0] as f64,
-                    cfg.window_size[1] as f64,
+                    cfg.window_size[0].max(1280.0) as f64,
+                    cfg.window_size[1].max(800.0) as f64,
                 );
                 let _ = window.set_size(size);
             }
@@ -80,6 +80,7 @@ pub fn run() {
             commands::pick_prefix,
             commands::pick_executable,
             commands::play,
+            commands::stop_game,
             commands::accent,
             commands::backdrop,
             commands::refresh_backdrop,

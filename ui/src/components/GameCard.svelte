@@ -4,6 +4,7 @@
   export let game;
   export let mediaBase;
   export let accent = "#e6e6ec";
+  export let running = null;
 
   export let onClick = () => {};
   export let onHover = () => {};
@@ -11,10 +12,12 @@
 
   $: coverUrl = game.art.cover ? mediaUrl(mediaBase, game.art.cover, 336) : null;
   $: glow = /^#[0-9a-f]{6}$/i.test(accent) ? glowOf(accent) : accent;
+  $: inGame = running?.id === game.id;
 </script>
 
 <div
   class="game-card"
+  class:in-game={inGame}
   style={`--glow:${glow};`}
   onclick={() => onClick(game)}
   onmouseenter={() => onHover(game)}
@@ -31,6 +34,9 @@
   <div class="title">{game.title}</div>
   {#if game.favorite}
     <span style="position:absolute;top:8px;left:8px;color:#ffd166;">★</span>
+  {/if}
+  {#if inGame}
+    <span class="running-badge"><i class="running-dot"></i>{running.launching ? "Iniciando" : "En juego"}</span>
   {/if}
 </div>
 

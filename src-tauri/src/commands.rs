@@ -16,6 +16,7 @@ pub struct Bootstrap {
     pub data_dir: String,
     pub media_base: String,
     pub busy: service::Busy,
+    pub running: Option<service::RunningGame>,
     pub log: Vec<String>,
     pub accents: std::collections::HashMap<String, Rgb>,
 }
@@ -30,6 +31,7 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         data_dir: crate::config::data_dir().to_string_lossy().to_string(),
         media_base: crate::media::base().to_string(),
         busy: state.busy(),
+        running: state.running(),
         log: state.log.lock().unwrap().clone(),
         accents: state.accent_map(),
     }
@@ -118,6 +120,11 @@ pub fn detect_prefix(app: AppHandle, id: String) {
 #[tauri::command]
 pub fn play(state: State<Service>, id: String) -> Result<(), String> {
     state.play(&id)
+}
+
+#[tauri::command]
+pub fn stop_game(state: State<Service>) -> Result<(), String> {
+    state.stop_game()
 }
 
 // Analizar carátulas y generar backdrops decodifica imágenes: si se ejecutara en

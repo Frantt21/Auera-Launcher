@@ -11,7 +11,9 @@
   export let accent = "#e6e6ec";
   export let accentRgb = { r: 230, g: 230, b: 236 };
   export let onChanged = () => {};
+  export let onToast = () => {};
   export let protons = [];
+  export let running = null;
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
   let optionsTab = "compat";
@@ -19,6 +21,7 @@
   const LOGO_WIDTH = 512;
 
   let busy = false;
+  let stopping = false;
 
   // Cada tipo de arte tiene su hueco: banner (hero), panel (grid), logo e icono.
   const ART_SLOTS = [
@@ -222,12 +225,22 @@
         ? `${game.playtime_min} min`
         : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
+  $: isRunning = running?.id === game.id;
+  $: otherRunning = running && !isRunning ? running : null;
 
   async function play() {
     busy = true;
     try { await invoke("play", { id: game.id }); }
-    catch (e) { alert(String(e)); }
+    catch (e) { onToast(String(e)); }
     finally { busy = false; onChanged(); }
+  }
+
+  async function stopGame() {
+    if (stopping) return;
+    stopping = true;
+    try { await invoke("stop_game"); }
+    catch (e) { onToast(String(e)); }
+    finally { stopping = false; }
   }
 </script>
 
@@ -241,16 +254,32 @@
     <div class="detail-actions">
       <button
         class="detail-play"
+        class:in-game={isRunning}
         style={`--glow:${glow};--glow-ink:${glowInk};`}
-        disabled={busy || game.blocked}
+        disabled={busy || game.blocked || Boolean(running)}
+        title={otherRunning ? `En juego: ${otherRunning.title}` : undefined}
         onclick={play}
       >
-        Jugar
+        {isRunning ? (running.launching ? "Iniciando…" : "En juego") : "Jugar"}
       </button>
+      {#if isRunning && !running.launching}
+        <button
+          class="detail-stop"
+          aria-label="Cerrar juego"
+          title={`Cerrar ${game.title}`}
+          disabled={stopping}
+          onclick={stopGame}
+        >
+          <Icon name="stop" size={18} />
+        </button>
+      {/if}
       <button class="detail-options" onclick={openOptions} aria-label="Opciones">
         <Icon name="settings" size={20} />
       </button>
     </div>
+    {#if otherRunning}
+      <div class="detail-running-hint"><i class="running-dot"></i>{otherRunning.launching ? "Iniciando" : "En juego"}: {otherRunning.title}</div>
+    {/if}
   </div>
 
   <div class="detail-info glass">
