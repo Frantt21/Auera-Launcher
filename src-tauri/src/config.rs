@@ -44,6 +44,10 @@ pub struct Config {
     pub mangohud_config: String,
     pub gamemode: bool,
     pub light_rays: bool,
+    pub background_effect: String,
+    pub background_colors: String,
+    pub bg_clear_on_leave: bool,
+    pub background_fps: u32,
 }
 
 impl Default for Config {
@@ -69,6 +73,10 @@ impl Default for Config {
             mangohud_config: String::new(),
             gamemode: false,
             light_rays: true,
+            background_effect: "light_rays".to_string(),
+            background_colors: "neutral".to_string(),
+            bg_clear_on_leave: false,
+            background_fps: 30,
         }
     }
 }

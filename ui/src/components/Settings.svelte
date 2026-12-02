@@ -52,6 +52,30 @@
     { key: "scan_hydra", label: "Hydra", image: hydraPanel, glow: "#4fd1c5" },
     { key: "scan_desktop", label: $t("settings.launcherDesktop"), image: desktopPanel, glow: "#a0a0b0" },
   ];
+  $: effectOptions = [
+    { value: "light_rays", label: $t("settings.backgroundEffectRays") },
+    { value: "aurora", label: $t("settings.backgroundEffectAurora") },
+    { value: "ghost_fibers", label: $t("settings.backgroundEffectGhost") },
+    { value: "grid_distortion", label: $t("settings.backgroundEffectGrid") },
+  ];
+  $: colorOptions = [
+    { value: "neutral", label: $t("settings.backgroundColorsNeutral") },
+    { value: "accent", label: $t("settings.backgroundColorsAccent") },
+  ];
+  $: fpsOptions = [
+    { value: "refresh", label: $t("settings.backgroundFpsRefresh") },
+    { value: "30", label: "30 FPS" },
+    { value: "60", label: "60 FPS" },
+    { value: "custom", label: $t("settings.backgroundFpsCustom") },
+  ];
+  $: fpsMode =
+    (cfg.background_fps ?? 30) === 0
+      ? "refresh"
+      : (cfg.background_fps ?? 30) === 60
+        ? "60"
+        : (cfg.background_fps ?? 30) === 30
+          ? "30"
+          : "custom";
 
   async function save() {
     await invoke("set_config", { cfg });
@@ -75,6 +99,31 @@
 
   async function toggleLauncher(key) {
     patchCfg({ [key]: !cfg[key] });
+    await save();
+  }
+
+  async function setBackgroundEffect(value) {
+    patchCfg({ background_effect: value });
+    await save();
+  }
+
+  async function setBackgroundColors(value) {
+    patchCfg({ background_colors: value });
+    await save();
+  }
+
+  async function setBackgroundFps(value) {
+    if (value === "custom") {
+      const current = Number(cfg.background_fps) || 0;
+      patchCfg({ background_fps: current === 0 || current === 30 || current === 60 ? 45 : current });
+    } else {
+      patchCfg({ background_fps: value === "refresh" ? 0 : Number(value) });
+    }
+    await save();
+  }
+
+  async function setCustomFps(value) {
+    patchCfg({ background_fps: Math.max(1, Math.min(240, Math.round(Number(value) || 30))) });
     await save();
   }
 
@@ -144,7 +193,43 @@
             <input type="checkbox" bind:checked={cfg.light_rays} onchange={save} />
             {$t("settings.enableAnimatedBackground")}
           </label>
+          {#if cfg.light_rays}
+            <label class="settings-field">
+              <span>{$t("settings.backgroundEffect")}</span>
+              <Dropdown value={cfg.background_effect ?? "light_rays"} options={effectOptions} onChange={setBackgroundEffect} />
+            </label>
+            <label class="settings-field">
+              <span>{$t("settings.backgroundFps")}</span>
+              <Dropdown value={fpsMode} options={fpsOptions} onChange={setBackgroundFps} />
+            </label>
+            {#if fpsMode === "custom"}
+              <label class="settings-field">
+                <span>{$t("settings.backgroundFpsCustom")}</span>
+                <input
+                  class="settings-input"
+                  type="number"
+                  min="1"
+                  max="240"
+                  value={cfg.background_fps}
+                  onchange={(e) => setCustomFps(e.currentTarget.value)}
+                />
+              </label>
+            {/if}
+            {#if cfg.background_effect === "grid_distortion"}
+              <p class="side-hint">{$t("settings.gridDistortionHint")}</p>
+            {:else}
+              <label class="settings-field">
+                <span>{$t("settings.backgroundColors")}</span>
+                <Dropdown value={cfg.background_colors ?? "neutral"} options={colorOptions} onChange={setBackgroundColors} />
+              </label>
+            {/if}
+          {/if}
+          <label class="check-row" style="margin-top:10px;">
+            <input type="checkbox" bind:checked={cfg.bg_clear_on_leave} onchange={save} />
+            {$t("settings.clearBackgroundOnLeave")}
+          </label>
           <p class="side-hint">{$t("settings.animatedBackgroundHint")}</p>
+          <p class="side-hint">{$t("settings.clearBackgroundOnLeaveHint")}</p>
         </section>
       {:else if tab === "library"}
         <section class="side-section">
