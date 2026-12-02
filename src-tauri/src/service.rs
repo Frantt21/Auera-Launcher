@@ -314,9 +314,21 @@ impl Service {
             }
         }
 
+        let default_proton = self.cfg.lock().unwrap().default_proton.clone();
+        if cfg!(unix)
+            && game.needs_wine()
+            && game.proton.is_none()
+            && !default_proton.trim().is_empty()
+        {
+            if let Some(name) = prefix::best_proton(&self.protons, &default_proton) {
+                game.proton = Some(name);
+            }
+        }
+
         if cfg!(unix) && game.needs_wine() && game.proton.is_some() {
             if game.prefix.is_none() || game.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true) {
-                match prefix::ensure(&mut game, &self.protons) {
+                let prefix_root = self.cfg.lock().unwrap().prefix_root.clone();
+                match prefix::ensure(&mut game, &self.protons, prefix_root.as_deref()) {
                     Ok(p) => {
                         game.prefix = Some(p);
                         {
@@ -336,7 +348,17 @@ impl Service {
             }
         }
 
-        let plan = match crate::launch::plan(&game, &self.protons) {
+        let options = {
+            let cfg = self.cfg.lock().unwrap();
+            crate::launch::LaunchOptions {
+                wine_debug: cfg.wine_debug.clone(),
+                wine_dll_overrides: cfg.wine_dll_overrides.clone(),
+                mangohud: cfg.mangohud,
+                mangohud_config: cfg.mangohud_config.clone(),
+                gamemode: cfg.gamemode,
+            }
+        };
+        let plan = match crate::launch::plan(&game, &self.protons, &options) {
             Ok(p) => p,
             Err(e) => {
                 self.clear_running();
@@ -839,20 +861,30 @@ pub fn create_prefix(app: AppHandle, id: String, proton_label: String) {
         let service = app2.state::<Service>();
         let game = service.games().into_iter().find(|g| g.id == id);
         let Some(mut game) = game else { return; };
-        if let Some(p) = prefix::best_proton(&service.protons, &proton_label) {
-            game.proton = Some(p);
-        } else {
-            game.proton = Some(proton_label.clone());
+        let (label, prefix_root) = {
+            let cfg = service.cfg.lock().unwrap();
+            let label = if proton_label.trim().is_empty() {
+                cfg.default_proton.clone()
+            } else {
+                proton_label.clone()
+            };
+            (label, cfg.prefix_root.clone())
+        };
+        if !label.trim().is_empty() {
+            if let Some(p) = prefix::best_proton(&service.protons, &label) {
+                game.proton = Some(p);
+            } else {
+                game.proton = Some(label);
+            }
         }
-        let proton = game.proton.clone().unwrap_or_default();
-        match prefix::ensure(&mut game, &service.protons) {
+        match prefix::ensure(&mut game, &service.protons, prefix_root.as_deref()) {
             Ok(p) => {
                 let service = app2.state::<Service>();
                 {
                     let mut lib = service.library.lock().unwrap();
                     if let Some(stored) = lib.get_mut(&id) {
                         stored.prefix = Some(p);
-                        stored.proton = Some(proton);
+                        stored.proton = game.proton.clone();
                     }
                     lib.save();
                 }

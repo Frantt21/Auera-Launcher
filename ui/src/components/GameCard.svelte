@@ -1,5 +1,6 @@
 <script>
   import { mediaUrl, glowOf } from "../lib/tauri";
+  import { t } from "../lib/i18n";
 
   export let game;
   export let mediaBase;
@@ -36,7 +37,7 @@
     <span style="position:absolute;top:8px;left:8px;color:#ffd166;">★</span>
   {/if}
   {#if inGame}
-    <span class="running-badge"><i class="running-dot"></i>{running.launching ? "Iniciando" : "En juego"}</span>
+    <span class="running-badge"><i class="running-dot"></i>{running.launching ? $t("card.launching") : $t("card.inGame")}</span>
   {/if}
 </div>
 

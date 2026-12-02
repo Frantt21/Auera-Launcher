@@ -90,13 +90,17 @@ fn proton_name(dir: &Path, dir_name: &str) -> String {
 }
 
 /// Prefijo por defecto cuando el juego no viene de un launcher con compatdata.
-pub fn default_prefix(game: &Game) -> PathBuf {
+pub fn default_prefix(game: &Game, root: Option<&Path>) -> PathBuf {
     let slug: String = game
         .id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    config::data_dir().join("prefixes").join(slug).join("pfx")
+    let base = root
+        .map(|path| expand(&path.to_string_lossy()))
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| config::data_dir().join("prefixes"));
+    base.join(slug).join("pfx")
 }
 
 /// Nombre de Proton instalado que corresponde a una etiqueta como `11.0-100`
@@ -642,7 +646,7 @@ pub fn compat_dir(prefix: &Path) -> PathBuf {
 }
 
 /// Crea el prefijo si no existe, usando Proton o Wine según lo disponible.
-pub fn ensure(game: &mut Game, protons: &[Proton]) -> Result<PathBuf, String> {
+pub fn ensure(game: &mut Game, protons: &[Proton], root: Option<&Path>) -> Result<PathBuf, String> {
     if cfg!(windows) {
         return Err("Los prefijos solo aplican a Linux".into());
     }
@@ -650,7 +654,7 @@ pub fn ensure(game: &mut Game, protons: &[Proton]) -> Result<PathBuf, String> {
         return Ok(prefix.clone());
     }
 
-    let prefix = game.prefix.clone().unwrap_or_else(|| default_prefix(game));
+    let prefix = game.prefix.clone().unwrap_or_else(|| default_prefix(game, root));
     let compat = compat_dir(&prefix);
     std::fs::create_dir_all(&prefix).map_err(|e| e.to_string())?;
 
@@ -728,6 +732,20 @@ mod tests {
         assert_eq!(
             super::expand("/ruta/absoluta"),
             std::path::PathBuf::from("/ruta/absoluta")
+        );
+    }
+
+    #[test]
+    fn el_prefijo_usa_la_carpeta_configurada() {
+        let game = crate::model::Game::new(
+            "manual:test".into(),
+            "Test".into(),
+            crate::model::Source::Manual,
+            std::path::PathBuf::from("/tmp"),
+        );
+        assert_eq!(
+            super::default_prefix(&game, Some(std::path::Path::new("/tmp/prefijos"))),
+            std::path::PathBuf::from("/tmp/prefijos/manual_test/pfx")
         );
     }
 }

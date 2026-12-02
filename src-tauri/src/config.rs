@@ -36,6 +36,13 @@ pub struct Config {
     pub scan_desktop: bool,
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
+    pub prefix_root: Option<PathBuf>,
+    pub default_proton: String,
+    pub wine_debug: String,
+    pub wine_dll_overrides: String,
+    pub mangohud: bool,
+    pub mangohud_config: String,
+    pub gamemode: bool,
 }
 
 impl Default for Config {
@@ -53,6 +60,13 @@ impl Default for Config {
             scan_desktop: true,
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
+            prefix_root: None,
+            default_proton: String::new(),
+            wine_debug: "-all".to_string(),
+            wine_dll_overrides: String::new(),
+            mangohud: false,
+            mangohud_config: String::new(),
+            gamemode: false,
         }
     }
 }

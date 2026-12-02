@@ -19,6 +19,7 @@ pub struct Bootstrap {
     pub running: Option<service::RunningGame>,
     pub log: Vec<String>,
     pub accents: std::collections::HashMap<String, Rgb>,
+    pub os: String,
 }
 
 #[tauri::command]
@@ -34,6 +35,7 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         running: state.running(),
         log: state.log.lock().unwrap().clone(),
         accents: state.accent_map(),
+        os: std::env::consts::OS.to_string(),
     }
 }
 

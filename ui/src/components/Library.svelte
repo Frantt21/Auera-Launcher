@@ -1,5 +1,6 @@
 <script>
   import GameCard from "./GameCard.svelte";
+  import { t } from "../lib/i18n";
 
   export let games = [];
   export let mediaBase = "";
@@ -25,9 +26,9 @@
   </div>
   {#if filtered.length === 0}
     <div class="library-empty">
-      <span>{filtersActive ? "Ningún juego coincide con los filtros" : "Sin juegos"}</span>
+      <span>{filtersActive ? $t("library.noMatches") : $t("library.empty")}</span>
       {#if filtersActive}
-        <button class="ghost" onclick={onClearFilters}>Quitar filtros</button>
+        <button class="ghost" onclick={onClearFilters}>{$t("library.clearFilters")}</button>
       {/if}
     </div>
   {/if}

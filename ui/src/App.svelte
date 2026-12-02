@@ -10,6 +10,7 @@
   import Toasts from "./components/Toasts.svelte";
   import Icon from "./components/Icon.svelte";
   import { rgbToHex } from "./lib/tauri";
+  import { locale, t } from "./lib/i18n";
 
   const DEFAULT_ACCENT = "#e6e6ec";
 
@@ -18,6 +19,8 @@
   let games = [];
   let protons = [];
   let mediaBase = "";
+  let dataDir = "";
+  let os = "";
   let busy = { scanning: false, art: false, tiers: false, prefix: false };
   let running = null;
   let log = [];
@@ -195,7 +198,7 @@
     if (bgKey !== game.id) await showBackdrop(game.id);
     else await bgRequest;
     if (bgActive < 0) {
-      pushToast("Este juego no tiene fondo");
+      pushToast($t("background.noBackground"));
       return;
     }
     adjustGame = game;
@@ -227,7 +230,7 @@
         const active = bgActive;
         bgViews = active === 0 ? [view, bgViews[1]] : [bgViews[0], view];
       }
-      pushToast("Fondo ajustado");
+      pushToast($t("background.saved"));
       adjusting = false;
       adjustGame = null;
       drag = null;
@@ -325,6 +328,7 @@
     try {
       const b = await invoke("bootstrap");
       cfg = b.cfg;
+      locale.set(cfg.lang);
       prefs = b.prefs;
       games = b.games;
       accentMap = Object.fromEntries(
@@ -332,6 +336,8 @@
       );
       protons = b.protons;
       mediaBase = b.media_base;
+      dataDir = b.data_dir;
+      os = b.os;
       busy = b.busy;
       running = b.running ?? null;
       log = b.log;
@@ -441,6 +447,7 @@
   }
   async function applyCfg(c) {
     cfg = c;
+    locale.set(c.lang);
     await invoke("set_config", { cfg: c });
   }
 
@@ -490,7 +497,7 @@
   <div class="content">
     {#if fatal}
       <div class="glass" style="padding:20px;">
-        <strong>No se pudo iniciar la interfaz</strong>
+        <strong>{$t("app.initError")}</strong>
         <div class="muted" style="margin-top:8px;font-size:13px;">{fatal}</div>
       </div>
     {:else if view === "library"}
@@ -524,9 +531,13 @@
         cfg={cfg}
         {log}
         {busy}
+        {protons}
+        {dataDir}
+        linux={os === "linux"}
         onScan={scan}
         onFetchArt={fetchArt}
         onFetchTiers={fetchTiers}
+        onLang={(lang) => locale.set(lang)}
       />
     {/if}
   </div>
@@ -536,7 +547,7 @@
       class="bg-adjust"
       class:dragging={drag !== null}
       role="application"
-      aria-label="Ajustar fondo"
+      aria-label={$t("background.adjust")}
       use:wheelZoom
       onpointerdown={adjustPointerDown}
       onpointermove={adjustPointerMove}
@@ -545,13 +556,13 @@
     ></div>
     <div class="bg-adjust-bar glass">
       <div class="bg-adjust-title">
-        <strong>Ajustar fondo</strong>
-        <span>Arrastra para mover · Rueda para zoom · Esc para cancelar</span>
+        <strong>{$t("background.adjustTitle")}</strong>
+        <span>{$t("background.adjustHint")}</span>
       </div>
       <div class="bg-adjust-actions">
-        <button class="ghost" onclick={resetAdjust}>Restablecer</button>
-        <button class="ghost" onclick={cancelAdjust}>Cancelar</button>
-        <button class="primary" onclick={saveAdjust}>Guardar</button>
+        <button class="ghost" onclick={resetAdjust}>{$t("common.reset")}</button>
+        <button class="ghost" onclick={cancelAdjust}>{$t("common.cancel")}</button>
+        <button class="primary" onclick={saveAdjust}>{$t("common.save")}</button>
       </div>
     </div>
   {/if}
@@ -563,23 +574,23 @@
       oncontextmenu={(e) => { e.preventDefault(); contextMenu = null; }}
     ></div>
     <div class="context-menu glass" style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}>
-      <button onclick={openSettings}>Ajustes</button>
-      <button onclick={toggleFavorite}>{contextMenu.game.favorite ? "Quitar favorito" : "Favorito"}</button>
-      <button onclick={refreshBackdrop}>Recalcular hover</button>
-      <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>Eliminar</button>
+      <button onclick={openSettings}>{$t("context.settings")}</button>
+      <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
+      <button onclick={refreshBackdrop}>{$t("context.refreshHover")}</button>
+      <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>{$t("common.delete")}</button>
     </div>
   {/if}
 
   {#if pendingDelete}
     <div class="modal-backdrop" onclick={() => (pendingDelete = null)}>
       <div class="modal glass" onclick={(e) => e.stopPropagation()}>
-        <h3 style="margin-top:0;">Eliminar juego</h3>
+        <h3 style="margin-top:0;">{$t("deleteModal.title")}</h3>
         <div style="font-size:13px;opacity:.8;">
-          Se quitará «{pendingDelete.title}» de la biblioteca. Los archivos instalados no se tocan.
+          {$t("deleteModal.body", { values: { name: pendingDelete.title } })}
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
-          <button class="ghost" onclick={() => (pendingDelete = null)}>Cancelar</button>
-          <button class="danger2" onclick={deleteGame}>Eliminar</button>
+          <button class="ghost" onclick={() => (pendingDelete = null)}>{$t("common.cancel")}</button>
+          <button class="danger2" onclick={deleteGame}>{$t("common.delete")}</button>
         </div>
       </div>
     </div>
