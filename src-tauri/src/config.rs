@@ -43,6 +43,7 @@ pub struct Config {
     pub mangohud: bool,
     pub mangohud_config: String,
     pub gamemode: bool,
+    pub light_rays: bool,
 }
 
 impl Default for Config {
@@ -67,6 +68,7 @@ impl Default for Config {
             mangohud: false,
             mangohud_config: String::new(),
             gamemode: false,
+            light_rays: true,
         }
     }
 }

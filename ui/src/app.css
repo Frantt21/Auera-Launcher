@@ -68,7 +68,7 @@ button.primary.light-ink {
 }
 
 button.ghost {
-    background: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.1);
     color: var(--text);
     border: none;
     border-radius: var(--radius);
@@ -130,6 +130,8 @@ button.danger2 {
     position: fixed;
     z-index: 90;
     min-width: 170px;
+    max-height: min(320px, 60vh);
+    overflow-y: auto;
     padding: 6px;
     display: flex;
     flex-direction: column;
@@ -604,6 +606,11 @@ button.danger2 {
     z-index: 10;
 }
 
+.screen {
+    position: absolute;
+    inset: 0;
+}
+
 /* Ficha de juego: logo y acciones a la izquierda, resumen abajo a la derecha. */
 .detail {
     position: absolute;
@@ -1039,8 +1046,7 @@ button.danger2 {
     gap: 4px;
     padding: 10px;
     border-radius: var(--radius);
-    background: rgba(18, 18, 22, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--glass);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
     position: sticky;
@@ -1142,9 +1148,9 @@ button.danger2 {
 .settings-input {
     width: 100%;
     padding: 8px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
     border-radius: 10px;
-    background: rgba(0, 0, 0, 0.35);
+    background: rgba(255, 255, 255, 0.1);
     color: var(--text);
     font: inherit;
     font-size: 13px;
@@ -1164,11 +1170,134 @@ button.danger2 {
     color: var(--muted);
 }
 
-.settings-list {
-    margin: 0;
-    padding-left: 16px;
+.launcher-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 168px);
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.launcher-card {
+    display: block;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+}
+
+.launcher-panel {
+    position: absolute;
+    inset: 0;
+    display: block;
+    transition: filter 0.16s ease;
+}
+
+.launcher-image {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    pointer-events: none;
+}
+
+.launcher-card:not(.active) .launcher-panel {
+    filter: grayscale(0.75) brightness(0.55);
+}
+
+.launcher-check {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    background: rgba(0, 0, 0, 0.35);
+    color: #0b0b0f;
+    transition:
+        background 0.12s ease,
+        border-color 0.12s ease;
+}
+
+.launcher-check svg {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.launcher-card.active .launcher-check {
+    background: var(--accent);
+    border-color: transparent;
+}
+
+.launcher-card.active .launcher-check svg {
+    opacity: 1;
+}
+
+.folder-add {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.folder-add .settings-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+
+.folder-add .ghost {
+    flex: 0 0 auto;
+}
+
+.watched-list {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.watched-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
     font-size: 12px;
+}
+
+.watched-path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    user-select: text;
+}
+
+.icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
     color: var(--muted);
+    cursor: pointer;
+}
+
+.icon-btn:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.08);
 }
 
 .settings-log {

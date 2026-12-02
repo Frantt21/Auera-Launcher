@@ -94,11 +94,6 @@
 </script>
 
 <div class="titlebar" data-tauri-drag-region="deep" use:noMaximize>
-  {#if back}
-    <button class="title-back" data-tauri-drag-region="false" onclick={onBack} aria-label={$t("titlebar.back")}>
-      <Icon name="back" size={16} />
-    </button>
-  {/if}
 
   {#if !back && !settings}
     <div class="title-search" class:open data-tauri-drag-region="false">

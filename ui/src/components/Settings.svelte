@@ -2,9 +2,16 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
+  import Dropdown from "./Dropdown.svelte";
+  import steamPanel from "../assets/launchers/steam.png";
+  import epicPanel from "../assets/launchers/epic-games.png";
+  import heroicPanel from "../assets/launchers/heroic-games.png";
+  import hydraPanel from "../assets/launchers/hydra-launcher.png";
+  import desktopPanel from "../assets/launchers/desktop.png";
   import { t } from "../lib/i18n";
 
   export let cfg;
+  export let onConfig = () => {};
   export let log = [];
   export let busy = { scanning: false, art: false, tiers: false, prefix: false };
   export let onScan = () => {};
@@ -24,38 +31,75 @@
   ];
 
   let tab = "general";
+  let newFolder = "";
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
     ...new Set([...(cfg?.default_proton ? [cfg.default_proton] : []), ...protons.map((proton) => proton.name)]),
   ];
+  $: langOptions = [
+    { value: "es", label: $t("settings.langEs") },
+    { value: "en", label: $t("settings.langEn") },
+  ];
+  $: protonOptions = [
+    { value: "", label: $t("common.automatic") },
+    ...protonNames.map((name) => ({ value: name, label: name })),
+  ];
+  $: launchers = [
+    { key: "scan_steam", label: "Steam", image: steamPanel, glow: "#66c0f4" },
+    { key: "scan_epic", label: "Epic", image: epicPanel, glow: "#c7c7d1" },
+    { key: "scan_heroic", label: "Heroic", image: heroicPanel, glow: "#b18cff" },
+    { key: "scan_hydra", label: "Hydra", image: hydraPanel, glow: "#4fd1c5" },
+    { key: "scan_desktop", label: $t("settings.launcherDesktop"), image: desktopPanel, glow: "#a0a0b0" },
+  ];
 
   async function save() {
     await invoke("set_config", { cfg });
+    onConfig({ ...cfg });
+  }
+
+  function patchCfg(patch) {
+    cfg = Object.assign(cfg, patch);
   }
 
   async function setLang(value) {
-    cfg.lang = value;
+    patchCfg({ lang: value });
     await save();
     onLang(value);
   }
 
+  async function setProton(value) {
+    patchCfg({ default_proton: value });
+    await save();
+  }
+
+  async function toggleLauncher(key) {
+    patchCfg({ [key]: !cfg[key] });
+    await save();
+  }
+
   async function addFolder() {
-    const path = prompt($t("settings.folderPrompt"));
-    if (!path) return;
-    cfg.watched_folders = [...cfg.watched_folders, path];
+    const path = newFolder.trim();
+    if (!path || cfg.watched_folders.includes(path)) return;
+    patchCfg({ watched_folders: [...cfg.watched_folders, path] });
+    newFolder = "";
+    await save();
+  }
+
+  async function removeFolder(path) {
+    patchCfg({ watched_folders: cfg.watched_folders.filter((folder) => folder !== path) });
     await save();
   }
 
   async function pickPrefixRoot() {
     const path = await open({ directory: true, title: $t("settings.pickPrefixRootTitle") });
     if (typeof path !== "string") return;
-    cfg.prefix_root = path;
+    patchCfg({ prefix_root: path });
     await save();
   }
 
   async function clearPrefixRoot() {
-    cfg.prefix_root = null;
+    patchCfg({ prefix_root: null });
     await save();
   }
 </script>
@@ -75,13 +119,7 @@
       {#if tab === "general"}
         <section class="side-section">
           <h4>{$t("settings.language")}</h4>
-          <label class="side-select">
-            <select value={cfg.lang} onchange={(e) => setLang(e.currentTarget.value)}>
-              <option value="es">{$t("settings.langEs")}</option>
-              <option value="en">{$t("settings.langEn")}</option>
-            </select>
-            <Icon name="chevron" size={12} />
-          </label>
+          <Dropdown value={cfg.lang} options={langOptions} onChange={setLang} />
         </section>
 
         <section class="side-section">
@@ -99,14 +137,39 @@
             {$t("settings.windowHint", { values: { w: Math.round(cfg.window_size[0]), h: Math.round(cfg.window_size[1]) } })}
           </p>
         </section>
+
+        <section class="side-section">
+          <h4>{$t("settings.animatedBackground")}</h4>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={cfg.light_rays} onchange={save} />
+            {$t("settings.enableAnimatedBackground")}
+          </label>
+          <p class="side-hint">{$t("settings.animatedBackgroundHint")}</p>
+        </section>
       {:else if tab === "library"}
         <section class="side-section">
           <h4>{$t("settings.launchers")}</h4>
-          <label class="check-row"><input type="checkbox" bind:checked={cfg.scan_steam} onchange={save} /> Steam</label>
-          <label class="check-row"><input type="checkbox" bind:checked={cfg.scan_epic} onchange={save} /> Epic</label>
-          <label class="check-row"><input type="checkbox" bind:checked={cfg.scan_heroic} onchange={save} /> Heroic</label>
-          <label class="check-row"><input type="checkbox" bind:checked={cfg.scan_hydra} onchange={save} /> Hydra</label>
-          <label class="check-row"><input type="checkbox" bind:checked={cfg.scan_desktop} onchange={save} /> Desktop</label>
+          <p class="side-hint">{$t("settings.launchersHint")}</p>
+          <div class="launcher-grid">
+            {#each launchers as launcher (launcher.key)}
+              <button
+                type="button"
+                class="game-card launcher-card"
+                class:active={cfg[launcher.key]}
+                style={`--glow:${launcher.glow};`}
+                aria-pressed={cfg[launcher.key]}
+                title={$t(cfg[launcher.key] ? "settings.launcherDisable" : "settings.launcherEnable", {
+                  values: { name: launcher.label },
+                })}
+                onclick={() => toggleLauncher(launcher.key)}
+              >
+                <span class="launcher-panel">
+                  <img class="launcher-image" src={launcher.image} alt="" loading="lazy" draggable="false" />
+                </span>
+                <span class="launcher-check" aria-hidden="true"><Icon name="check" size={13} /></span>
+              </button>
+            {/each}
+          </div>
           <div class="side-row" style="margin-top:12px;">
             <button class="primary" disabled={busy.scanning} onclick={onScan}>
               {busy.scanning ? $t("settings.scanning") : $t("settings.scanNow")}
@@ -116,16 +179,37 @@
 
         <section class="side-section">
           <h4>{$t("settings.watchedFolders")}</h4>
+          <div class="folder-add">
+            <input
+              class="settings-input"
+              bind:value={newFolder}
+              placeholder={$t("settings.folderPlaceholder")}
+              aria-label={$t("settings.folderPlaceholder")}
+              onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); addFolder(); } }}
+            />
+            <button class="ghost" disabled={!newFolder.trim()} onclick={addFolder}>{$t("settings.addFolder")}</button>
+          </div>
           {#if cfg.watched_folders.length}
-            <ul class="settings-list">
+            <ul class="watched-list">
               {#each cfg.watched_folders as folder}
-                <li>{folder}</li>
+                <li class="watched-item" title={folder}>
+                  <Icon name="folder" size={14} />
+                  <span class="watched-path">{folder}</span>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title={$t("settings.removeFolder")}
+                    aria-label={$t("settings.removeFolder")}
+                    onclick={() => removeFolder(folder)}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </li>
               {/each}
             </ul>
           {:else}
             <p class="side-hint">{$t("settings.noWatched")}</p>
           {/if}
-          <button class="ghost" style="margin-top:8px;" onclick={addFolder}>{$t("settings.addFolder")}</button>
         </section>
       {:else if tab === "integrations"}
         <section class="side-section">
@@ -176,15 +260,7 @@
 
         <section class="side-section">
           <h4>{$t("settings.compatLayer")}</h4>
-          <label class="side-select">
-            <select bind:value={cfg.default_proton} onchange={save}>
-              <option value="">{$t("common.automatic")}</option>
-              {#each protonNames as name (name)}
-                <option value={name}>{name}</option>
-              {/each}
-            </select>
-            <Icon name="chevron" size={12} />
-          </label>
+          <Dropdown value={cfg.default_proton} options={protonOptions} onChange={setProton} />
           <p class="side-hint">
             {$t("settings.defaultProtonHint")}
           </p>
