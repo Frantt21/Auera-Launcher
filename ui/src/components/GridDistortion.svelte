@@ -312,8 +312,8 @@ void main() {
       const aspect = width / height;
       const cover = aspect > imageAspect ? [1, imageAspect / aspect] : [aspect / imageAspect, 1];
       const zoom = clamp(Number(state.view.zoom) || 1, 1, 4);
-      const coverWidth = aspect > imageAspect ? height * imageAspect : width;
-      const coverHeight = aspect > imageAspect ? height : width / imageAspect;
+      const coverWidth = aspect > imageAspect ? width : height * imageAspect;
+      const coverHeight = aspect > imageAspect ? width / imageAspect : height;
       const maxX = Math.max(0, (coverWidth * zoom - width) / 2);
       const maxY = Math.max(0, (coverHeight * zoom - height) / 2);
       const tx = clamp(Number(state.view.x) || 0, -1, 1) * maxX;
