@@ -569,7 +569,7 @@ button.danger2 {
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: border-color 0.12s ease;
+    transition: 0.12s ease;
 }
 
 .rail-fav img {
@@ -578,6 +578,7 @@ button.danger2 {
     /* Iconos cuadrados con transparencia: se contienen sin deformar ni recortar. */
     object-fit: contain;
     display: block;
+    transition: 0.12s ease;
 }
 
 .rail-fav:hover {
@@ -833,7 +834,7 @@ button.danger2 {
 .side-select select {
     width: 100%;
     padding: 8px 32px 8px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.35);
     color: var(--text);
@@ -1392,7 +1393,7 @@ button.danger2 {
 }
 
 .modal {
-    width: min(520px, 90vw);
+    width: min(700px, 90vw);
     max-height: 80vh;
     overflow: auto;
     padding: 20px;
