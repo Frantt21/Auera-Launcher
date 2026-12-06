@@ -28,6 +28,7 @@ pub fn load_cache() -> Cache {
 pub fn save_cache(cache: &Cache) {
     let serializable: HashMap<String, &str> = cache
         .iter()
+        .filter(|(_, tier)| **tier != Tier::Unknown)
         .map(|(id, tier)| (id.to_string(), tier.label()))
         .collect();
     let _ = std::fs::create_dir_all(config::data_dir());
@@ -47,9 +48,47 @@ pub fn fetch(app_id: u32) -> Option<Tier> {
         return None;
     }
     let body: Value = response.json().ok()?;
-    let tier = body
-        .get("trendingTier")
-        .or_else(|| body.get("tier"))
-        .and_then(Value::as_str)?;
-    Some(Tier::parse(tier))
+    parse_summary(&body)
+}
+
+fn parse_summary(body: &Value) -> Option<Tier> {
+    ["trendingTier", "tier", "provisionalTier", "bestReportedTier"]
+        .into_iter()
+        .filter_map(|key| body.get(key).and_then(Value::as_str))
+        .map(Tier::parse)
+        .find(|tier| *tier != Tier::Unknown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_summary_skips_pending_trending_tier() {
+        let body = json!({
+            "trendingTier": "pending",
+            "tier": "gold",
+            "bestReportedTier": "platinum"
+        });
+        assert_eq!(parse_summary(&body), Some(Tier::Gold));
+    }
+
+    #[test]
+    fn parse_summary_prefers_valid_trending_tier() {
+        let body = json!({
+            "trendingTier": "platinum",
+            "tier": "gold"
+        });
+        assert_eq!(parse_summary(&body), Some(Tier::Platinum));
+    }
+
+    #[test]
+    fn parse_summary_returns_none_when_all_unknown() {
+        let body = json!({
+            "trendingTier": "pending",
+            "tier": "pending"
+        });
+        assert_eq!(parse_summary(&body), None);
+    }
 }
