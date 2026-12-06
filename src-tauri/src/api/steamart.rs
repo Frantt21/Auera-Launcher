@@ -9,6 +9,34 @@ const STORE: &str = "https://store.steampowered.com/api";
 
 /// App de Steam que corresponde a un título, para juegos de otras tiendas.
 pub fn app_id_by_title(title: &str) -> Option<u32> {
+    store_items(title)?
+        .first()?
+        .get("id")?
+        .as_u64()
+        .map(|id| id as u32)
+}
+
+/// Igual que `app_id_by_title`, pero exige coincidencia exacta normalizada del
+/// nombre para no asignar un app_id de Steam a juegos locales sin relación.
+pub fn exact_app_id_by_title(title: &str) -> Option<u32> {
+    let needle = crate::scan::normalize(title);
+    if needle.is_empty() {
+        return None;
+    }
+    store_items(title)?
+        .iter()
+        .find(|item| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .map(|name| crate::scan::normalize(name) == needle)
+                .unwrap_or(false)
+        })?
+        .get("id")?
+        .as_u64()
+        .map(|id| id as u32)
+}
+
+fn store_items(title: &str) -> Option<Vec<Value>> {
     let client = super::client()?;
     let body: Value = client
         .get(format!("{STORE}/storesearch/"))
@@ -18,12 +46,7 @@ pub fn app_id_by_title(title: &str) -> Option<u32> {
         .ok()?
         .json()
         .ok()?;
-    body.get("items")?
-        .as_array()?
-        .first()?
-        .get("id")?
-        .as_u64()
-        .map(|id| id as u32)
+    body.get("items")?.as_array().cloned()
 }
 
 /// Banner grande del CDN; no todas las apps lo tienen.

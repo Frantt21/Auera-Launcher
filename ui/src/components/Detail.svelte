@@ -16,11 +16,13 @@
   export let onAdjustBackground = () => {};
   export let protons = [];
   export let running = null;
+  export let linux = false;
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
   let optionsTab = "compat";
 
   const LOGO_WIDTH = 512;
+  const SHOT_WIDTH = 900;
 
   let busy = false;
   let stopping = false;
@@ -41,6 +43,10 @@
   let artBusy = false;
   let artTab = "hero";
   let artApplied = null;
+
+  // Capturas de RAWG: se sirven desde la caché local del backend.
+  let shots = [];
+  let shotIndex = 0;
 
   // Cada tipo tiene su forma: el panel es vertical, el logo muy ancho.
   const ART_SHAPES = {
@@ -63,6 +69,13 @@
         artBusy = false;
         if (artGames.length === 1) loadAssets(artGames[0][0]);
       }));
+      stops.push(await listen("game-shots", (e) => {
+        if (e.payload.id !== game.id) return;
+        shots = e.payload.shots ?? [];
+        shotIndex = 0;
+        if (shots.length) warmMedia(shots[0], SHOT_WIDTH);
+      }));
+      invoke("game_screenshots", { id: game.id }).catch(() => {});
       stops.push(await listen("art-assets", (e) => {
         if (e.payload.id !== game.id) return;
         artAssets = e.payload.assets;
@@ -227,8 +240,35 @@
         ? `${game.playtime_min} min`
         : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
+  $: isNativeLinux = game.platform === "linux" && !/\.exe$/i.test(game.executable ?? "");
+  $: compat = (() => {
+    const labels = {
+      platinum: "Platinum",
+      gold: "Gold",
+      silver: "Silver",
+      bronze: "Bronze",
+      borked: "Borked",
+    };
+    const key = game.tier ?? "unknown";
+    if (labels[key]) return { key, label: labels[key], title: `ProtonDB: ${labels[key]}` };
+    if (isNativeLinux) return { key: "native", label: $t("detail.tierNative"), title: undefined };
+    return { key: "unknown", label: "—", title: $t("detail.noTier") };
+  })();
   $: isRunning = running?.id === game.id;
   $: otherRunning = running && !isRunning ? running : null;
+
+  $: shotUrl = shots[shotIndex] ? mediaUrl(mediaBase, shots[shotIndex], SHOT_WIDTH) : null;
+
+  function stepShot(step) {
+    if (!shots.length) return;
+    shotIndex = (shotIndex + step + shots.length) % shots.length;
+    warmMedia(shots[shotIndex], SHOT_WIDTH);
+  }
+
+  function goToShot(index) {
+    shotIndex = index;
+    warmMedia(shots[index], SHOT_WIDTH);
+  }
 
   async function play() {
     busy = true;
@@ -282,12 +322,45 @@
     {#if otherRunning}
       <div class="detail-running-hint"><i class="running-dot"></i>{otherRunning.launching ? $t("detail.launchingTitle", { values: { name: otherRunning.title } }) : $t("detail.inGameTitle", { values: { name: otherRunning.title } })}</div>
     {/if}
+    {#if shotUrl}
+      <div class="shots">
+        <img
+          class="shots-image"
+          src={shotUrl}
+          alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
+        />
+        {#if shots.length > 1}
+          <button class="shots-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
+            <Icon name="back" size={18} />
+          </button>
+          <button class="shots-arrow next" aria-label={$t("detail.nextShot")} onclick={() => stepShot(1)}>
+            <Icon name="next" size={18} />
+          </button>
+          <div class="shots-dots">
+            {#each shots as shot, index (shot)}
+              <button
+                class="shots-dot"
+                class:active={index === shotIndex}
+                aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
+                onclick={() => goToShot(index)}
+              ></button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
-  <div class="detail-info glass">
+  <div class="detail-info">
     <div><span>{$t("detail.playtime")}</span><b>{playtime}</b></div>
     <div><span>{$t("detail.weight")}</span><b>{size}</b></div>
     <div><span>{$t("detail.platform")}</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
+    {#if linux}
+      <div>
+        <span>{$t("detail.compatibility")}</span>
+        <b class="detail-tier" data-tier={compat.key} title={compat.title}>{compat.label}</b>
+      </div>
+    {/if}
   </div>
 </div>
 

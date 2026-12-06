@@ -55,6 +55,11 @@ pub fn fetch_tiers(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn game_screenshots(app: AppHandle, id: String) {
+    service::game_screenshots(app, id);
+}
+
+#[tauri::command]
 pub fn art_games(app: AppHandle, id: String, query: String) {
     service::art_games(app, id, query);
 }
