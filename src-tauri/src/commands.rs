@@ -110,6 +110,17 @@ pub fn pick_executable(app: AppHandle, id: String, path: String) {
 }
 
 #[tauri::command]
+pub fn add_manual_game(
+    app: AppHandle,
+    title: String,
+    executable: String,
+    install_dir: Option<String>,
+    platform: Option<String>,
+) -> Result<Game, String> {
+    service::add_manual_game(app, title, executable, install_dir, platform)
+}
+
+#[tauri::command]
 pub fn create_prefix(app: AppHandle, id: String, proton_label: String) {
     service::create_prefix(app, id, proton_label);
 }

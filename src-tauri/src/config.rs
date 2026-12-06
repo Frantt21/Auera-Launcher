@@ -21,6 +21,46 @@ pub enum Lang {
     En,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GamepadLayout {
+    Auto,
+    Playstation,
+    Xbox,
+    Nintendo,
+    Generic,
+}
+
+impl Default for GamepadLayout {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamepadBindings {
+    pub confirm: String,
+    pub back: String,
+    pub menu: String,
+    pub context: String,
+    pub previous_section: String,
+    pub next_section: String,
+}
+
+impl Default for GamepadBindings {
+    fn default() -> Self {
+        Self {
+            confirm: String::new(),
+            back: String::new(),
+            menu: String::new(),
+            context: String::new(),
+            previous_section: String::new(),
+            next_section: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -29,6 +69,8 @@ pub struct Config {
     pub steamgrid_enabled: bool,
     pub protondb_enabled: bool,
     pub gamepad_enabled: bool,
+    pub gamepad_layout: GamepadLayout,
+    pub gamepad_bindings: GamepadBindings,
     pub scan_steam: bool,
     pub scan_epic: bool,
     pub scan_heroic: bool,
@@ -58,6 +100,8 @@ impl Default for Config {
             steamgrid_enabled: true,
             protondb_enabled: true,
             gamepad_enabled: true,
+            gamepad_layout: GamepadLayout::Auto,
+            gamepad_bindings: GamepadBindings::default(),
             scan_steam: true,
             scan_epic: true,
             scan_heroic: true,

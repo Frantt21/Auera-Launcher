@@ -10,9 +10,9 @@ use crate::accent::{self, Rgb};
 use crate::api;
 use crate::backdrop;
 use crate::config::Config;
-use crate::gamepad::{Gamepad, Nav};
+use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo};
 use crate::library::Library;
-use crate::model::{Game, Platform, Tier, unix_now};
+use crate::model::{Game, Platform, Source, Tier, unix_now};
 use crate::prefix::{self, Proton};
 use crate::prefs::Prefs;
 use crate::scan;
@@ -768,6 +768,102 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
     service.toast("Ejecutable asignado".into());
 }
 
+fn build_manual_game(
+    existing: &[Game],
+    title: &str,
+    executable: &str,
+    install_dir: Option<&str>,
+    platform: Option<&str>,
+) -> Result<Game, String> {
+    let exe = prefix::expand(executable.trim());
+    if !exe.is_file() {
+        return Err("Ese archivo no existe".into());
+    }
+    let dir = match install_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let expanded = prefix::expand(raw);
+            if !expanded.is_dir() {
+                return Err("La carpeta de instalación no existe".into());
+            }
+            expanded
+        }
+        None => exe.parent().unwrap_or(&exe).to_path_buf(),
+    };
+    if existing.iter().any(|g| g.executable.as_ref() == Some(&exe)) {
+        return Err("Ese ejecutable ya está en la biblioteca".into());
+    }
+    let clean_title = title.trim();
+    let final_title = if clean_title.is_empty() {
+        exe.file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Juego")
+            .to_string()
+    } else {
+        clean_title.to_string()
+    };
+    let slug = scan::normalize(&exe.to_string_lossy());
+    let base = if slug.is_empty() {
+        format!("manual:{}", unix_now())
+    } else {
+        format!("manual:{slug}")
+    };
+    let mut id = base.clone();
+    let mut suffix = 2usize;
+    while existing.iter().any(|g| g.id == id) {
+        id = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+
+    let mut game = Game::new(id, final_title, Source::Manual, dir);
+    game.executable = Some(exe.clone());
+    game.manual_exe = true;
+    match platform {
+        Some("windows") => {
+            game.platform = Platform::Windows;
+            game.platform_locked = true;
+        }
+        Some("linux") => {
+            game.platform = Platform::Linux;
+            game.platform_locked = true;
+        }
+        _ => {
+            game.platform = scan::detect_platform(Some(&exe));
+            game.platform_locked = false;
+        }
+    }
+    Ok(game)
+}
+
+pub fn add_manual_game(
+    app: AppHandle,
+    title: String,
+    executable: String,
+    install_dir: Option<String>,
+    platform: Option<String>,
+) -> Result<Game, String> {
+    let service = app.state::<Service>();
+    let game = {
+        let mut lib = service.library.lock().unwrap();
+        let game = build_manual_game(
+            &lib.games,
+            &title,
+            &executable,
+            install_dir.as_deref(),
+            platform.as_deref(),
+        )?;
+        lib.games.push(game.clone());
+        lib.games.sort_by_key(|g| g.title.to_lowercase());
+        lib.save();
+        game
+    };
+    service.emit_library();
+    service.log(format!("Juego añadido manualmente: {}", game.title));
+    compute_size(app.clone(), game.id.clone());
+    start_art(app, Some(game.id.clone()));
+    Ok(game)
+}
+
 /// Abre una carpeta en el gestor de archivos del sistema.
 pub fn open_path(path: String) {
     let target = prefix::expand(&path);
@@ -934,17 +1030,30 @@ pub fn detect_prefix(app: AppHandle, id: String) {
 pub fn start_gamepad(app: AppHandle) {
     std::thread::spawn(move || {
         let Some(mut pad) = Gamepad::new() else { return; };
-        let name = pad.name().to_string();
-        let _ = app.emit("gamepad-name", name);
+        let mut last_info: Option<GamepadInfo> = None;
+        let mut last_info_at = Instant::now();
         loop {
-            let enabled = app
-                .state::<Service>()
-                .cfg
-                .lock()
-                .unwrap()
-                .gamepad_enabled;
+            let (enabled, layout, custom) = {
+                let service = app.state::<Service>();
+                let cfg = service.cfg.lock().unwrap();
+                (
+                    cfg.gamepad_enabled,
+                    cfg.gamepad_layout,
+                    cfg.gamepad_bindings.clone(),
+                )
+            };
+            let family = pad.family(layout);
+            let bindings = effective_bindings(&custom, family);
+            pad.set_bindings(&bindings);
+            let navs = pad.poll();
+            let info = pad.info(family, bindings);
+            if last_info.as_ref() != Some(&info) || last_info_at.elapsed() >= Duration::from_secs(1) {
+                last_info = Some(info.clone());
+                last_info_at = Instant::now();
+                let _ = app.emit("gamepad-info", info);
+            }
             if enabled {
-                for nav in pad.poll() {
+                for nav in navs {
                     let _ = app.emit("gamepad", nav);
                 }
             }
@@ -953,6 +1062,42 @@ pub fn start_gamepad(app: AppHandle) {
     });
 }
 
-// Evita warning por import no usado en caso de no llamar.
-#[allow(dead_code)]
-fn _touch_nav(_n: Nav) {}
+#[cfg(test)]
+mod tests {
+    use super::build_manual_game;
+    use crate::model::{Platform, Source};
+
+    #[test]
+    fn manual_game_uses_defaults_and_blocks_duplicates() {
+        let dir = std::env::temp_dir().join(format!("auera_manual_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("MiJuego.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+
+        let game = build_manual_game(&[], "", &exe.to_string_lossy(), None, None).unwrap();
+        assert_eq!(game.title, "MiJuego");
+        assert_eq!(game.source, Source::Manual);
+        assert_eq!(game.install_dir, dir);
+        assert_eq!(game.executable.as_ref(), Some(&exe));
+        assert!(game.manual_exe);
+        assert_eq!(game.platform, Platform::Windows);
+        assert!(!game.platform_locked);
+        assert!(game.id.starts_with("manual:"));
+
+        let dup = build_manual_game(&[game], "Otro", &exe.to_string_lossy(), None, None);
+        assert!(dup.is_err());
+
+        let locked = build_manual_game(&[], "Custom", &exe.to_string_lossy(), None, Some("linux")).unwrap();
+        assert_eq!(locked.title, "Custom");
+        assert_eq!(locked.platform, Platform::Linux);
+        assert!(locked.platform_locked);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manual_game_rejects_missing_executable() {
+        let res = build_manual_game(&[], "Test", "/tmp/no_existe_auera_12345.exe", None, None);
+        assert!(res.is_err());
+    }
+}

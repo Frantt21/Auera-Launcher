@@ -9,14 +9,17 @@
   import hydraPanel from "../assets/launchers/hydra-launcher.png";
   import desktopPanel from "../assets/launchers/desktop.png";
   import { t } from "../lib/i18n";
+  import { GAMEPAD_BUTTON_KEYS, buttonGlyph } from "../lib/gamepad-labels";
 
   export let cfg;
+  export let gamepadInfo = null;
   export let onConfig = () => {};
   export let log = [];
   export let busy = { scanning: false, art: false, tiers: false, prefix: false };
   export let onScan = () => {};
   export let onFetchArt = () => {};
   export let onFetchTiers = () => {};
+  export let onToast = () => {};
   export let onLang = () => {};
   export let protons = [];
   export let linux = false;
@@ -32,6 +35,15 @@
 
   let tab = "general";
   let newFolder = "";
+  let manualOpen = false;
+  let manualTitle = "";
+  let manualTitleEdited = false;
+  let manualExe = "";
+  let manualDir = "";
+  let manualDirEdited = false;
+  let manualPlatform = "";
+  let manualBusy = false;
+  let manualError = "";
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
@@ -48,9 +60,9 @@
   $: launchers = [
     { key: "scan_steam", label: "Steam", image: steamPanel, glow: "#66c0f4" },
     { key: "scan_epic", label: "Epic", image: epicPanel, glow: "#c7c7d1" },
-    { key: "scan_heroic", label: "Heroic", image: heroicPanel, glow: "#b18cff" },
-    { key: "scan_hydra", label: "Hydra", image: hydraPanel, glow: "#4fd1c5" },
-    { key: "scan_desktop", label: $t("settings.launcherDesktop"), image: desktopPanel, glow: "#a0a0b0" },
+    { key: "scan_heroic", label: "Heroic", image: heroicPanel, glow: "#eba128" },
+    { key: "scan_hydra", label: "Hydra", image: hydraPanel, glow: "#2f7d68" },
+    { key: "scan_desktop", label: $t("settings.launcherDesktop"), image: desktopPanel, glow: "#039be6" },
   ];
   $: effectOptions = [
     { value: "light_rays", label: $t("settings.backgroundEffectRays") },
@@ -76,6 +88,79 @@
         : (cfg.background_fps ?? 30) === 30
           ? "30"
           : "custom";
+  $: gamepadFamily = gamepadInfo?.family ?? "generic";
+  $: gamepadLayoutOptions = [
+    { value: "auto", label: $t("settings.gamepadLayoutAuto") },
+    { value: "playstation", label: $t("settings.gamepadLayoutPlaystation") },
+    { value: "xbox", label: $t("settings.gamepadLayoutXbox") },
+    { value: "nintendo", label: $t("settings.gamepadLayoutNintendo") },
+    { value: "generic", label: $t("settings.gamepadLayoutGeneric") },
+  ];
+  $: gamepadButtonOptions = [
+    { value: "", label: $t("settings.gamepadBindingDefault") },
+    ...GAMEPAD_BUTTON_KEYS.map((key) => ({
+      value: key,
+      label: buttonGlyph(key, gamepadFamily),
+    })),
+    { value: "none", label: $t("settings.gamepadBindingNone") },
+  ];
+  $: gamepadActions = [
+    {
+      key: "confirm",
+      label: $t("settings.gamepadConfirm"),
+      value: cfg.gamepad_bindings?.confirm || gamepadInfo?.bindings?.confirm || "",
+    },
+    {
+      key: "back",
+      label: $t("settings.gamepadBack"),
+      value: cfg.gamepad_bindings?.back || gamepadInfo?.bindings?.back || "",
+    },
+    {
+      key: "menu",
+      label: $t("settings.gamepadMenu"),
+      value: cfg.gamepad_bindings?.menu || gamepadInfo?.bindings?.menu || "",
+    },
+    {
+      key: "context",
+      label: $t("settings.gamepadContext"),
+      value: cfg.gamepad_bindings?.context || gamepadInfo?.bindings?.context || "",
+    },
+    {
+      key: "previous_section",
+      label: $t("settings.gamepadPreviousSection"),
+      value: cfg.gamepad_bindings?.previous_section || gamepadInfo?.bindings?.previous_section || "",
+    },
+    {
+      key: "next_section",
+      label: $t("settings.gamepadNextSection"),
+      value: cfg.gamepad_bindings?.next_section || gamepadInfo?.bindings?.next_section || "",
+    },
+  ];
+
+  async function setGamepadLayout(value) {
+    patchCfg({
+      gamepad_layout: value,
+      gamepad_bindings: {
+        confirm: "",
+        back: "",
+        menu: "",
+        context: "",
+        previous_section: "",
+        next_section: "",
+      },
+    });
+    await save();
+  }
+
+  async function setGamepadBinding(action, value) {
+    patchCfg({
+      gamepad_bindings: {
+        ...(cfg.gamepad_bindings ?? {}),
+        [action]: value,
+      },
+    });
+    await save();
+  }
 
   async function save() {
     await invoke("set_config", { cfg });
@@ -151,7 +236,88 @@
     patchCfg({ prefix_root: null });
     await save();
   }
+
+  function inferTitleFromExe(path) {
+    const file = path.split(/[\\/]/).pop() ?? "";
+    return file.replace(/\.[^.]+$/, "");
+  }
+
+  function inferDirFromExe(path) {
+    const match = path.match(/^(.*)[\\/][^\\/]+$/);
+    return match ? match[1] : "";
+  }
+
+  function applyManualExe(path) {
+    manualExe = path;
+    manualError = "";
+    if (!manualTitleEdited) {
+      manualTitle = inferTitleFromExe(path);
+    }
+    if (!manualDirEdited) {
+      manualDir = inferDirFromExe(path);
+    }
+  }
+
+  function openManualModal() {
+    manualTitle = "";
+    manualTitleEdited = false;
+    manualExe = "";
+    manualDir = "";
+    manualDirEdited = false;
+    manualPlatform = "";
+    manualBusy = false;
+    manualError = "";
+    manualOpen = true;
+  }
+
+  function closeManualModal() {
+    if (manualBusy) return;
+    manualOpen = false;
+  }
+
+  async function pickManualExe() {
+    const path = await open({ multiple: false, title: $t("detail.pickExecutableTitle") });
+    if (typeof path !== "string") return;
+    applyManualExe(path);
+  }
+
+  async function pickManualDir() {
+    const path = await open({ directory: true, multiple: false, title: $t("settings.manualDirTitle") });
+    if (typeof path !== "string") return;
+    manualDir = path;
+    manualDirEdited = true;
+    manualError = "";
+  }
+
+  async function submitManualGame() {
+    if (manualBusy || !manualExe.trim()) return;
+    manualBusy = true;
+    manualError = "";
+    try {
+      const added = await invoke("add_manual_game", {
+        title: manualTitle,
+        executable: manualExe,
+        installDir: manualDir.trim() || null,
+        platform: manualPlatform || null,
+      });
+      manualOpen = false;
+      onToast($t("settings.manualGameAdded", { values: { name: added.title } }));
+    } catch (e) {
+      manualError = typeof e === "string" ? e : $t("settings.manualGameError");
+    } finally {
+      manualBusy = false;
+    }
+  }
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (manualOpen && e.key === "Escape") {
+      e.stopPropagation();
+      closeManualModal();
+    }
+  }}
+/>
 
 <div class="settings">
   <nav class="settings-nav">
@@ -163,8 +329,9 @@
     {/each}
   </nav>
 
-  <div class="side-pane scroll">
-    <div class="glass settings-card">
+  <div class="settings-pane">
+    <div class="side-pane scroll">
+      <div class="settings-card">
       {#if tab === "general"}
         <section class="side-section">
           <h4>{$t("settings.language")}</h4>
@@ -178,6 +345,34 @@
             {$t("settings.gamepad")}
           </label>
           <p class="side-hint">{$t("settings.gamepadHint")}</p>
+          {#if cfg.gamepad_enabled}
+            <p class="side-hint">
+              {gamepadInfo?.name
+                ? $t("settings.gamepadDetected", { values: { name: gamepadInfo.name } })
+                : $t("settings.gamepadNotDetected")}
+            </p>
+            <label class="settings-field inline">
+              <span>{$t("settings.gamepadLayout")}</span>
+              <Dropdown
+                value={cfg.gamepad_layout ?? "auto"}
+                options={gamepadLayoutOptions}
+                onChange={setGamepadLayout}
+              />
+            </label>
+            <p class="side-hint">{$t("settings.gamepadBindingsHint")}</p>
+            <div class="gamepad-bindings">
+              {#each gamepadActions as action (action.key)}
+                <label class="settings-field">
+                  <span>{action.label}</span>
+                  <Dropdown
+                    value={action.value}
+                    options={gamepadButtonOptions}
+                    onChange={(value) => setGamepadBinding(action.key, value)}
+                  />
+                </label>
+              {/each}
+            </div>
+          {/if}
         </section>
 
         <section class="side-section">
@@ -194,16 +389,18 @@
             {$t("settings.enableAnimatedBackground")}
           </label>
           {#if cfg.light_rays}
-            <label class="settings-field">
-              <span>{$t("settings.backgroundEffect")}</span>
-              <Dropdown value={cfg.background_effect ?? "light_rays"} options={effectOptions} onChange={setBackgroundEffect} />
-            </label>
-            <label class="settings-field">
-              <span>{$t("settings.backgroundFps")}</span>
-              <Dropdown value={fpsMode} options={fpsOptions} onChange={setBackgroundFps} />
-            </label>
-            {#if fpsMode === "custom"}
+            <div class="settings-grid">
               <label class="settings-field">
+                <span>{$t("settings.backgroundEffect")}</span>
+                <Dropdown value={cfg.background_effect ?? "light_rays"} options={effectOptions} onChange={setBackgroundEffect} />
+              </label>
+              <label class="settings-field">
+                <span>{$t("settings.backgroundFps")}</span>
+                <Dropdown value={fpsMode} options={fpsOptions} onChange={setBackgroundFps} />
+              </label>
+            </div>
+            {#if fpsMode === "custom"}
+              <label class="settings-field inline">
                 <span>{$t("settings.backgroundFpsCustom")}</span>
                 <input
                   class="settings-input"
@@ -218,13 +415,13 @@
             {#if cfg.background_effect === "grid_distortion"}
               <p class="side-hint">{$t("settings.gridDistortionHint")}</p>
             {:else}
-              <label class="settings-field">
+              <label class="settings-field inline">
                 <span>{$t("settings.backgroundColors")}</span>
                 <Dropdown value={cfg.background_colors ?? "neutral"} options={colorOptions} onChange={setBackgroundColors} />
               </label>
             {/if}
           {/if}
-          <label class="check-row" style="margin-top:10px;">
+          <label class="check-row" style="margin-top:14px;">
             <input type="checkbox" bind:checked={cfg.bg_clear_on_leave} onchange={save} />
             {$t("settings.clearBackgroundOnLeave")}
           </label>
@@ -258,6 +455,17 @@
           <div class="side-row" style="margin-top:12px;">
             <button class="primary" disabled={busy.scanning} onclick={onScan}>
               {busy.scanning ? $t("settings.scanning") : $t("settings.scanNow")}
+            </button>
+          </div>
+        </section>
+
+        <section class="side-section">
+          <h4>{$t("settings.manualGame")}</h4>
+          <p class="side-hint">{$t("settings.manualGameHint")}</p>
+          <div class="side-row" style="margin-top:10px;">
+            <button type="button" class="ghost btn-with-icon" onclick={openManualModal}>
+              <Icon name="plus" size={14} />
+              {$t("settings.addManualGame")}
             </button>
           </div>
         </section>
@@ -407,6 +615,77 @@
           {/if}
         </section>
       {/if}
+      </div>
     </div>
   </div>
 </div>
+
+{#if manualOpen}
+  <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+    <div class="modal glass manual-modal" onclick={(e) => e.stopPropagation()}>
+      <h3 style="margin:0 0 14px;">{$t("settings.manualGameTitle")}</h3>
+
+      <div class="settings-field">
+        <span>{$t("settings.manualExeLabel")}</span>
+        <div class="folder-add">
+          <input
+            class="settings-input"
+            value={manualExe}
+            oninput={(e) => applyManualExe(e.currentTarget.value)}
+            placeholder={$t("settings.manualExePlaceholder")}
+          />
+          <button type="button" class="ghost" onclick={pickManualExe}>{$t("detail.choose")}</button>
+        </div>
+      </div>
+
+      <label class="settings-field">
+        <span>{$t("settings.manualTitleLabel")}</span>
+        <input
+          class="settings-input"
+          bind:value={manualTitle}
+          oninput={() => (manualTitleEdited = true)}
+          placeholder={$t("settings.manualTitlePlaceholder")}
+          onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitManualGame(); } }}
+        />
+      </label>
+
+      <div class="settings-field">
+        <span>{$t("settings.manualDirLabel")}</span>
+        <div class="folder-add">
+          <input
+            class="settings-input"
+            bind:value={manualDir}
+            oninput={() => (manualDirEdited = true)}
+            placeholder={$t("settings.manualDirPlaceholder")}
+          />
+          <button type="button" class="ghost" onclick={pickManualDir}>{$t("detail.choose")}</button>
+        </div>
+      </div>
+
+      {#if linux}
+        <div class="settings-field">
+          <span>{$t("settings.manualPlatformLabel")}</span>
+          <label class="side-select">
+            <select bind:value={manualPlatform}>
+              <option value="">{$t("common.automatic")}</option>
+              <option value="windows">Windows</option>
+              <option value="linux">Linux</option>
+            </select>
+            <Icon name="chevron" size={12} />
+          </label>
+        </div>
+      {/if}
+
+      {#if manualError}
+        <p class="manual-error">{manualError}</p>
+      {/if}
+
+      <div class="side-footer">
+        <button type="button" class="ghost" disabled={manualBusy} onclick={closeManualModal}>{$t("common.cancel")}</button>
+        <button type="button" class="primary" disabled={manualBusy || !manualExe.trim()} onclick={submitManualGame}>
+          {manualBusy ? $t("settings.addingGame") : $t("settings.addManualConfirm")}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

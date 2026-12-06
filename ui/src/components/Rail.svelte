@@ -5,7 +5,6 @@
 
   export let view;
   export let onNavigate;
-  export let gamepadName = null;
   export let favorites = [];
   export let mediaBase = "";
   export let running = null;
@@ -26,6 +25,8 @@
         onmouseenter={() => onHover(game)}
         onmouseleave={() => onHover(null)}
         oncontextmenu={(e) => { e.preventDefault(); onContext(e, game); }}
+        data-gamepad-label={$t("gamepad.open")}
+        data-gamepad-context="true"
         title={game.title}
       >
         {#if game.art.icon}
@@ -51,8 +52,5 @@
         <i class="running-dot"></i>
       {/if}
     </button>
-  {/if}
-  {#if gamepadName}
-    <div title={gamepadName} style="opacity:.8;"><Icon name="gamepad" size={18} /></div>
   {/if}
 </div>
