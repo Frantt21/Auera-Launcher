@@ -292,7 +292,7 @@
 </div>
 
 {#if optionsOpen}
-  <div class="modal-backdrop" onclick={() => (optionsOpen = false)}>
+  <div class="modal-backdrop" onclick={() => (optionsOpen = false)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
     <div class="modal glass options-modal" onclick={(e) => e.stopPropagation()}>
       <h3 style="margin:0 0 14px;">{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
       <div class="side-layout">
@@ -416,7 +416,7 @@
 {/if}
 
 {#if artOpen}
-  <div class="modal-backdrop" onclick={closeArt}>
+  <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
     <div class="modal glass art-modal" onclick={(e) => e.stopPropagation()}>
       <h3 style="margin-top:0;">{$t("detail.artTitle", { values: { name: game.title } })}</h3>
       <div class="art-search">

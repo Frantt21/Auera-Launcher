@@ -79,6 +79,7 @@ pub fn run() {
             commands::detect_prefix,
             commands::pick_prefix,
             commands::pick_executable,
+            commands::add_manual_game,
             commands::play,
             commands::stop_game,
             commands::accent,
