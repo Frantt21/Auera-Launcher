@@ -224,7 +224,6 @@ button.danger2 {
     max-width: none;
     transform-origin: center;
     pointer-events: none;
-    will-change: transform;
 }
 
 /* La capa entrante queda encima para que el cruce no oscurezca el fondo. */
@@ -330,7 +329,7 @@ button.danger2 {
 .title-actions {
     position: absolute;
     top: 6px;
-    right: 14px;
+    right: 6px;
     height: 28px;
     display: flex;
     align-items: center;
@@ -646,6 +645,10 @@ button.danger2 {
     right: 26px;
     bottom: 22px;
     z-index: 10;
+}
+
+.content.library-view {
+    top: 36px;
 }
 
 .screen {
@@ -1101,14 +1104,25 @@ button.danger2 {
     gap: 4px;
     padding: 10px;
     border-radius: var(--radius);
-    background: var(--glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
     position: sticky;
     top: 0;
 }
 
+.settings-nav::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    pointer-events: none;
+}
+
 .settings-nav button {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -1136,14 +1150,39 @@ button.danger2 {
     background: rgba(255, 255, 255, 0.1);
 }
 
+.settings-pane {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    padding: 20px;
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.settings-pane::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    pointer-events: none;
+}
+
+.settings-pane > .side-pane {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    min-height: 0;
+}
+
 .settings-card {
     display: flex;
     flex-direction: column;
     gap: 24px;
-    padding: 20px;
-    background: var(--glass);
-    backdrop-filter: blur(12px);
-    z-index: 1000;
+    min-height: 100%;
 }
 
 .library-empty {
@@ -1453,8 +1492,14 @@ button.danger2 {
 
 .card-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+}
+
+.card-grid .game-card {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 168 / 246;
 }
 
 .game-card {
@@ -1509,6 +1554,26 @@ button.danger2 {
     max-height: 80vh;
     overflow: auto;
     padding: 20px;
+}
+
+.manual-modal {
+    width: min(520px, 90vw);
+}
+
+.manual-modal .folder-add {
+    margin-top: 0;
+}
+
+.manual-error {
+    margin: 12px 0 0;
+    font-size: 12px;
+    color: var(--danger);
+}
+
+.btn-with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .toast-stack {

@@ -19,6 +19,7 @@
   export let onScan = () => {};
   export let onFetchArt = () => {};
   export let onFetchTiers = () => {};
+  export let onToast = () => {};
   export let onLang = () => {};
   export let protons = [];
   export let linux = false;
@@ -34,6 +35,15 @@
 
   let tab = "general";
   let newFolder = "";
+  let manualOpen = false;
+  let manualTitle = "";
+  let manualTitleEdited = false;
+  let manualExe = "";
+  let manualDir = "";
+  let manualDirEdited = false;
+  let manualPlatform = "";
+  let manualBusy = false;
+  let manualError = "";
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
@@ -226,7 +236,88 @@
     patchCfg({ prefix_root: null });
     await save();
   }
+
+  function inferTitleFromExe(path) {
+    const file = path.split(/[\\/]/).pop() ?? "";
+    return file.replace(/\.[^.]+$/, "");
+  }
+
+  function inferDirFromExe(path) {
+    const match = path.match(/^(.*)[\\/][^\\/]+$/);
+    return match ? match[1] : "";
+  }
+
+  function applyManualExe(path) {
+    manualExe = path;
+    manualError = "";
+    if (!manualTitleEdited) {
+      manualTitle = inferTitleFromExe(path);
+    }
+    if (!manualDirEdited) {
+      manualDir = inferDirFromExe(path);
+    }
+  }
+
+  function openManualModal() {
+    manualTitle = "";
+    manualTitleEdited = false;
+    manualExe = "";
+    manualDir = "";
+    manualDirEdited = false;
+    manualPlatform = "";
+    manualBusy = false;
+    manualError = "";
+    manualOpen = true;
+  }
+
+  function closeManualModal() {
+    if (manualBusy) return;
+    manualOpen = false;
+  }
+
+  async function pickManualExe() {
+    const path = await open({ multiple: false, title: $t("detail.pickExecutableTitle") });
+    if (typeof path !== "string") return;
+    applyManualExe(path);
+  }
+
+  async function pickManualDir() {
+    const path = await open({ directory: true, multiple: false, title: $t("settings.manualDirTitle") });
+    if (typeof path !== "string") return;
+    manualDir = path;
+    manualDirEdited = true;
+    manualError = "";
+  }
+
+  async function submitManualGame() {
+    if (manualBusy || !manualExe.trim()) return;
+    manualBusy = true;
+    manualError = "";
+    try {
+      const added = await invoke("add_manual_game", {
+        title: manualTitle,
+        executable: manualExe,
+        installDir: manualDir.trim() || null,
+        platform: manualPlatform || null,
+      });
+      manualOpen = false;
+      onToast($t("settings.manualGameAdded", { values: { name: added.title } }));
+    } catch (e) {
+      manualError = typeof e === "string" ? e : $t("settings.manualGameError");
+    } finally {
+      manualBusy = false;
+    }
+  }
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (manualOpen && e.key === "Escape") {
+      e.stopPropagation();
+      closeManualModal();
+    }
+  }}
+/>
 
 <div class="settings">
   <nav class="settings-nav">
@@ -238,8 +329,9 @@
     {/each}
   </nav>
 
-  <div class="side-pane scroll">
-    <div class="settings-card">
+  <div class="settings-pane">
+    <div class="side-pane scroll">
+      <div class="settings-card">
       {#if tab === "general"}
         <section class="side-section">
           <h4>{$t("settings.language")}</h4>
@@ -363,6 +455,17 @@
           <div class="side-row" style="margin-top:12px;">
             <button class="primary" disabled={busy.scanning} onclick={onScan}>
               {busy.scanning ? $t("settings.scanning") : $t("settings.scanNow")}
+            </button>
+          </div>
+        </section>
+
+        <section class="side-section">
+          <h4>{$t("settings.manualGame")}</h4>
+          <p class="side-hint">{$t("settings.manualGameHint")}</p>
+          <div class="side-row" style="margin-top:10px;">
+            <button type="button" class="ghost btn-with-icon" onclick={openManualModal}>
+              <Icon name="plus" size={14} />
+              {$t("settings.addManualGame")}
             </button>
           </div>
         </section>
@@ -512,6 +615,77 @@
           {/if}
         </section>
       {/if}
+      </div>
     </div>
   </div>
 </div>
+
+{#if manualOpen}
+  <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+    <div class="modal glass manual-modal" onclick={(e) => e.stopPropagation()}>
+      <h3 style="margin:0 0 14px;">{$t("settings.manualGameTitle")}</h3>
+
+      <div class="settings-field">
+        <span>{$t("settings.manualExeLabel")}</span>
+        <div class="folder-add">
+          <input
+            class="settings-input"
+            value={manualExe}
+            oninput={(e) => applyManualExe(e.currentTarget.value)}
+            placeholder={$t("settings.manualExePlaceholder")}
+          />
+          <button type="button" class="ghost" onclick={pickManualExe}>{$t("detail.choose")}</button>
+        </div>
+      </div>
+
+      <label class="settings-field">
+        <span>{$t("settings.manualTitleLabel")}</span>
+        <input
+          class="settings-input"
+          bind:value={manualTitle}
+          oninput={() => (manualTitleEdited = true)}
+          placeholder={$t("settings.manualTitlePlaceholder")}
+          onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitManualGame(); } }}
+        />
+      </label>
+
+      <div class="settings-field">
+        <span>{$t("settings.manualDirLabel")}</span>
+        <div class="folder-add">
+          <input
+            class="settings-input"
+            bind:value={manualDir}
+            oninput={() => (manualDirEdited = true)}
+            placeholder={$t("settings.manualDirPlaceholder")}
+          />
+          <button type="button" class="ghost" onclick={pickManualDir}>{$t("detail.choose")}</button>
+        </div>
+      </div>
+
+      {#if linux}
+        <div class="settings-field">
+          <span>{$t("settings.manualPlatformLabel")}</span>
+          <label class="side-select">
+            <select bind:value={manualPlatform}>
+              <option value="">{$t("common.automatic")}</option>
+              <option value="windows">Windows</option>
+              <option value="linux">Linux</option>
+            </select>
+            <Icon name="chevron" size={12} />
+          </label>
+        </div>
+      {/if}
+
+      {#if manualError}
+        <p class="manual-error">{manualError}</p>
+      {/if}
+
+      <div class="side-footer">
+        <button type="button" class="ghost" disabled={manualBusy} onclick={closeManualModal}>{$t("common.cancel")}</button>
+        <button type="button" class="primary" disabled={manualBusy || !manualExe.trim()} onclick={submitManualGame}>
+          {manualBusy ? $t("settings.addingGame") : $t("settings.addManualConfirm")}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

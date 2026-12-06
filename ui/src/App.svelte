@@ -772,7 +772,7 @@
     back={view === "detail"}
     onBack={() => { view = "library"; showBackdrop(null); }}
     settings={view === "settings"}
-    onSettings={() => { view = "settings"; showBackdrop(null); }}
+    onSettings={() => { view = "settings"; }}
     {gamepadInfo}
   />
   <Rail
@@ -788,6 +788,7 @@
 
   <div
     class="content"
+    class:library-view={view === "library"}
     data-gamepad-action={view !== "library" ? "back" : undefined}
     data-gamepad-label={view !== "library" ? $t("titlebar.back") : undefined}
   >
@@ -835,7 +836,7 @@
         </div>
       {/key}
     {:else if view === "settings" && cfg}
-      <div class="screen" in:fly={{ y: 10, duration: 240 }} out:fade={{ duration: 140 }}>
+      <div class="screen">
         <Settings
           cfg={cfg}
           {log}
@@ -847,6 +848,7 @@
           onScan={scan}
           onFetchArt={fetchArt}
           onFetchTiers={fetchTiers}
+          onToast={pushToast}
           onLang={(lang) => locale.set(lang)}
           onConfig={(next) => (cfg = next)}
         />
