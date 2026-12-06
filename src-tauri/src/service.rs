@@ -657,10 +657,12 @@ fn steamgrid_key(service: &Service) -> Option<String> {
 }
 
 /// Capturas de RAWG del juego abierto en la ficha, ya guardadas en disco.
+/// Se emiten por tandas: `done` marca que ya no llegan más.
 #[derive(Clone, serde::Serialize)]
 pub struct Shots {
     pub id: String,
     pub shots: Vec<std::path::PathBuf>,
+    pub done: bool,
 }
 
 pub fn game_screenshots(app: AppHandle, id: String) {
@@ -668,15 +670,29 @@ pub fn game_screenshots(app: AppHandle, id: String) {
     let Some(game) = service.games().into_iter().find(|game| game.id == id) else {
         return;
     };
+    let known = game.rawg_id;
     std::thread::spawn(move || {
-        let shots = api::rawg::screenshots(&game.id, &game.title);
-        let _ = app.emit(
-            "game-shots",
-            Shots {
-                id: game.id,
-                shots,
-            },
-        );
+        let mut saved = known;
+        api::rawg::screenshots(&game.id, &game.title, known, |batch| {
+            // El id resuelto se guarda para no repetir la búsqueda por título.
+            if let Some(rawg_id) = batch.rawg_id.filter(|id| saved != Some(*id)) {
+                let service = app.state::<Service>();
+                let mut lib = service.library.lock().unwrap();
+                if let Some(stored) = lib.get_mut(&game.id) {
+                    stored.rawg_id = Some(rawg_id);
+                }
+                lib.save();
+                saved = Some(rawg_id);
+            }
+            let _ = app.emit(
+                "game-shots",
+                Shots {
+                    id: game.id.clone(),
+                    shots: batch.shots,
+                    done: batch.done,
+                },
+            );
+        });
     });
 }
 

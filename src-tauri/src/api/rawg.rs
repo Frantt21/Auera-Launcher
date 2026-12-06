@@ -19,36 +19,82 @@ pub fn cache_dir(game_id: &str) -> PathBuf {
     crate::config::data_dir().join("shots").join(slug)
 }
 
+/// Tanda de capturas: `done` marca la última y `rawg_id` el juego de RAWG usado.
+pub struct Batch {
+    pub shots: Vec<PathBuf>,
+    pub done: bool,
+    pub rawg_id: Option<u32>,
+}
+
 /// Capturas del juego, descargadas la primera vez y servidas luego desde disco.
-pub fn screenshots(game_id: &str, title: &str) -> Vec<PathBuf> {
+/// Cada captura se entrega en cuanto baja (en paralelo) y la última llamada
+/// lleva `done`, para que la ficha pinte la primera sin esperar al resto.
+/// Con un `rawg_id` ya conocido se salta la búsqueda por título.
+pub fn screenshots(
+    game_id: &str,
+    title: &str,
+    known: Option<u32>,
+    mut emit: impl FnMut(Batch),
+) {
     let dir = cache_dir(game_id);
     if let Some(cached) = read_cache(&dir) {
-        return cached;
+        emit(Batch {
+            shots: cached,
+            done: true,
+            rawg_id: known,
+        });
+        return;
     }
     let key = crate::config::rawg_key();
-    if key.is_empty() {
-        return Vec::new();
-    }
-    let Some(http) = client() else {
-        return Vec::new();
+    let Some(http) = (!key.is_empty()).then(client).flatten() else {
+        emit(Batch {
+            shots: Vec::new(),
+            done: true,
+            rawg_id: known,
+        });
+        return;
     };
-    let Some(rawg_id) = find_game(&http, key, title) else {
+    let Some((rawg_id, urls)) = resolve(&http, key, title, known) else {
         mark_empty(&dir);
-        return Vec::new();
+        emit(Batch {
+            shots: Vec::new(),
+            done: true,
+            rawg_id: known,
+        });
+        return;
     };
 
-    let mut shots = Vec::new();
-    for (index, url) in shot_urls(&http, key, rawg_id).iter().take(LIMIT).enumerate() {
-        let target = dir.join(format!("shot-{:02}.jpg", index + 1));
-        if !target.is_file() && !download(&http, url, &target) {
-            continue;
+    let _ = std::fs::create_dir_all(&dir);
+    let mut slots: Vec<Option<PathBuf>> = vec![None; urls.len().min(LIMIT)];
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for (index, url) in urls.iter().take(LIMIT).enumerate() {
+            let sender = sender.clone();
+            let http = &http;
+            let dir = &dir;
+            scope.spawn(move || {
+                let target = dir.join(format!("shot-{:02}.jpg", index + 1));
+                let shot = (target.is_file() || download(http, url, &target)).then_some(target);
+                let _ = sender.send((index, shot));
+            });
         }
-        shots.push(target);
-    }
-    if shots.is_empty() {
+        drop(sender);
+        let mut pending = slots.len();
+        for (index, shot) in receiver {
+            if let Some(path) = shot {
+                slots[index] = Some(path);
+            }
+            pending -= 1;
+            emit(Batch {
+                shots: slots.clone().into_iter().flatten().collect(),
+                done: pending == 0,
+                rawg_id: Some(rawg_id),
+            });
+        }
+    });
+    if slots.iter().all(Option::is_none) {
         mark_empty(&dir);
     }
-    shots
 }
 
 /// Ficheros ya descargados; `None` cuando hay que preguntar a la API.
@@ -97,6 +143,24 @@ fn find_game(http: &reqwest::blocking::Client, key: &str, title: &str) -> Option
         .get("id")?
         .as_u64()
         .map(|id| id as u32)
+}
+
+/// Id de RAWG y capturas: usa el id guardado y recurre a la búsqueda si falla.
+fn resolve(
+    http: &reqwest::blocking::Client,
+    key: &str,
+    title: &str,
+    known: Option<u32>,
+) -> Option<(u32, Vec<String>)> {
+    if let Some(id) = known {
+        let urls = shot_urls(http, key, id);
+        if !urls.is_empty() {
+            return Some((id, urls));
+        }
+    }
+    let id = find_game(http, key, title)?;
+    let urls = shot_urls(http, key, id);
+    (!urls.is_empty()).then_some((id, urls))
 }
 
 fn name_key(game: &Value) -> Option<String> {

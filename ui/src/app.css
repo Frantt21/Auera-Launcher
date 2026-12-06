@@ -768,11 +768,14 @@ button.danger2 {
     right: 6px;
     bottom: 6px;
     display: flex;
-    gap: 34px;
+    gap: 24px;
     padding: 14px 20px;
     border-radius: var(--radius);
     background: rgba(0, 0, 0, 0.47);
     backdrop-filter: blur(12px);
+    width: 380px;
+    min-width: 380px;
+    max-width: 380px;
 }
 
 .detail-info span {
@@ -1683,20 +1686,25 @@ button.danger2 {
     color: var(--muted);
 }
 
-/* Carrusel de capturas de RAWG, bajo el botón de jugar. */
+/* Carrusel de capturas de RAWG, justo encima del resumen del juego. */
 .shots {
-    position: relative;
-    width: 420px;
-    max-width: 100%;
-    border-radius: 12px;
+    position: fixed;
+    right: 6px;
+    bottom: 76px;
+    width: 380px;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius);
     overflow: hidden;
     background: rgba(0, 0, 0, 0.35);
 }
 
+/* Hueco reservado mientras llegan las capturas. */
+.shots.pending { background: rgba(0, 0, 0, 0.22); }
+
 .shots-image {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 9;
+    height: 100%;
     object-fit: cover;
 }
 

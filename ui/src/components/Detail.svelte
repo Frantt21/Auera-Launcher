@@ -22,7 +22,6 @@
   let optionsTab = "compat";
 
   const LOGO_WIDTH = 512;
-  const SHOT_WIDTH = 900;
 
   let busy = false;
   let stopping = false;
@@ -47,6 +46,10 @@
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];
   let shotIndex = 0;
+  // Hasta que responde RAWG se reserva el hueco del carrusel.
+  let shotsReady = false;
+  // URL visible: solo se asigna cuando su miniatura ya está en caché.
+  let shotSrc = null;
 
   // Cada tipo tiene su forma: el panel es vertical, el logo muy ancho.
   const ART_SHAPES = {
@@ -69,11 +72,12 @@
         artBusy = false;
         if (artGames.length === 1) loadAssets(artGames[0][0]);
       }));
+      // Llegan por tandas: la primera se pinta sin esperar a las demás.
       stops.push(await listen("game-shots", (e) => {
         if (e.payload.id !== game.id) return;
         shots = e.payload.shots ?? [];
-        shotIndex = 0;
-        if (shots.length) warmMedia(shots[0], SHOT_WIDTH);
+        if (!shotSrc && shots.length) showShot(0);
+        if (e.payload.done) shotsReady = true;
       }));
       invoke("game_screenshots", { id: game.id }).catch(() => {});
       stops.push(await listen("art-assets", (e) => {
@@ -257,17 +261,22 @@
   $: isRunning = running?.id === game.id;
   $: otherRunning = running && !isRunning ? running : null;
 
-  $: shotUrl = shots[shotIndex] ? mediaUrl(mediaBase, shots[shotIndex], SHOT_WIDTH) : null;
+  // Sin ancho pedido no se redimensiona: el webview escala el archivo ya
+  // descargado y el protocolo solo lo lee.
+  function showShot(index) {
+    const path = shots[index];
+    if (!path) return;
+    shotIndex = index;
+    shotSrc = mediaUrl(mediaBase, path);
+  }
 
   function stepShot(step) {
     if (!shots.length) return;
-    shotIndex = (shotIndex + step + shots.length) % shots.length;
-    warmMedia(shots[shotIndex], SHOT_WIDTH);
+    showShot((shotIndex + step + shots.length) % shots.length);
   }
 
   function goToShot(index) {
-    shotIndex = index;
-    warmMedia(shots[index], SHOT_WIDTH);
+    showShot(index);
   }
 
   async function play() {
@@ -322,11 +331,14 @@
     {#if otherRunning}
       <div class="detail-running-hint"><i class="running-dot"></i>{otherRunning.launching ? $t("detail.launchingTitle", { values: { name: otherRunning.title } }) : $t("detail.inGameTitle", { values: { name: otherRunning.title } })}</div>
     {/if}
-    {#if shotUrl}
-      <div class="shots">
+  </div>
+
+  {#if shotSrc || !shotsReady}
+    <div class="shots" class:pending={!shotSrc}>
+      {#if shotSrc}
         <img
           class="shots-image"
-          src={shotUrl}
+          src={shotSrc}
           alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
         />
         {#if shots.length > 1}
@@ -347,9 +359,9 @@
             {/each}
           </div>
         {/if}
-      </div>
-    {/if}
-  </div>
+      {/if}
+    </div>
+  {/if}
 
   <div class="detail-info">
     <div><span>{$t("detail.playtime")}</span><b>{playtime}</b></div>
