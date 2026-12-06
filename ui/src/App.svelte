@@ -9,6 +9,7 @@
   import Detail from "./components/Detail.svelte";
   import Settings from "./components/Settings.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import GamepadHints from "./components/GamepadHints.svelte";
   import LightRays from "./components/LightRays.svelte";
   import Aurora from "./components/Aurora.svelte";
   import GridDistortion from "./components/GridDistortion.svelte";
@@ -16,6 +17,7 @@
   import Icon from "./components/Icon.svelte";
   import { rgbToHex } from "./lib/tauri";
   import { locale, t } from "./lib/i18n";
+  import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
 
   const DEFAULT_ACCENT = "#e6e6ec";
   const NEUTRAL_STOPS = ["#f7f7ff", "#c3c7d6", "#f7f7ff"];
@@ -78,7 +80,9 @@
   let adjustView = { x: 0, y: 0, zoom: 1 };
   let drag = null;
 
-  let gamepadName = null;
+  let gamepadInfo = null;
+  let hoverTarget = null;
+  let focusTarget = null;
   let contextMenu = null;
   let pendingDelete = null;
   let detailOptions = false;
@@ -110,6 +114,14 @@
   $: auroraStops = cfg?.background_colors === "accent" ? accentStops(effectAccent) : NEUTRAL_STOPS;
   $: ghostColor = cfg?.background_colors === "accent" ? effectAccent : "#c3c7d6";
   $: effectFps = cfg?.background_fps ?? 30;
+  $: if (view !== "detail" && detailOptions) detailOptions = false;
+  $: gamepadHints = buildHoverHints(hoverTarget ?? focusTarget, gamepadInfo, cfg, $t, {
+    view,
+    contextMenu,
+    pendingDelete,
+    detailOptions,
+    adjusting,
+  });
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -367,41 +379,266 @@
     }
   }
 
-  onMount(async () => {
-    try {
-      const b = await invoke("bootstrap");
-      cfg = b.cfg;
-      locale.set(cfg.lang);
-      prefs = b.prefs;
-      games = b.games;
-      accentMap = Object.fromEntries(
-        Object.entries(b.accents ?? {}).map(([id, c]) => [id, rgbToHex(c.r, c.g, c.b)])
-      );
-      protons = b.protons;
-      mediaBase = b.media_base;
-      dataDir = b.data_dir;
-      os = b.os;
-      busy = b.busy;
-      running = b.running ?? null;
-      log = b.log;
-    } catch (e) {
-      fatal = String(e);
-      return;
+  onMount(() => {
+    let disposed = false;
+    const unlisteners = [];
+
+    async function bind(event, handler) {
+      const off = await listen(event, handler);
+      if (disposed) off();
+      else unlisteners.push(off);
     }
 
-    await listen("library", (e) => applyLibrary(e.payload));
-    await listen("busy", (e) => { busy = e.payload; });
-    await listen("running", (e) => { running = e.payload ?? null; });
-    await listen("log", (e) => { log = e.payload; });
-    await listen("toast", (e) => { pushToast(e.payload); });
-    await listen("gamepad-name", (e) => { gamepadName = e.payload; });
-    await listen("gamepad", (e) => { handleGamepad(e.payload); });
+    (async () => {
+      try {
+        const b = await invoke("bootstrap");
+        cfg = b.cfg;
+        locale.set(cfg.lang);
+        prefs = b.prefs;
+        games = b.games;
+        accentMap = Object.fromEntries(
+          Object.entries(b.accents ?? {}).map(([id, c]) => [id, rgbToHex(c.r, c.g, c.b)])
+        );
+        protons = b.protons;
+        mediaBase = b.media_base;
+        dataDir = b.data_dir;
+        os = b.os;
+        busy = b.busy;
+        running = b.running ?? null;
+        log = b.log;
+      } catch (e) {
+        fatal = String(e);
+        return;
+      }
+      if (disposed) return;
 
-    setTimeout(warmBackdrops, 1200);
+      try {
+        await Promise.all([
+          bind("library", (e) => applyLibrary(e.payload)),
+          bind("busy", (e) => { busy = e.payload; }),
+          bind("running", (e) => { running = e.payload ?? null; }),
+          bind("log", (e) => { log = e.payload; }),
+          bind("toast", (e) => { pushToast(e.payload); }),
+          bind("gamepad-info", (e) => { gamepadInfo = e.payload; }),
+          bind("gamepad", (e) => { handleGamepad(e.payload); }),
+        ]);
+      } catch (e) {
+        fatal = String(e);
+        return;
+      }
+
+      if (!disposed) setTimeout(warmBackdrops, 1200);
+    })();
+
+    return () => {
+      disposed = true;
+      for (const off of unlisteners) off();
+      unlisteners.length = 0;
+    };
   });
 
+  onMount(() => {
+    const onPointerDown = () => {
+      clearFocus();
+      focusTarget = null;
+    };
+    const onPointerOver = (e) => {
+      const target = gamepadActionTarget(e.target);
+      if (target) hoverTarget = target;
+    };
+    const onPointerOut = (e) => {
+      if (!hoverTarget) return;
+      const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+      if (to && (hoverTarget.contains(to) || gamepadActionTarget(to) === hoverTarget)) return;
+      hoverTarget = null;
+    };
+    const onFocusIn = (e) => {
+      const target = gamepadActionTarget(e.target);
+      if (target?.classList.contains("gp-focus")) focusTarget = target;
+    };
+    const onFocusOut = (e) => {
+      if (!focusTarget) return;
+      const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+      if (to && (focusTarget.contains(to) || gamepadActionTarget(to) === focusTarget)) return;
+      focusTarget = null;
+    };
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointerover", onPointerOver, { passive: true });
+    window.addEventListener("pointerout", onPointerOut, { passive: true });
+    window.addEventListener("focusin", onFocusIn);
+    window.addEventListener("focusout", onFocusOut);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerover", onPointerOver);
+      window.removeEventListener("pointerout", onPointerOut);
+      window.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("focusout", onFocusOut);
+    };
+  });
+
+  let focusTimer = 0;
+
+  function lastVisible(selector) {
+    const list = [...document.querySelectorAll(selector)].filter(isVisible);
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function gamepadScope() {
+    return lastVisible(".modal-backdrop")
+      ?? lastVisible(".context-menu")
+      ?? (isVisible(document.querySelector(".bg-adjust-bar")) ? document.querySelector(".bg-adjust-bar") : null)
+      ?? document.querySelector(".shell");
+  }
+
+  function refocusSoon() {
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = 0;
+      ensureFocus(gamepadScope(), view);
+    }, 80);
+  }
+
+  function gamepadActionTarget(node) {
+    if (!(node instanceof Element)) return null;
+    const target = node.closest("[data-gamepad-action], button, .game-card, [role='button'], a[href]");
+    if (!target || !isVisible(target)) return null;
+    if (target.disabled || target.getAttribute("aria-disabled") === "true") return null;
+    return target;
+  }
+
+  function gamepadHintLabel(target, translate) {
+    const custom = target.dataset.gamepadLabel;
+    if (custom) return custom;
+    const aria = target.getAttribute("aria-label");
+    if (aria) return aria;
+    const text = (target.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text) return translate("gamepad.select");
+    return text.length > 32 ? `${text.slice(0, 31)}…` : text;
+  }
+
+  function backHintLabel(translate, context) {
+    if (
+      context.contextMenu
+      || context.pendingDelete
+      || context.detailOptions
+      || lastVisible(".context-menu")
+      || lastVisible(".modal-backdrop")
+    ) {
+      return translate("common.close");
+    }
+    if (context.adjusting) return translate("common.cancel");
+    if (context.view !== "library") return translate("titlebar.back");
+    return null;
+  }
+
+  function buildHoverHints(target, info, config, translate, context = {}) {
+    if (!target?.isConnected || !info?.name || !config?.gamepad_enabled) return [];
+    const items = [];
+    const seen = new Set();
+    const push = (action, button, label) => {
+      if (!button || button === "none" || seen.has(action)) return;
+      seen.add(action);
+      items.push({ action, button, label });
+    };
+    const action = target.dataset.gamepadAction || "confirm";
+    push(action, info.bindings?.[action], gamepadHintLabel(target, translate));
+    if (target.dataset.gamepadContext === "true") {
+      push("context", info.bindings?.context, translate("gamepad.options"));
+    }
+    const backLabel = backHintLabel(translate, context);
+    if (backLabel) push("back", info.bindings?.back, backLabel);
+    return items;
+  }
+
+  let lastNav = { nav: null, at: 0 };
+
   function handleGamepad(nav) {
-    // basic navigation: map to view changes not implemented fully
+    const now = performance.now();
+    const action = ["confirm", "back", "menu", "context", "previous_section", "next_section"].includes(nav);
+    const gap = action ? 220 : 80;
+    if (nav === lastNav.nav && now - lastNav.at < gap) return;
+    lastNav = { nav, at: now };
+
+    const scope = gamepadScope();
+    if (!scope) return;
+    switch (nav) {
+      case "up":
+      case "down":
+      case "left":
+      case "right":
+        navigate(nav, scope, view);
+        break;
+      case "confirm": {
+        const active = currentFocus(scope);
+        if (!active) {
+          focusInitial(scope, view);
+          break;
+        }
+        active.click();
+        refocusSoon();
+        break;
+      }
+      case "back": {
+        const modal = lastVisible(".modal-backdrop");
+        if (modal) {
+          modal.click();
+          refocusSoon();
+          break;
+        }
+        const menu = lastVisible(".context-menu");
+        if (menu) {
+          document.querySelector(".ctx-scrim")?.click();
+          refocusSoon();
+          break;
+        }
+        if (adjusting) {
+          cancelAdjust();
+          refocusSoon();
+          break;
+        }
+        if (view !== "library") {
+          view = "library";
+          showBackdrop(null);
+          refocusSoon();
+        }
+        break;
+      }
+      case "menu":
+        if (adjusting) cancelAdjust();
+        contextMenu = null;
+        pendingDelete = null;
+        view = view === "settings" ? "library" : "settings";
+        showBackdrop(null);
+        refocusSoon();
+        break;
+      case "context": {
+        const active = currentFocus(scope);
+        if (!active?.matches("[data-gamepad-context='true']")) break;
+        const rect = active.getBoundingClientRect();
+        active.dispatchEvent(new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+        }));
+        refocusSoon();
+        break;
+      }
+      case "previous_section": {
+        if (scope !== document.querySelector(".shell")) break;
+        const rail = document.querySelector(".rail");
+        const first = rail ? focusables(rail)[0] : null;
+        if (first) focusElement(first);
+        break;
+      }
+      case "next_section": {
+        if (scope !== document.querySelector(".shell")) break;
+        const content = document.querySelector(".content");
+        const first = content ? focusables(content)[0] : null;
+        if (first) focusElement(first);
+        break;
+      }
+    }
   }
 
   async function scan() {
@@ -536,11 +773,11 @@
     onBack={() => { view = "library"; showBackdrop(null); }}
     settings={view === "settings"}
     onSettings={() => { view = "settings"; showBackdrop(null); }}
+    {gamepadInfo}
   />
   <Rail
     {view}
     onNavigate={(v) => { view = v; if (v !== "detail") showBackdrop(null); }}
-    {gamepadName}
     favorites={favoriteGames}
     {mediaBase}
     running={runningGame}
@@ -549,7 +786,11 @@
     onContext={openContext}
   />
 
-  <div class="content">
+  <div
+    class="content"
+    data-gamepad-action={view !== "library" ? "back" : undefined}
+    data-gamepad-label={view !== "library" ? $t("titlebar.back") : undefined}
+  >
     {#if fatal}
       <div class="screen" in:fade={{ duration: 180 }} out:fade={{ duration: 120 }}>
         <div class="glass" style="padding:20px;">
@@ -601,6 +842,7 @@
           {busy}
           {protons}
           {dataDir}
+          {gamepadInfo}
           linux={os === "linux"}
           onScan={scan}
           onFetchArt={fetchArt}
@@ -642,6 +884,8 @@
       class="ctx-scrim"
       onclick={() => (contextMenu = null)}
       oncontextmenu={(e) => { e.preventDefault(); contextMenu = null; }}
+      data-gamepad-action="back"
+      data-gamepad-label={$t("common.close")}
     ></div>
     <div class="context-menu glass" style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}>
       <button onclick={openSettings}>{$t("context.settings")}</button>
@@ -652,7 +896,7 @@
   {/if}
 
   {#if pendingDelete}
-    <div class="modal-backdrop" onclick={() => (pendingDelete = null)}>
+    <div class="modal-backdrop" onclick={() => (pendingDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
       <div class="modal glass" onclick={(e) => e.stopPropagation()}>
         <h3 style="margin-top:0;">{$t("deleteModal.title")}</h3>
         <div style="font-size:13px;opacity:.8;">
@@ -666,6 +910,7 @@
     </div>
   {/if}
 
+  <GamepadHints info={gamepadInfo} items={gamepadHints} />
   <Toasts {toasts} />
 </div>
 

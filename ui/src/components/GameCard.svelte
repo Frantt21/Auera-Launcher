@@ -20,7 +20,12 @@
   class="game-card"
   class:in-game={inGame}
   style={`--glow:${glow};`}
+  role="button"
+  tabindex="0"
+  data-gamepad-label={$t("gamepad.open")}
+  data-gamepad-context="true"
   onclick={() => onClick(game)}
+  onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(game); } }}
   onmouseenter={() => onHover(game)}
   onmouseleave={() => onHover(null)}
   oncontextmenu={(e) => { e.preventDefault(); onContext(e, game); }}

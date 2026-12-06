@@ -10,7 +10,7 @@ use crate::accent::{self, Rgb};
 use crate::api;
 use crate::backdrop;
 use crate::config::Config;
-use crate::gamepad::{Gamepad, Nav};
+use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo};
 use crate::library::Library;
 use crate::model::{Game, Platform, Tier, unix_now};
 use crate::prefix::{self, Proton};
@@ -934,17 +934,30 @@ pub fn detect_prefix(app: AppHandle, id: String) {
 pub fn start_gamepad(app: AppHandle) {
     std::thread::spawn(move || {
         let Some(mut pad) = Gamepad::new() else { return; };
-        let name = pad.name().to_string();
-        let _ = app.emit("gamepad-name", name);
+        let mut last_info: Option<GamepadInfo> = None;
+        let mut last_info_at = Instant::now();
         loop {
-            let enabled = app
-                .state::<Service>()
-                .cfg
-                .lock()
-                .unwrap()
-                .gamepad_enabled;
+            let (enabled, layout, custom) = {
+                let service = app.state::<Service>();
+                let cfg = service.cfg.lock().unwrap();
+                (
+                    cfg.gamepad_enabled,
+                    cfg.gamepad_layout,
+                    cfg.gamepad_bindings.clone(),
+                )
+            };
+            let family = pad.family(layout);
+            let bindings = effective_bindings(&custom, family);
+            pad.set_bindings(&bindings);
+            let navs = pad.poll();
+            let info = pad.info(family, bindings);
+            if last_info.as_ref() != Some(&info) || last_info_at.elapsed() >= Duration::from_secs(1) {
+                last_info = Some(info.clone());
+                last_info_at = Instant::now();
+                let _ = app.emit("gamepad-info", info);
+            }
             if enabled {
-                for nav in pad.poll() {
+                for nav in navs {
                     let _ = app.emit("gamepad", nav);
                 }
             }
@@ -952,7 +965,3 @@ pub fn start_gamepad(app: AppHandle) {
         }
     });
 }
-
-// Evita warning por import no usado en caso de no llamar.
-#[allow(dead_code)]
-fn _touch_nav(_n: Nav) {}

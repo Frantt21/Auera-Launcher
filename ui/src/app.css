@@ -109,6 +109,7 @@ button.danger2 {
     font-size: 13px;
     cursor: pointer;
     transition: border-color 0.12s ease;
+    backdrop-filter: blur(12px);
 }
 
 .dropdown-toggle:hover {
@@ -326,13 +327,20 @@ button.danger2 {
     z-index: 50;
 }
 
-.window-cluster {
+.title-actions {
     position: absolute;
-    top: 50%;
+    top: 6px;
     right: 14px;
-    transform: translateY(-50%);
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.window-cluster {
     width: 80px;
     height: 28px;
+    flex: 0 0 80px;
     display: flex;
     align-items: stretch;
     background: rgba(0, 0, 0, 0.47);
@@ -344,11 +352,9 @@ button.danger2 {
 
 /* Búsqueda: icono pegado al card de ventana y campo que se despliega a su izquierda. */
 .title-settings {
-    position: absolute;
-    top: 6px;
-    right: 102px;
     width: 28px;
     height: 28px;
+    flex: 0 0 28px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -372,11 +378,43 @@ button.danger2 {
     color: var(--accent);
 }
 
-.title-search {
-    position: absolute;
-    top: 6px;
-    right: 138px;
+.title-gamepad {
     height: 28px;
+    max-width: 72px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 7px;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.47);
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+}
+
+.title-gamepad .title-battery {
+    color: var(--text);
+}
+
+.title-gamepad.low,
+.title-gamepad.low .title-battery {
+    color: var(--danger);
+}
+
+.title-gamepad .title-charging {
+    display: flex;
+    color: var(--accent);
+}
+
+.title-search {
+    height: 28px;
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -581,8 +619,11 @@ button.danger2 {
     transition: 0.12s ease;
 }
 
-.rail-fav:hover {
+.rail-fav:hover,
+.rail-fav.gp-focus,
+.rail-fav.gp-focus:focus {
     background: rgba(255, 255, 255, 0.09);
+    outline: none;
 }
 
 .rail {
@@ -795,12 +836,23 @@ button.danger2 {
 }
 
 .side-section h4 {
-    margin: 0 0 6px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0;
+    color: var(--text);
+}
+
+.side-section h4::before {
+    content: "";
+    width: 3px;
+    height: 14px;
+    flex: 0 0 auto;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 .side-path {
@@ -815,8 +867,10 @@ button.danger2 {
 }
 
 .side-hint {
-    margin: 6px 0 0;
-    font-size: 11px;
+    margin: 8px 0 0;
+    max-width: 68ch;
+    font-size: 12px;
+    line-height: 1.5;
     color: var(--muted);
 }
 
@@ -1085,9 +1139,11 @@ button.danger2 {
 .settings-card {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    height: 100%;
-    padding: 18px;
+    gap: 24px;
+    padding: 20px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    z-index: 1000;
 }
 
 .library-empty {
@@ -1162,6 +1218,21 @@ button.danger2 {
     border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
+.settings .dropdown {
+    display: flex;
+    width: 100%;
+}
+
+.settings .dropdown-toggle {
+    width: 100%;
+    justify-content: space-between;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.settings .dropdown-toggle:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
 .settings-field {
     display: flex;
     flex-direction: column;
@@ -1169,6 +1240,47 @@ button.danger2 {
     margin-top: 10px;
     font-size: 11px;
     color: var(--muted);
+}
+
+.settings-field > span {
+    padding-left: 2px;
+    font-size: 12px;
+}
+
+.settings-field.inline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+    align-items: center;
+    gap: 12px;
+}
+
+.settings-field.inline > span {
+    margin: 0;
+}
+
+.settings-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.settings-grid .settings-field {
+    margin-top: 0;
+}
+
+@media (max-width: 900px) {
+    .settings-grid,
+    .settings-field.inline {
+        grid-template-columns: 1fr;
+    }
+}
+
+.gamepad-bindings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 10px;
 }
 
 .launcher-grid {
@@ -1402,11 +1514,44 @@ button.danger2 {
 .toast-stack {
     position: fixed;
     right: 20px;
-    bottom: 20px;
+    bottom: 96px;
     z-index: 200;
     display: flex;
     flex-direction: column;
     gap: 8px;
+}
+
+.gamepad-hints {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 210;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    max-width: calc(100vw - 40px);
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    background: rgba(0, 0, 0, 0.47);
+    backdrop-filter: blur(12px);
+    color: var(--muted);
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.gamepad-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+}
+
+.gamepad-sprite {
+    display: inline-block;
+    background-repeat: no-repeat;
+    flex: 0 0 auto;
 }
 
 .toast {
@@ -1454,6 +1599,23 @@ button.danger2 {
 
 .game-card.in-game {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent);
+}
+
+.gp-focus,
+.gp-focus:focus {
+    outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+    outline-offset: 3px;
+}
+
+.game-card.gp-focus,
+.game-card.gp-focus:focus {
+    outline: none;
+    transform: scale(1.02);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
+}
+
+.game-card.gp-focus .title {
+    opacity: 1;
 }
 
 .game-card .running-badge {
