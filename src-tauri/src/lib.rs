@@ -66,6 +66,7 @@ pub fn run() {
             commands::scan,
             commands::fetch_art,
             commands::fetch_tiers,
+            commands::game_screenshots,
             commands::art_games,
             commands::art_assets,
             commands::art_apply,

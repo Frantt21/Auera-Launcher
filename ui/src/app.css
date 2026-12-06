@@ -764,13 +764,15 @@ button.danger2 {
 }
 
 .detail-info {
-    position: absolute;
-    right: 0;
-    bottom: 0;
+    position: fixed;
+    right: 6px;
+    bottom: 6px;
     display: flex;
     gap: 34px;
     padding: 14px 20px;
     border-radius: var(--radius);
+    background: rgba(0, 0, 0, 0.47);
+    backdrop-filter: blur(12px);
 }
 
 .detail-info span {
@@ -789,6 +791,14 @@ button.danger2 {
 }
 
 .detail-platform { text-transform: capitalize; }
+
+.detail-tier[data-tier="platinum"] { color: #b4c7dc; }
+.detail-tier[data-tier="gold"] { color: #e2c15a; }
+.detail-tier[data-tier="silver"] { color: #c7cad4; }
+.detail-tier[data-tier="bronze"] { color: #d18852; }
+.detail-tier[data-tier="borked"] { color: var(--danger); }
+.detail-tier[data-tier="native"] { color: var(--ok); }
+.detail-tier[data-tier="unknown"] { color: var(--muted); }
 
 /* Ajustes del juego: barra lateral de categorías y panel de contenido. */
 .options-modal {
@@ -923,6 +933,7 @@ button.danger2 {
     display: flex;
     justify-content: flex-end;
     margin-top: 18px;
+    gap: 6px;
 }
 
 .art-previews {
@@ -939,7 +950,7 @@ button.danger2 {
     justify-content: center;
     height: 88px;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
     border-radius: 10px;
     background: var(--surface-high);
     overflow: hidden;
@@ -1093,6 +1104,7 @@ button.danger2 {
     grid-template-columns: 200px 1fr;
     gap: 20px;
     height: 100%;
+    margin-top: 4px;
 }
 
 /* La barra de categorías de Ajustes tiene su propio panel: no comparte el
@@ -1154,7 +1166,7 @@ button.danger2 {
     position: relative;
     height: 100%;
     min-height: 0;
-    padding: 20px;
+    padding: 0;
     border-radius: var(--radius);
     overflow: hidden;
 }
@@ -1176,6 +1188,7 @@ button.danger2 {
     z-index: 1;
     height: 100%;
     min-height: 0;
+    padding: 20px;
 }
 
 .settings-card {
@@ -1606,6 +1619,14 @@ button.danger2 {
     pointer-events: none;
 }
 
+.gamepad-hints.in-detail {
+    left: auto;
+    right: 420px;
+    bottom: 6px;
+    justify-content: flex-start;
+    max-width: calc(100vw - 540px);
+}
+
 .gamepad-hint {
     display: inline-flex;
     align-items: center;
@@ -1661,6 +1682,72 @@ button.danger2 {
     font-size: 13px;
     color: var(--muted);
 }
+
+/* Carrusel de capturas de RAWG, bajo el botón de jugar. */
+.shots {
+    position: relative;
+    width: 420px;
+    max-width: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.35);
+}
+
+.shots-image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+}
+
+.shots-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    color: #fff;
+    background: rgba(12, 12, 16, 0.55);
+    opacity: 0;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.shots:hover .shots-arrow,
+.shots-arrow:focus-visible {
+    opacity: 1;
+}
+
+.shots-arrow:hover {
+    background: rgba(12, 12, 16, 0.82);
+}
+
+.shots-arrow.prev { left: 8px; }
+.shots-arrow.next { right: 8px; }
+
+.shots-dots {
+    position: absolute;
+    bottom: 9px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 6px;
+}
+
+.shots-dot {
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.4);
+}
+
+.shots-dot.active { background: #fff; }
 
 .game-card.in-game {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent);

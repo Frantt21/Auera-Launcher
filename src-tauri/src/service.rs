@@ -407,6 +407,7 @@ impl Service {
 
 pub fn start_background(app: AppHandle) {
     start_prefix_scan(app.clone());
+    start_missing_tiers(app.clone());
     start_gamepad(app);
 }
 
@@ -504,6 +505,39 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
 }
 
 pub fn start_tiers(app: AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let service = app.state::<Service>();
+    let cfg = service.cfg();
+    if !cfg.protondb_enabled {
+        service.log("ProtonDB desactivado".into());
+        return;
+    }
+    let games = service.games();
+    run_tier_sync(app, games, true);
+}
+
+fn start_missing_tiers(app: AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let service = app.state::<Service>();
+    if !service.cfg().protondb_enabled {
+        return;
+    }
+    let pending: Vec<Game> = service
+        .games()
+        .into_iter()
+        .filter(|g| g.needs_wine() && g.app_id.is_some() && g.tier == Tier::Unknown)
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    run_tier_sync(app, pending, false);
+}
+
+fn run_tier_sync(app: AppHandle, games: Vec<Game>, log_done: bool) {
     let service = app.state::<Service>();
     if service.tier_fetching.swap(true, Ordering::SeqCst) {
         return;
@@ -512,30 +546,51 @@ pub fn start_tiers(app: AppHandle) {
     let app2 = app.clone();
     std::thread::spawn(move || {
         let service = app2.state::<Service>();
-        let games: Vec<Game> = service.games();
         let mut cache = service.protondb_cache.lock().unwrap().clone();
-        for mut game in games {
-            let Some(app_id) = game.app_id else { continue };
-            let Some(tier) = crate::api::protondb::fetch(app_id) else { continue };
-            game.tier = tier;
-            cache.insert(app_id, tier);
-            let service = app2.state::<Service>();
-            {
-                let mut lib = service.library.lock().unwrap();
-                if let Some(stored) = lib.get_mut(&game.id) {
-                    stored.tier = tier;
-                }
-                lib.save();
-            }
-            service.emit_library();
+        for game in &games {
+            sync_game_tier(&app2, game, &mut cache);
         }
         let service = app2.state::<Service>();
         *service.protondb_cache.lock().unwrap() = cache;
         crate::api::protondb::save_cache(&service.protondb_cache.lock().unwrap());
         service.tier_fetching.store(false, Ordering::SeqCst);
         service.emit_busy();
-        service.log("Tiers sincronizados".into());
+        if log_done {
+            service.log("Tiers sincronizados".into());
+        }
     });
+}
+
+fn sync_game_tier(app: &AppHandle, game: &Game, cache: &mut HashMap<u32, Tier>) {
+    let app_id = game.app_id.or_else(|| {
+        (game.source != Source::Desktop)
+            .then(|| api::steamart::exact_app_id_by_title(&game.title))
+            .flatten()
+    });
+    let Some(app_id) = app_id else { return };
+    let tier = api::protondb::fetch(app_id);
+    let service = app.state::<Service>();
+    let mut changed = false;
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&game.id) {
+            if stored.app_id.is_none() {
+                stored.app_id = Some(app_id);
+                changed = true;
+            }
+            if let Some(tier) = tier {
+                stored.tier = tier;
+                cache.insert(app_id, tier);
+                changed = true;
+            }
+        }
+        if changed {
+            lib.save();
+        }
+    }
+    if changed {
+        service.emit_library();
+    }
 }
 
 pub fn start_prefix_scan(app: AppHandle) {
@@ -599,6 +654,30 @@ fn steamgrid_key(service: &Service) -> Option<String> {
         return None;
     }
     Some(key)
+}
+
+/// Capturas de RAWG del juego abierto en la ficha, ya guardadas en disco.
+#[derive(Clone, serde::Serialize)]
+pub struct Shots {
+    pub id: String,
+    pub shots: Vec<std::path::PathBuf>,
+}
+
+pub fn game_screenshots(app: AppHandle, id: String) {
+    let service = app.state::<Service>();
+    let Some(game) = service.games().into_iter().find(|game| game.id == id) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let shots = api::rawg::screenshots(&game.id, &game.title);
+        let _ = app.emit(
+            "game-shots",
+            Shots {
+                id: game.id,
+                shots,
+            },
+        );
+    });
 }
 
 /// Juegos de SteamGridDB que coinciden con el término (para desambiguar).
@@ -860,7 +939,19 @@ pub fn add_manual_game(
     service.emit_library();
     service.log(format!("Juego añadido manualmente: {}", game.title));
     compute_size(app.clone(), game.id.clone());
-    start_art(app, Some(game.id.clone()));
+    start_art(app.clone(), Some(game.id.clone()));
+    if cfg!(target_os = "linux") && service.cfg().protondb_enabled {
+        let app2 = app.clone();
+        let game_for_tier = game.clone();
+        std::thread::spawn(move || {
+            let service = app2.state::<Service>();
+            let mut cache = service.protondb_cache.lock().unwrap().clone();
+            sync_game_tier(&app2, &game_for_tier, &mut cache);
+            let service = app2.state::<Service>();
+            *service.protondb_cache.lock().unwrap() = cache;
+            api::protondb::save_cache(&service.protondb_cache.lock().unwrap());
+        });
+    }
     Ok(game)
 }
 

@@ -1,7 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const SGDB_DEV_KEY: &str = "15564019b20ad8e03cfcc004128b3b6b";
+/// Claves inyectadas desde `.env` al compilar (ver `build.rs`).
+pub fn steamgrid_key() -> &'static str {
+    option_env!("STEAMGRIDDB_API_KEY").unwrap_or("")
+}
+
+pub fn rawg_key() -> &'static str {
+    option_env!("RAWG_API_KEY").unwrap_or("")
+}
 
 pub fn data_dir() -> PathBuf {
     dirs::config_dir()
@@ -96,7 +103,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             lang: Lang::Es,
-            steamgrid_key: SGDB_DEV_KEY.to_string(),
+            steamgrid_key: steamgrid_key().to_string(),
             steamgrid_enabled: true,
             protondb_enabled: true,
             gamepad_enabled: true,

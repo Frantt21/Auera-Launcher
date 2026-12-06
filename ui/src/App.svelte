@@ -788,7 +788,7 @@
 
   <div
     class="content"
-    class:library-view={view === "library"}
+    class:library-view={view === "library" || view === "settings"}
     data-gamepad-action={view !== "library" ? "back" : undefined}
     data-gamepad-label={view !== "library" ? $t("titlebar.back") : undefined}
   >
@@ -828,6 +828,7 @@
             accentRgb={selectedAccentRgb}
             {protons}
             {running}
+            linux={os === "linux"}
             onToast={pushToast}
             onChanged={onChanged}
             onAdjustBackground={startAdjust}
@@ -912,7 +913,7 @@
     </div>
   {/if}
 
-  <GamepadHints info={gamepadInfo} items={gamepadHints} />
+  <GamepadHints info={gamepadInfo} items={gamepadHints} detail={view === "detail"} />
   <Toasts {toasts} />
 </div>
 
