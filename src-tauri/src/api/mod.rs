@@ -1,4 +1,5 @@
 pub mod protondb;
+pub mod rawg;
 pub mod steamart;
 pub mod steamgrid;
 
