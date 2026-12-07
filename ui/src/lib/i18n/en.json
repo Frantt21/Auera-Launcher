@@ -120,8 +120,11 @@
     "previousShot": "Previous screenshot",
     "nextShot": "Next screenshot",
     "goToShot": "Go to screenshot {index}",
-    "shotAlt": "Screenshot {current} of {total} from {name}"
+    "shotAlt": "Screenshot {current} of {total} from {name}",
+    "openShot": "View screenshot {index} full size",
+    "galleryLabel": "Screenshots of {name}"
   },
+
   "background": {
     "noBackground": "This game has no background",
     "saved": "Background adjusted",
