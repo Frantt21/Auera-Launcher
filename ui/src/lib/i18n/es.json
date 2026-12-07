@@ -120,8 +120,11 @@
     "previousShot": "Captura anterior",
     "nextShot": "Captura siguiente",
     "goToShot": "Ir a la captura {index}",
-    "shotAlt": "Captura {current} de {total} de {name}"
+    "shotAlt": "Captura {current} de {total} de {name}",
+    "openShot": "Ver la captura {index} en grande",
+    "galleryLabel": "Capturas de {name}"
   },
+
   "background": {
     "noBackground": "Este juego no tiene fondo",
     "saved": "Fondo ajustado",
