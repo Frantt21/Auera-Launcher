@@ -50,6 +50,9 @@
   let shotsReady = false;
   // URL visible: solo se asigna cuando su miniatura ya está en caché.
   let shotSrc = null;
+  // Galería: la captura pulsada se abre a pantalla completa.
+  let galleryOpen = false;
+  let galleryIndex = 0;
 
   // Cada tipo tiene su forma: el panel es vertical, el logo muy ancho.
   const ART_SHAPES = {
@@ -92,7 +95,17 @@
         }
       }));
     })();
-    return () => stops.forEach((stop) => stop());
+    const onKey = (event) => {
+      if (!galleryOpen) return;
+      if (event.key === "Escape") closeGallery();
+      else if (event.key === "ArrowLeft") prevGalleryShot();
+      else if (event.key === "ArrowRight") nextGalleryShot();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      stops.forEach((stop) => stop());
+      window.removeEventListener("keydown", onKey);
+    };
   });
 
   function openArt(slot = artTab) {
@@ -279,6 +292,30 @@
     showShot(index);
   }
 
+  function openGallery(index) {
+    galleryIndex = index;
+    galleryOpen = true;
+  }
+
+  function closeGallery() {
+    galleryOpen = false;
+  }
+
+  function goToGalleryShot(index) {
+    galleryIndex = index;
+    showShot(index);
+  }
+
+  function prevGalleryShot() {
+    if (!shots.length) return;
+    goToGalleryShot((galleryIndex - 1 + shots.length) % shots.length);
+  }
+
+  function nextGalleryShot() {
+    if (!shots.length) return;
+    goToGalleryShot((galleryIndex + 1) % shots.length);
+  }
+
   async function play() {
     busy = true;
     try { await invoke("play", { id: game.id }); }
@@ -336,11 +373,13 @@
   {#if shotSrc || !shotsReady}
     <div class="shots" class:pending={!shotSrc}>
       {#if shotSrc}
-        <img
-          class="shots-image"
-          src={shotSrc}
-          alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
-        />
+        <button class="shots-open" aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })} onclick={() => openGallery(shotIndex)}>
+          <img
+            class="shots-image"
+            src={shotSrc}
+            alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
+          />
+        </button>
         {#if shots.length > 1}
           <button class="shots-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
             <Icon name="back" size={18} />
@@ -375,6 +414,44 @@
     {/if}
   </div>
 </div>
+
+{#if galleryOpen && shots.length}
+  <div
+    class="gallery"
+    role="dialog"
+    aria-modal="true"
+    aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}
+  >
+    <button class="gallery-backdrop" aria-label={$t("common.close")} onclick={closeGallery}></button>
+    <div class="gallery-frame">
+      <button class="gallery-close" aria-label={$t("common.close")} onclick={closeGallery}>
+        <img
+          class="gallery-image"
+          src={mediaUrl(mediaBase, shots[galleryIndex])}
+          alt={$t("detail.shotAlt", { values: { name: game.title, current: galleryIndex + 1, total: shots.length } })}
+        />
+      </button>
+      {#if shots.length > 1}
+        <button class="gallery-arrow prev" aria-label={$t("detail.previousShot")} onclick={prevGalleryShot}>
+          <Icon name="back" size={20} />
+        </button>
+        <button class="gallery-arrow next" aria-label={$t("detail.nextShot")} onclick={nextGalleryShot}>
+          <Icon name="next" size={20} />
+        </button>
+        <div class="gallery-dots">
+          {#each shots as shot, index (shot)}
+            <button
+              class="shots-dot"
+              class:active={index === galleryIndex}
+              aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
+              onclick={() => goToGalleryShot(index)}
+            ></button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 {#if optionsOpen}
   <div class="modal-backdrop" onclick={() => (optionsOpen = false)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
