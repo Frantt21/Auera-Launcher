@@ -2,6 +2,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::accent::Rgb;
 use crate::config::Config;
+use crate::folders::Folder;
 use crate::model::Game;
 use crate::prefix::Proton;
 use crate::prefs::Prefs;
@@ -12,6 +13,7 @@ pub struct Bootstrap {
     pub cfg: Config,
     pub prefs: Prefs,
     pub games: Vec<Game>,
+    pub folders: Vec<Folder>,
     pub protons: Vec<Proton>,
     pub data_dir: String,
     pub media_base: String,
@@ -28,6 +30,7 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         cfg: state.cfg(),
         prefs: state.prefs(),
         games: state.games(),
+        folders: state.folders(),
         protons: state.protons.clone(),
         data_dir: crate::config::data_dir().to_string_lossy().to_string(),
         media_base: crate::media::base().to_string(),
@@ -235,7 +238,42 @@ pub fn remove_game(state: State<Service>, id: String) {
     let mut lib = state.library.lock().unwrap();
     lib.remove(&id);
     drop(lib);
+    state.folders.lock().unwrap().forget_game(&id);
     state.emit_library();
+    state.emit_folders();
+}
+
+#[tauri::command]
+pub fn create_folder(state: State<Service>, name: String) -> Result<Folder, String> {
+    let folder = state
+        .folders
+        .lock()
+        .unwrap()
+        .create(&name)
+        .ok_or_else(|| "Nombre de carpeta vacío".to_string())?;
+    state.emit_folders();
+    Ok(folder)
+}
+
+#[tauri::command]
+pub fn remove_folder(state: State<Service>, id: String) -> Vec<Folder> {
+    state.folders.lock().unwrap().remove(&id);
+    state.emit_folders();
+    state.folders()
+}
+
+#[tauri::command]
+pub fn folder_add_game(state: State<Service>, id: String, game_id: String) -> Vec<Folder> {
+    state.folders.lock().unwrap().add_game(&id, &game_id);
+    state.emit_folders();
+    state.folders()
+}
+
+#[tauri::command]
+pub fn folder_remove_game(state: State<Service>, id: String, game_id: String) -> Vec<Folder> {
+    state.folders.lock().unwrap().remove_game(&id, &game_id);
+    state.emit_folders();
+    state.folders()
 }
 
 #[tauri::command]
