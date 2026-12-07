@@ -56,10 +56,11 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
     if cfg.scan_hydra {
         hydra::scan(&mut games);
     }
+    // El launcher «Escritorio» cubre los accesos .desktop y las carpetas vigiladas.
     if cfg.scan_desktop {
         desktop::scan(&mut games);
+        folders::scan(&cfg.watched_folders, &mut games);
     }
-    folders::scan(&cfg.watched_folders, &mut games);
 
     // Un mismo juego puede llegar por launcher y por carpeta vigilada: se
     // conserva el primero (más metadatos) y se descarta el resto.

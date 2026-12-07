@@ -154,6 +154,21 @@ button.danger2 {
     background: rgba(255, 255, 255, 0.08);
 }
 
+.dropdown-menu button.dropdown-option,
+.dropdown-menu button.dropdown-action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dropdown-menu button.dropdown-option {
+    justify-content: space-between;
+}
+
+.dropdown-sub {
+    z-index: 91;
+}
+
 .dropdown-menu button.active {
     background: color-mix(in srgb, var(--accent) 22%, transparent);
     color: var(--accent);
@@ -1199,6 +1214,34 @@ button.danger2 {
     flex-direction: column;
     gap: 24px;
     min-height: 100%;
+}
+
+/* Carpetas del usuario en la biblioteca. */
+.ctx-title {
+    padding: 6px 10px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.5;
+}
+
+.context-menu button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.context-menu button:disabled:hover {
+    background: transparent;
+}
+
+.folder-input {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    color: var(--text);
+    font: inherit;
 }
 
 .library-empty {
