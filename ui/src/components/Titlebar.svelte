@@ -14,6 +14,11 @@
   export let settings = false;
   export let onSettings = () => {};
   export let gamepadInfo = null;
+  export let folders = [];
+  export let activeFolder = null;
+  export let onOpenFolder = () => {};
+  export let onCreateFolder = () => {};
+  export let onDeleteFolder = () => {};
 
   $: battery = gamepadInfo?.battery ?? null;
   $: batteryPercent = typeof battery?.percent === "number"
@@ -48,9 +53,19 @@
     { value: "epic", label: "Epic" },
     { value: "heroic", label: "Heroic" },
     { value: "hydra", label: "Hydra" },
-    { value: "desktop", label: "Desktop" },
-    { value: "manual", label: $t("titlebar.sourceFolders") },
+    {
+      value: "folders",
+      label: $t("titlebar.sourceFolders"),
+      children: [
+        ...folders.map((folder) => ({ value: `collection:${folder.id}`, label: folder.name })),
+        ...(folders.length ? [{ divider: true }] : []),
+        { label: $t("folders.new"), icon: "plus", onSelect: onCreateFolder },
+      ],
+    },
   ];
+
+  // La colección abierta comparte el desplegable de origen, tras un separador.
+  $: sourceValue = activeFolder ? `collection:${activeFolder}` : prefs.source ?? "";
 
   $: platforms = [
     { value: "", label: $t("titlebar.platformAll") },
@@ -65,9 +80,28 @@
       onSelect: () => update({ favorites_only: !prefs.favorites_only }),
     },
   ];
+  $: sourceExtras = activeFolder
+    ? [
+        {
+          label: $t("folders.delete"),
+          icon: "close",
+          onSelect: () => onDeleteFolder(folders.find((folder) => folder.id === activeFolder)),
+        },
+      ]
+    : [];
 
   function update(patch) {
     onPrefsChange({ ...prefs, ...patch });
+  }
+
+  function pickSource(value) {
+    if (value.startsWith("collection:")) {
+      onOpenFolder(value.slice("collection:".length));
+      update({ source: null });
+      return;
+    }
+    onOpenFolder(null);
+    update({ source: value || null });
   }
 
   const appWindow = getCurrentWindow();
@@ -132,9 +166,10 @@
         <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
         <Dropdown
           prefix={$t("titlebar.source")}
-          value={prefs.source ?? ""}
+          value={sourceValue}
           options={sources}
-          onChange={(source) => update({ source: source || null })}
+          onChange={pickSource}
+          extras={sourceExtras}
         />
         <Dropdown
           prefix={$t("titlebar.platform")}

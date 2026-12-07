@@ -213,6 +213,7 @@
   }
 
   async function addFolder() {
+    if (!cfg.scan_desktop) return;
     const path = newFolder.trim();
     if (!path || cfg.watched_folders.includes(path)) return;
     patchCfg({ watched_folders: [...cfg.watched_folders, path] });
@@ -221,6 +222,7 @@
   }
 
   async function removeFolder(path) {
+    if (!cfg.scan_desktop) return;
     patchCfg({ watched_folders: cfg.watched_folders.filter((folder) => folder !== path) });
     await save();
   }
@@ -472,15 +474,17 @@
 
         <section class="side-section">
           <h4>{$t("settings.watchedFolders")}</h4>
+          <p class="side-hint">{$t(cfg.scan_desktop ? "settings.watchedFoldersHint" : "settings.watchedFoldersOff")}</p>
           <div class="folder-add">
             <input
               class="settings-input"
               bind:value={newFolder}
+              disabled={!cfg.scan_desktop}
               placeholder={$t("settings.folderPlaceholder")}
               aria-label={$t("settings.folderPlaceholder")}
               onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); addFolder(); } }}
             />
-            <button class="ghost" disabled={!newFolder.trim()} onclick={addFolder}>{$t("settings.addFolder")}</button>
+            <button class="ghost" disabled={!cfg.scan_desktop || !newFolder.trim()} onclick={addFolder}>{$t("settings.addFolder")}</button>
           </div>
           {#if cfg.watched_folders.length}
             <ul class="watched-list">
@@ -493,6 +497,7 @@
                     class="icon-btn"
                     title={$t("settings.removeFolder")}
                     aria-label={$t("settings.removeFolder")}
+                    disabled={!cfg.scan_desktop}
                     onclick={() => removeFolder(folder)}
                   >
                     <Icon name="close" size={13} />

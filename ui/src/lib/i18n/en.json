@@ -124,7 +124,6 @@
     "openShot": "View screenshot {index} full size",
     "galleryLabel": "Screenshots of {name}"
   },
-
   "background": {
     "noBackground": "This game has no background",
     "saved": "Background adjusted",
@@ -198,6 +197,8 @@
     "scanning": "Scanning…",
     "scanNow": "Scan now",
     "watchedFolders": "Watched folders",
+    "watchedFoldersHint": "The Desktop launcher scans these folders: each subfolder with an executable becomes a game.",
+    "watchedFoldersOff": "Enable Desktop to scan and edit watched folders.",
     "noWatched": "No extra folders. Games are searched in the launchers' locations.",
     "addFolder": "Add folder",
     "folderPlaceholder": "Folder path…",
@@ -239,5 +240,19 @@
     "gameModeHint": "Requires the GameMode package (gamemoderun) to be installed.",
     "log": "Log",
     "noLog": "No activity yet."
+  },
+  "folders": {
+    "all": "All",
+    "new": "New folder…",
+    "create": "Create",
+    "newTitle": "New folder",
+    "namePlaceholder": "Folder name",
+    "addTo": "Add to folder…",
+    "addToTitle": "Add to…",
+    "removeFrom": "Remove from folder",
+    "delete": "Delete folder",
+    "deleteTitle": "Delete folder",
+    "deleteBody": "«{name}» will be removed. Its games stay in the library.",
+    "empty": "«{name}» has no games yet"
   }
 }
