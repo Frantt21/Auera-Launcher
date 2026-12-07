@@ -4,6 +4,7 @@ pub mod accent;
 pub mod api;
 pub mod backdrop;
 pub mod config;
+pub mod folders;
 pub mod gamepad;
 pub mod i18n;
 pub mod launch;
@@ -93,6 +94,10 @@ pub fn run() {
             commands::update_game,
             commands::remove_game,
             commands::toggle_favorite,
+            commands::create_folder,
+            commands::remove_folder,
+            commands::folder_add_game,
+            commands::folder_remove_game,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

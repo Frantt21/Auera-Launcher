@@ -124,7 +124,6 @@
     "openShot": "Ver la captura {index} en grande",
     "galleryLabel": "Capturas de {name}"
   },
-
   "background": {
     "noBackground": "Este juego no tiene fondo",
     "saved": "Fondo ajustado",
@@ -198,6 +197,8 @@
     "scanning": "Escaneando…",
     "scanNow": "Escanear ahora",
     "watchedFolders": "Carpetas vigiladas",
+    "watchedFoldersHint": "El launcher Escritorio escanea estas carpetas: cada subcarpeta con ejecutable es un juego.",
+    "watchedFoldersOff": "Activa Escritorio para escanear y editar las carpetas vigiladas.",
     "noWatched": "Sin carpetas extra. Se buscan juegos en las ubicaciones de los launchers.",
     "addFolder": "Añadir carpeta",
     "folderPlaceholder": "Ruta de la carpeta…",
@@ -239,5 +240,19 @@
     "gameModeHint": "Requiere el paquete GameMode instalado (gamemoderun).",
     "log": "Registro",
     "noLog": "Sin actividad todavía."
+  },
+  "folders": {
+    "all": "Todos",
+    "new": "Nueva carpeta…",
+    "create": "Crear",
+    "newTitle": "Nueva carpeta",
+    "namePlaceholder": "Nombre de la carpeta",
+    "addTo": "Añadir a carpeta…",
+    "addToTitle": "Añadir a…",
+    "removeFrom": "Quitar de la carpeta",
+    "delete": "Eliminar carpeta",
+    "deleteTitle": "Eliminar carpeta",
+    "deleteBody": "Se eliminará «{name}». Los juegos siguen en la biblioteca.",
+    "empty": "«{name}» todavía no tiene juegos"
   }
 }

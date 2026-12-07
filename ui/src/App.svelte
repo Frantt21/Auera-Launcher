@@ -88,6 +88,12 @@
   let detailOptions = false;
   let query = "";
 
+  // Carpetas del usuario: agrupan juegos sin tocar la biblioteca.
+  let folders = [];
+  let activeFolder = null;
+  let folderModal = null;
+  let pendingFolderDelete = null;
+
   let accentMap = {};
   let accentQueue = [];
   let accentWorkers = 0;
@@ -97,7 +103,11 @@
   $: queueAccents(games.filter((g) => !accentMap[g.id]));
   $: selectedGame = games.find((g) => g.id === selectedId) ?? null;
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
-  $: visibleGames = sortGames(games, prefs);
+  $: folderGames = activeFolder
+    ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
+    : games;
+  $: visibleGames = sortGames(folderGames, prefs);
+  $: if (activeFolder && !folders.some((folder) => folder.id === activeFolder)) activeFolder = null;
   $: favoriteGames = visibleGames.filter((g) => g.favorite);
   $: if (view === "detail" && selectedGame) loadSelected(selectedGame.id);
   $: layer0 = adjusting && bgActive === 0 ? adjustView : bgViews[0];
@@ -153,7 +163,13 @@
 
   function sortGames(list, p) {
     let out = [...list];
-    if (p.source) out = out.filter((g) => g.source === p.source);
+    if (p.source) {
+      // «Carpetas» reúne lo escaneado en carpetas y los accesos de escritorio.
+      const folders = p.source === "folders";
+      out = out.filter((g) =>
+        folders ? g.source === "manual" || g.source === "desktop" : g.source === p.source
+      );
+    }
     if (p.platform) out = out.filter((g) => g.platform === p.platform);
     if (p.favorites_only) out = out.filter((g) => g.favorite);
     out.sort((a, b) => {
@@ -394,8 +410,12 @@
         const b = await invoke("bootstrap");
         cfg = b.cfg;
         locale.set(cfg.lang);
-        prefs = b.prefs;
+        prefs =
+          b.prefs.source === "manual" || b.prefs.source === "desktop"
+            ? { ...b.prefs, source: "folders" }
+            : b.prefs;
         games = b.games;
+        folders = b.folders ?? [];
         accentMap = Object.fromEntries(
           Object.entries(b.accents ?? {}).map(([id, c]) => [id, rgbToHex(c.r, c.g, c.b)])
         );
@@ -415,6 +435,7 @@
       try {
         await Promise.all([
           bind("library", (e) => applyLibrary(e.payload)),
+          bind("folders", (e) => { folders = e.payload ?? []; }),
           bind("busy", (e) => { busy = e.payload; }),
           bind("running", (e) => { running = e.payload ?? null; }),
           bind("log", (e) => { log = e.payload; }),
@@ -654,9 +675,42 @@
   function openContext(e, game) {
     contextMenu = {
       game,
+      mode: "game",
       x: Math.min(e.clientX, window.innerWidth - 190),
       y: Math.min(e.clientY, window.innerHeight - 130),
     };
+  }
+
+  async function addToFolder(folderId) {
+    const game = contextMenu.game;
+    contextMenu = null;
+    folders = await invoke("folder_add_game", { id: folderId, gameId: game.id });
+  }
+
+  async function removeFromFolder(folderId) {
+    const game = contextMenu.game;
+    contextMenu = null;
+    folders = await invoke("folder_remove_game", { id: folderId, gameId: game.id });
+  }
+
+  async function createFolder() {
+    const name = folderModal.name.trim();
+    const gameId = folderModal.gameId;
+    if (!name) return;
+    folderModal = null;
+    try {
+      const folder = await invoke("create_folder", { name });
+      if (gameId) await invoke("folder_add_game", { id: folder.id, gameId });
+    } catch (e) {
+      pushToast(String(e));
+    }
+  }
+
+  async function deleteFolder() {
+    const folder = pendingFolderDelete;
+    pendingFolderDelete = null;
+    folders = await invoke("remove_folder", { id: folder.id });
+    if (activeFolder === folder.id) activeFolder = null;
   }
 
   function openSettings() {
@@ -718,6 +772,7 @@
   }
 
   function clearFilters() {
+    activeFolder = null;
     applyPrefs({ ...prefs, source: null, platform: null, favorites_only: false });
   }
 
@@ -774,6 +829,11 @@
     settings={view === "settings"}
     onSettings={() => { view = "settings"; }}
     {gamepadInfo}
+    {folders}
+    {activeFolder}
+    onOpenFolder={(id) => (activeFolder = id)}
+    onCreateFolder={() => (folderModal = { name: "", gameId: null })}
+    onDeleteFolder={(folder) => { if (folder) pendingFolderDelete = folder; }}
   />
   <Rail
     {view}
@@ -814,8 +874,10 @@
           onHover={(g) => hoverBackdrop(g ? g.id : null)}
           onContext={openContext}
           {query}
-          filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only)}
+          filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only || activeFolder)}
           onClearFilters={clearFilters}
+          {folders}
+          {activeFolder}
         />
       </div>
     {:else if view === "detail" && selectedGame}
@@ -891,10 +953,62 @@
       data-gamepad-label={$t("common.close")}
     ></div>
     <div class="context-menu glass" style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}>
-      <button onclick={openSettings}>{$t("context.settings")}</button>
-      <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
-      <button onclick={refreshBackdrop}>{$t("context.refreshHover")}</button>
-      <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>{$t("common.delete")}</button>
+      {#if contextMenu.mode === "folders"}
+        <div class="ctx-title">{$t("folders.addToTitle")}</div>
+        {#each folders as folder (folder.id)}
+          <button
+            disabled={folder.games.includes(contextMenu.game.id)}
+            onclick={() => addToFolder(folder.id)}
+          >
+            {folder.name}
+            {#if folder.games.includes(contextMenu.game.id)}<Icon name="check" size={14} />{/if}
+          </button>
+        {/each}
+        <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>{$t("folders.new")}</button>
+      {:else}
+        <button onclick={openSettings}>{$t("context.settings")}</button>
+        <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
+        <button onclick={refreshBackdrop}>{$t("context.refreshHover")}</button>
+        <button onclick={() => (contextMenu = { ...contextMenu, mode: "folders" })}>{$t("folders.addTo")}</button>
+        {#if activeFolder}
+          <button onclick={() => removeFromFolder(activeFolder)}>{$t("folders.removeFrom")}</button>
+        {/if}
+        <button onclick={() => { folderModal = { name: "", gameId: null }; contextMenu = null; }}>{$t("folders.new")}</button>
+        <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>{$t("common.delete")}</button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if folderModal}
+    <div class="modal-backdrop" onclick={() => (folderModal = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
+        <h3 style="margin-top:0;">{$t("folders.newTitle")}</h3>
+        <input
+          class="folder-input"
+          bind:value={folderModal.name}
+          placeholder={$t("folders.namePlaceholder")}
+          onkeydown={(e) => e.key === "Enter" && createFolder()}
+        />
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button class="ghost" onclick={() => (folderModal = null)}>{$t("common.cancel")}</button>
+          <button class="primary" disabled={!folderModal.name.trim()} onclick={createFolder}>{$t("folders.create")}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if pendingFolderDelete}
+    <div class="modal-backdrop" onclick={() => (pendingFolderDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
+        <h3 style="margin-top:0;">{$t("folders.deleteTitle")}</h3>
+        <div style="font-size:13px;opacity:.8;">
+          {$t("folders.deleteBody", { values: { name: pendingFolderDelete.name } })}
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button class="ghost" onclick={() => (pendingFolderDelete = null)}>{$t("common.cancel")}</button>
+          <button class="danger2" onclick={deleteFolder}>{$t("common.delete")}</button>
+        </div>
+      </div>
     </div>
   {/if}
 

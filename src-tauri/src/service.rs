@@ -11,6 +11,7 @@ use crate::api;
 use crate::backdrop;
 use crate::config::Config;
 use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo};
+use crate::folders::{Folder, Folders};
 use crate::library::Library;
 use crate::model::{Game, Platform, Source, Tier, unix_now};
 use crate::prefix::{self, Proton};
@@ -48,6 +49,7 @@ pub struct Service {
     pub app: AppHandle,
     pub cfg: Mutex<Config>,
     pub library: Mutex<Library>,
+    pub folders: Mutex<Folders>,
     pub prefs: Mutex<Prefs>,
     pub protons: Vec<Proton>,
     pub protondb_cache: Mutex<HashMap<u32, Tier>>,
@@ -64,6 +66,7 @@ impl Service {
     pub fn new(app: AppHandle) -> Self {
         let cfg = Config::load();
         let prefs = Prefs::load();
+        let folders = Folders::load();
         let mut library = Library::load();
         let protons = prefix::detect_protons();
         let cache = crate::api::protondb::load_cache();
@@ -81,6 +84,7 @@ impl Service {
             app,
             cfg: Mutex::new(cfg),
             library: Mutex::new(library),
+            folders: Mutex::new(folders),
             prefs: Mutex::new(prefs),
             protons,
             protondb_cache: Mutex::new(cache),
@@ -177,6 +181,15 @@ impl Service {
     pub fn emit_library(&self) {
         let games = self.games();
         let _ = self.app.emit("library", games);
+    }
+
+    pub fn folders(&self) -> Vec<Folder> {
+        self.folders.lock().unwrap().folders.clone()
+    }
+
+    pub fn emit_folders(&self) {
+        let folders = self.folders();
+        let _ = self.app.emit("folders", folders);
     }
 
     pub fn log(&self, msg: String) {

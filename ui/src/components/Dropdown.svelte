@@ -13,25 +13,66 @@
   let open = false;
   let toggle;
   let anchor = { top: 0, left: 0 };
+  let sub = null;
 
-  $: current = options.find((opt) => opt.value === value)?.label ?? "";
+  $: current =
+    options.find((opt) => opt.value === value)?.label ??
+    options
+      .flatMap((opt) => opt.children ?? [])
+      .find((entry) => entry.value === value)?.label ??
+    "";
 
   // El menú va en coordenadas de ventana para que el scroll de la lista no lo recorte.
   function show() {
     const rect = toggle.getBoundingClientRect();
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 12));
     anchor = { top: rect.bottom + 6, left };
+    sub = null;
     open = true;
   }
 
-  function run(extra) {
+  function close() {
     open = false;
+    sub = null;
+  }
+
+  function run(extra) {
+    close();
     extra.onSelect();
   }
 
   function choose(next) {
-    open = false;
+    close();
     if (next !== value) onChange(next);
+  }
+
+  function openSub(opt, button) {
+    const rect = button.getBoundingClientRect();
+    const height = Math.min(320, opt.children.length * 34 + 24);
+    // Si no cabe a la derecha, el submenú se abre pegado al lado izquierdo del menú.
+    const right = rect.right + 6;
+    const left = right + MENU_WIDTH <= window.innerWidth - 12
+      ? right
+      : Math.max(12, anchor.left - MENU_WIDTH - 6);
+    sub = {
+      entries: opt.children,
+      top: Math.max(12, Math.min(rect.top, window.innerHeight - height - 12)),
+      left,
+    };
+  }
+
+  function activate(opt, event) {
+    if (!opt.children) {
+      choose(opt.value);
+      return;
+    }
+    if (opt.value !== value) onChange(opt.value);
+    openSub(opt, event.currentTarget);
+  }
+
+  function runEntry(entry) {
+    if (entry.onSelect) run(entry);
+    else choose(entry.value);
   }
 
   // El menú vive en <body> para que ningún `backdrop-filter` ancestro lo
@@ -47,26 +88,60 @@
 </script>
 
 <div class="dropdown">
-  <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? (open = false) : show())}>
+  <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? close() : show())}>
     {#if prefix}<span class="dropdown-prefix">{prefix}</span>{/if}
     <span>{current}</span>
     <Icon name="chevron" size={12} />
   </button>
   {#if open}
-    <div use:portal class="dropdown-scrim" onclick={() => (open = false)}></div>
+    <div use:portal class="dropdown-scrim" onclick={close}></div>
     <div use:portal class="dropdown-menu glass" style={`top:${anchor.top}px;left:${anchor.left}px;`}>
-      {#each options as opt (opt.value)}
-        <button class:active={opt.value === value} onclick={() => choose(opt.value)}>{opt.label}</button>
+      {#each options as opt, index (opt.value ?? `divider-${index}`)}
+        {#if opt.divider}
+          <div class="dropdown-divider"></div>
+        {:else}
+          <button
+            class="dropdown-option"
+            class:active={opt.value === value}
+            onclick={(e) => activate(opt, e)}
+            onmouseenter={(e) => opt.children && openSub(opt, e.currentTarget)}
+          >
+            <span>{opt.label}</span>
+            {#if opt.children}<Icon name="next" size={12} />{/if}
+          </button>
+        {/if}
       {/each}
       {#if extras.length}
         <div class="dropdown-divider"></div>
         {#each extras as extra}
           <button class="dropdown-extra" class:active={extra.active} onclick={() => run(extra)}>
-            <Icon name="check" size={12} />
+            <Icon name={extra.icon ?? "check"} size={12} />
             <span>{extra.label}</span>
           </button>
         {/each}
       {/if}
     </div>
+    {#if sub}
+      <div
+        use:portal
+        class="dropdown-menu glass dropdown-sub"
+        style={`top:${sub.top}px;left:${sub.left}px;width:${MENU_WIDTH}px;`}
+      >
+        {#each sub.entries as entry, index (entry.value ?? `sub-${index}`)}
+          {#if entry.divider}
+            <div class="dropdown-divider"></div>
+          {:else}
+            <button
+              class="dropdown-action"
+              class:active={entry.value !== undefined && entry.value === value}
+              onclick={() => runEntry(entry)}
+            >
+              {#if entry.icon}<Icon name={entry.icon} size={12} />{/if}
+              <span>{entry.label}</span>
+            </button>
+          {/if}
+        {/each}
+      </div>
+    {/if}
   {/if}
 </div>

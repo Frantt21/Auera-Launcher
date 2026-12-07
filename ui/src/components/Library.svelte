@@ -12,10 +12,15 @@
   export let query = "";
   export let filtersActive = false;
   export let onClearFilters = () => {};
+  // Carpetas del usuario: con una activa solo se ven sus juegos.
+  export let folders = [];
+  export let activeFolder = null;
 
   $: filtered = games.filter((g) =>
     g.title.toLowerCase().includes(query.toLowerCase())
   );
+  $: activeName = folders.find((folder) => folder.id === activeFolder)?.name ?? "";
+  $: empty = activeFolder ? $t("folders.empty", { values: { name: activeName } }) : filtersActive ? $t("library.noMatches") : $t("library.empty");
 </script>
 
 <div class="scroll" style="height:103.5%;padding:8px 20px 30px 20px;">
@@ -26,8 +31,8 @@
   </div>
   {#if filtered.length === 0}
     <div class="library-empty">
-      <span>{filtersActive ? $t("library.noMatches") : $t("library.empty")}</span>
-      {#if filtersActive}
+      <span>{empty}</span>
+      {#if filtersActive && !activeFolder}
         <button class="ghost" onclick={onClearFilters}>{$t("library.clearFilters")}</button>
       {/if}
     </div>
