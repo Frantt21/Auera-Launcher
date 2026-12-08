@@ -365,7 +365,9 @@ button.danger2 {
 }
 
 /* Búsqueda: icono pegado al card de ventana y campo que se despliega a su izquierda. */
-.title-settings {
+.title-settings,
+.title-console,
+.title-back {
     width: 28px;
     height: 28px;
     flex: 0 0 28px;
@@ -383,12 +385,15 @@ button.danger2 {
         color 0.12s ease;
 }
 
-.title-settings:hover {
+.title-settings:hover,
+.title-console:hover,
+.title-back:hover {
     background: rgba(255, 255, 255, 0.08);
     color: var(--text);
 }
 
-.title-settings.active {
+.title-settings.active,
+.title-console.active {
     color: var(--accent);
 }
 
@@ -1969,4 +1974,290 @@ button.danger2 {
 @keyframes running-glow {
     0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent); }
     50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 25%, transparent); }
+}
+
+/* Modo consola: sin rail, acciones centradas y biblioteca en una fila. */
+.shell.console {
+    border-radius: 0;
+}
+
+.shell.console .window-cluster,
+.shell.console .rail {
+    display: none;
+}
+
+.shell.console .title-actions {
+    top: 10px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    gap: 10px;
+}
+
+.shell.console .title-settings,
+.shell.console .title-console,
+.shell.console .title-back {
+    width: 34px;
+    flex: 0 0 34px;
+    height: 34px;
+    border-radius: 11px;
+}
+
+.shell.console .title-search,
+.shell.console .title-search .dropdown-toggle,
+.shell.console .title-search-btn,
+.shell.console .title-gamepad {
+    height: 34px;
+}
+
+.shell.console .title-search .dropdown-toggle,
+.shell.console .title-search-btn {
+    border-radius: 11px;
+    font-size: 13.5px;
+    padding: 0 12px;
+}
+
+.shell.console .title-search input {
+    height: 34px;
+    font-size: 14px;
+}
+
+.shell.console .content {
+    left: 0;
+    right: 0;
+    top: 62px;
+    bottom: 0;
+}
+
+.shell.console .content.library-view {
+    top: 54px;
+}
+
+/* Fila única arriba; si los juegos no caben se desplaza en horizontal. */
+.shell.console .content.library-view .scroll {
+    display: flex;
+    align-items: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-padding-inline: 64px;
+    scroll-behavior: smooth;
+}
+
+.shell.console .card-grid {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    grid-template-columns: none;
+    width: max-content;
+    margin: 0 auto;
+    padding-inline: 40px;
+    gap: 24px;
+}
+
+.shell.console .card-grid .game-card {
+    width: auto;
+    height: min(58vh, 480px);
+    flex: 0 0 auto;
+}
+
+/* El menú del mando ocupa la columna izquierda completa. */
+.shell.console .context-menu {
+    width: 300px;
+    min-width: 0;
+    height: calc(100vh - 88px);
+    padding: 14px;
+    gap: 6px;
+    overflow-y: auto;
+}
+
+.shell.console .context-menu button {
+    padding: 12px 14px;
+    font-size: 15px;
+}
+
+.shell.console .context-menu .ctx-title {
+    padding: 4px 6px 12px;
+    font-size: 16px;
+    letter-spacing: 0;
+    text-transform: none;
+    opacity: 0.9;
+}
+
+.shell.console .library-empty {
+    position: absolute;
+    inset: 0;
+    justify-content: center;
+    margin: 0;
+    font-size: 15px;
+}
+
+/* Columna derecha del juego activo: logo, capturas y panel. */
+.console-side {
+    position: fixed;
+    right: 26px;
+    bottom: 22px;
+    width: min(380px, 32vw);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    z-index: 20;
+}
+
+.console-head {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 6px;
+}
+
+.console-shot {
+    position: relative;
+    width: 100%;
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.console-shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.console-shot-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--text);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.console-shot-arrow.prev { left: 6px; }
+.console-shot-arrow.next { right: 6px; }
+
+.console-shot:hover .console-shot-arrow,
+.console-shot-arrow:focus { opacity: 1; }
+
+.console-shot-dots {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 6px;
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+}
+
+.console-panel {
+    display: flex;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: rgba(8, 8, 11, 0.62);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+}
+
+.console-details {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.console-logo {
+    max-width: 100%;
+    max-height: 64px;
+    object-fit: contain;
+    object-position: right center;
+}
+
+.console-name {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.15;
+    text-align: right;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.console-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.console-meta b {
+    margin-left: 4px;
+    color: var(--text);
+    font-weight: 600;
+}
+
+.console-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.console-stop {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    font-size: 13px;
+}
+
+.shell.console .game-card .title {
+    opacity: 1;
+    padding: 18px 12px 12px;
+    font-size: 14px;
+}
+
+.shell.console .gp-focus,
+.shell.console .gp-focus:focus {
+    outline: 3px solid color-mix(in srgb, var(--accent) 80%, transparent);
+    outline-offset: 4px;
+}
+
+/* El foco del mando se ve como el hover; sin aro extra. */
+.shell.console .game-card.gp-focus,
+.shell.console .game-card.gp-focus:focus {
+    outline: none;
+    transform: scale(1.02);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
+}
+
+.shell.console .rail-fav.gp-focus {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+/* El cursor se oculta mientras el ratón está quieto. */
+body.cursor-idle.cursor-idle,
+body.cursor-idle.cursor-idle * {
+    cursor: none;
+}
+
+/* En consola las pistas del mando dejan libre el panel derecho. */
+.shell.console .gamepad-hints {
+    left: 26px;
+    right: auto;
+    justify-content: flex-start;
 }

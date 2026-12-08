@@ -13,6 +13,8 @@
   export let onBack = () => {};
   export let settings = false;
   export let onSettings = () => {};
+  export let console = false;
+  export let onConsole = () => {};
   export let gamepadInfo = null;
   export let folders = [];
   export let activeFolder = null;
@@ -151,6 +153,17 @@
 <div class="titlebar" class:with-gamepad={gamepadInfo?.name} data-tauri-drag-region="deep" use:noMaximize>
 
   <div class="title-actions">
+    {#if console && back}
+      <button
+        class="title-back"
+        data-tauri-drag-region="false"
+        onclick={onBack}
+        aria-label={$t("titlebar.back")}
+      >
+        <Icon name="back" size={15} />
+      </button>
+    {/if}
+
     {#if !back && !settings}
       <div class="title-search" class:open data-tauri-drag-region="false">
         <input
@@ -196,6 +209,16 @@
         {/if}
       </div>
     {/if}
+
+    <button
+      class="title-console"
+      class:active={console}
+      data-tauri-drag-region="false"
+      onclick={onConsole}
+      aria-label={console ? $t("titlebar.consoleOn") : $t("titlebar.console")}
+    >
+      <Icon name="max" size={15} />
+    </button>
 
     <button
       class="title-settings"
