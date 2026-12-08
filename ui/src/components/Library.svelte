@@ -15,6 +15,8 @@
   // Carpetas del usuario: con una activa solo se ven sus juegos.
   export let folders = [];
   export let activeFolder = null;
+  // En modo consola la tarjeta lanza el juego en vez de abrir la ficha.
+  export let console = false;
 
   $: filtered = games.filter((g) =>
     g.title.toLowerCase().includes(query.toLowerCase())
@@ -26,7 +28,16 @@
 <div class="scroll" style="height:103.5%;padding:8px 20px 30px 20px;">
   <div class="card-grid">
     {#each filtered as game (game.id)}
-      <GameCard {game} {mediaBase} accent={accentFor(game)} running={running} onClick={onSelect} {onHover} {onContext} />
+      <GameCard
+        {game}
+        {mediaBase}
+        accent={accentFor(game)}
+        {running}
+        onClick={onSelect}
+        {onHover}
+        {onContext}
+        actionLabel={console ? $t("detail.play") : null}
+      />
     {/each}
   </div>
   {#if filtered.length === 0}

@@ -68,6 +68,10 @@
     { value: "light_rays", label: $t("settings.backgroundEffectRays") },
     { value: "aurora", label: $t("settings.backgroundEffectAurora") },
     { value: "ghost_fibers", label: $t("settings.backgroundEffectGhost") },
+    { value: "heatwave", label: $t("settings.backgroundEffectHeatwave") },
+    { value: "prism", label: $t("settings.backgroundEffectPrism") },
+    { value: "faulty_terminal", label: $t("settings.backgroundEffectTerminal") },
+    { value: "grainient", label: $t("settings.backgroundEffectGrainient") },
     { value: "grid_distortion", label: $t("settings.backgroundEffectGrid") },
   ];
   $: colorOptions = [
@@ -382,6 +386,11 @@
           <p class="side-hint">
             {$t("settings.windowHint", { values: { w: Math.round(cfg.window_size[0]), h: Math.round(cfg.window_size[1]) } })}
           </p>
+          <label class="check-row" style="margin-top:14px;">
+            <input type="checkbox" bind:checked={cfg.console_mode} onchange={save} />
+            {$t("settings.consoleMode")}
+          </label>
+          <p class="side-hint">{$t("settings.consoleModeHint")}</p>
         </section>
 
         <section class="side-section">
