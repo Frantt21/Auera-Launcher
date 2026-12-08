@@ -10,6 +10,7 @@
   export let onClick = () => {};
   export let onHover = () => {};
   export let onContext = () => {};
+  export let actionLabel = null;
 
   $: coverUrl = game.art.cover ? mediaUrl(mediaBase, game.art.cover, 336) : null;
   $: glow = /^#[0-9a-f]{6}$/i.test(accent) ? glowOf(accent) : accent;
@@ -22,7 +23,8 @@
   style={`--glow:${glow};`}
   role="button"
   tabindex="0"
-  data-gamepad-label={$t("gamepad.open")}
+  data-game-id={game.id}
+  data-gamepad-label={actionLabel ?? $t("gamepad.open")}
   data-gamepad-context="true"
   onclick={() => onClick(game)}
   onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(game); } }}

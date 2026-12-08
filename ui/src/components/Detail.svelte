@@ -2,9 +2,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
   import { mediaUrl, accentInk, glowRgb, warmMedia } from "../lib/tauri";
   import Icon from "./Icon.svelte";
+  import GameOptions from "./GameOptions.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -19,29 +19,11 @@
   export let linux = false;
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
-  let optionsTab = "compat";
 
   const LOGO_WIDTH = 512;
 
   let busy = false;
   let stopping = false;
-
-  // Cada tipo de arte tiene su hueco: banner (hero), panel (grid), logo e icono.
-  $: artSlots = [
-    { key: "hero", label: $t("detail.art.banner"), hint: $t("detail.art.bannerHint") },
-    { key: "cover", label: $t("detail.art.panel"), hint: $t("detail.art.panelHint") },
-    { key: "logo", label: $t("detail.art.logo"), hint: $t("detail.art.logoHint") },
-    { key: "icon", label: $t("detail.art.icon"), hint: $t("detail.art.iconHint") },
-  ];
-
-  let artOpen = false;
-  let artQuery = "";
-  let artGames = [];
-  let artAssets = [];
-  let artPicked = null;
-  let artBusy = false;
-  let artTab = "hero";
-  let artApplied = null;
 
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];
@@ -54,27 +36,9 @@
   let galleryOpen = false;
   let galleryIndex = 0;
 
-  // Cada tipo tiene su forma: el panel es vertical, el logo muy ancho.
-  const ART_SHAPES = {
-    hero: { ratio: "16 / 9", min: 160 },
-    cover: { ratio: "3 / 4", min: 132 },
-    logo: { ratio: "3 / 1", min: 160 },
-    icon: { ratio: "1 / 1", min: 96 },
-  };
-  $: artShape = ART_SHAPES[artTab] ?? ART_SHAPES.hero;
-  $: protonNames = [...new Set([...(game.proton ? [game.proton] : []), ...protons.map((proton) => proton.name)])];
-  $: artList = artAssets.filter((asset) => asset.slot === artTab);
-  $: artLabel = (artSlots.find((slot) => slot.key === artTab)?.label ?? "").toLowerCase();
-
   onMount(() => {
     const stops = [];
     (async () => {
-      stops.push(await listen("art-games", (e) => {
-        if (e.payload.id !== game.id) return;
-        artGames = e.payload.results;
-        artBusy = false;
-        if (artGames.length === 1) loadAssets(artGames[0][0]);
-      }));
       // Llegan por tandas: la primera se pinta sin esperar a las demás.
       stops.push(await listen("game-shots", (e) => {
         if (e.payload.id !== game.id) return;
@@ -83,17 +47,6 @@
         if (e.payload.done) shotsReady = true;
       }));
       invoke("game_screenshots", { id: game.id }).catch(() => {});
-      stops.push(await listen("art-assets", (e) => {
-        if (e.payload.id !== game.id) return;
-        artAssets = e.payload.assets;
-        artPicked = e.payload.sgdb_id;
-        artBusy = false;
-        // Si el tipo abierto no tiene nada, se salta al primero con resultados.
-        if (!artAssets.some((asset) => asset.slot === artTab)) {
-          const first = artSlots.find((slot) => artAssets.some((asset) => asset.slot === slot.key));
-          if (first) artTab = first.key;
-        }
-      }));
     })();
     const onKey = (event) => {
       if (!galleryOpen) return;
@@ -108,55 +61,6 @@
     };
   });
 
-  function openArt(slot = artTab) {
-    artTab = slot;
-    artOpen = true;
-    artQuery = game.title;
-    artGames = [];
-    artAssets = [];
-    artPicked = null;
-    searchArt();
-  }
-
-  async function closeArt() {
-    artOpen = false;
-    if (optionsOpen && optionsTab === "art") await loadPreviews();
-  }
-
-  async function searchArt() {
-    artBusy = true;
-    artAssets = [];
-    artPicked = null;
-    await invoke("art_games", { id: game.id, query: artQuery.trim() || game.title });
-  }
-
-  async function loadAssets(sgdbId) {
-    artPicked = sgdbId;
-    artAssets = [];
-    artBusy = true;
-    await invoke("art_assets", { id: game.id, sgdbId });
-  }
-
-  async function applyArt(asset) {
-    await invoke("art_apply", { id: game.id, slot: asset.slot, url: asset.url });
-    artApplied = asset.url;
-    onChanged();
-  }
-
-  // Imagen del disco para el tipo abierto; el backend la copia y la valida.
-  async function pickArtFile(slot) {
-    const label = artSlots.find((entry) => entry.key === slot)?.label ?? slot;
-    const path = await open({
-      multiple: false,
-      title: $t("detail.pickArtTitle", { values: { name: label.toLowerCase() } }),
-      filters: [{ name: $t("detail.imageFilter"), extensions: ["png", "jpg", "jpeg", "webp"] }],
-    });
-    if (typeof path !== "string") return;
-    await invoke("art_file", { id: game.id, slot, path });
-    artApplied = null;
-    await onChanged();
-    if (optionsOpen && optionsTab === "art") await loadPreviews();
-  }
   let logoPath = null;
   let logoUrl = null;
 
@@ -174,76 +78,7 @@
   }
 
   function openOptions() {
-    optionsTab = "compat";
     optionsOpen = true;
-  }
-
-  async function openTab(tab) {
-    optionsTab = tab;
-    if (tab === "art") await loadPreviews();
-  }
-
-  // Miniaturas de lo que tiene puesto el juego; se preparan antes de pedirlas
-  // para que el protocolo no tenga que redimensionar en el hilo de la interfaz.
-  let artPreview = {};
-  async function loadPreviews() {
-    const widths = { hero: 480, cover: 320, logo: 420, icon: 96 };
-    const next = {};
-    for (const slot of artSlots) {
-      const path = game.art?.[slot.key];
-      if (!path) continue;
-      await warmMedia(path, widths[slot.key]);
-      next[slot.key] = mediaUrl(mediaBase, path, widths[slot.key]);
-    }
-    artPreview = next;
-  }
-
-  async function setProton(label) {
-    await invoke("set_proton", { id: game.id, label });
-    onChanged();
-  }
-
-  async function setPlatform(platform) {
-    await invoke("set_platform", { id: game.id, platform: platform || null });
-    onChanged();
-  }
-
-  async function detectPrefix() {
-    await invoke("detect_prefix", { id: game.id });
-    onChanged();
-  }
-
-  async function createPrefix() {
-    await invoke("create_prefix", { id: game.id, protonLabel: game.proton ?? "" });
-    onChanged();
-  }
-
-  async function openFolder() {
-    await invoke("open_path", { path: game.install_dir });
-  }
-
-  async function createShortcut() {
-    await invoke("create_shortcut", { id: game.id });
-  }
-
-  async function recalcSize() {
-    await invoke("compute_size", { id: game.id });
-    onChanged();
-  }
-
-  // Editables a mano: el selector nativo devuelve la ruta y el backend la valida.
-  async function pickPrefix() {
-    const path = await open({ directory: true, multiple: false, title: $t("detail.pickPrefixTitle") });
-    if (typeof path !== "string") return;
-    await invoke("pick_prefix", { id: game.id, path });
-    onChanged();
-  }
-
-  async function pickExecutable() {
-    const path = await open({ multiple: false, title: $t("detail.pickExecutableTitle") });
-    if (typeof path !== "string") return;
-    await invoke("pick_executable", { id: game.id, path });
-    onChanged();
   }
 
   // Mismo color que el halo de las tarjetas, para que el botón no herede acentos apagados.
@@ -453,186 +288,12 @@
   </div>
 {/if}
 
-{#if optionsOpen}
-  <div class="modal-backdrop" onclick={() => (optionsOpen = false)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass options-modal" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin:0 0 14px;">{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
-      <div class="side-layout">
-        <nav class="side-nav">
-          <button class:active={optionsTab === "compat"} onclick={() => openTab("compat")}>{$t("detail.tabCompat")}</button>
-          <button class:active={optionsTab === "files"} onclick={() => openTab("files")}>{$t("detail.tabFiles")}</button>
-          <button class:active={optionsTab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
-        </nav>
 
-        <div class="side-pane">
-          {#if optionsTab === "compat"}
-            <section class="side-section">
-              <h4>{$t("detail.winePrefix")}</h4>
-              <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? $t("common.notDetected")}</p>
-              <div class="side-row">
-                <button class="ghost" onclick={pickPrefix}>{$t("detail.choose")}</button>
-                <button class="ghost" onclick={detectPrefix}>{$t("detail.detect")}</button>
-                <button class="ghost" onclick={createPrefix}>{$t("detail.create")}</button>
-              </div>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.compatLayer")}</h4>
-              <label class="side-select">
-                <select value={game.proton ?? ""} onchange={(e) => setProton(e.currentTarget.value)}>
-                  <option value="">{$t("common.automatic")}</option>
-                  {#each protonNames as name (name)}
-                    <option value={name}>{name}</option>
-                  {/each}
-                </select>
-                <Icon name="chevron" size={12} />
-              </label>
-              <p class="side-hint">{$t("detail.protonHint")}</p>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.platform")}</h4>
-              <label class="side-select">
-                <select
-                  value={game.platform_locked ? game.platform : ""}
-                  onchange={(e) => setPlatform(e.currentTarget.value)}
-                >
-                  <option value="">{$t("common.automatic")}</option>
-                  <option value="windows">Windows</option>
-                  <option value="linux">Linux</option>
-                </select>
-                <Icon name="chevron" size={12} />
-              </label>
-              <p class="side-hint">{$t("detail.platformHint")}</p>
-            </section>
-          {:else if optionsTab === "files"}
-            <section class="side-section">
-              <h4>{$t("detail.executable")}</h4>
-              <p class="side-path" class:empty={!game.executable}>{game.executable ?? $t("common.notDetected")}</p>
-              <button class="ghost" onclick={pickExecutable}>{$t("detail.pickExecutable")}</button>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.installFolder")}</h4>
-              <p class="side-path">{game.install_dir}</p>
-              <div class="side-row">
-                <button class="ghost" onclick={openFolder}>{$t("detail.openFolder")}</button>
-                <button class="ghost" onclick={createShortcut}>{$t("detail.createShortcut")}</button>
-              </div>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.size")}</h4>
-              <p class="side-path">{size}</p>
-              <button class="ghost" onclick={recalcSize}>{$t("detail.recalcSize")}</button>
-            </section>
-          {:else}
-            <section class="side-section">
-              <h4>{$t("detail.currentArt")}</h4>
-              <p class="side-hint">{$t("detail.artHint")}</p>
-              <div class="art-previews">
-                {#each artSlots as slot}
-                  <button
-                    class="art-preview"
-                    data-slot={slot.key}
-                    title={$t("detail.changeArt", { values: { name: slot.label.toLowerCase() } })}
-                    onclick={() => pickArtFile(slot.key)}
-                  >
-                    {#if artPreview[slot.key]}
-                      <img src={artPreview[slot.key]} alt={slot.label} />
-                    {:else}
-                      <span class="empty">{$t("detail.noArt", { values: { name: slot.label.toLowerCase() } })}</span>
-                    {/if}
-                    <em>{slot.label}</em>
-                  </button>
-                {/each}
-              </div>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.searchArt")}</h4>
-              <p class="side-hint">{$t("detail.searchArtHint")}</p>
-              <button class="ghost" onclick={() => openArt()}>{$t("detail.searchArtButton")}</button>
-            </section>
-
-            <section class="side-section">
-              <h4>{$t("detail.background")}</h4>
-              <p class="side-hint">{$t("detail.backgroundHint")}</p>
-              <button
-                class="ghost"
-                onclick={() => { optionsOpen = false; onAdjustBackground(game); }}
-                disabled={!game.art?.hero && !game.art?.cover}
-              >
-                {$t("detail.adjustBackground")}
-              </button>
-            </section>
-          {/if}
-        </div>
-      </div>
-
-      <div class="side-footer">
-        <button class="ghost" onclick={() => (optionsOpen = false)}>{$t("common.close")}</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if artOpen}
-  <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass art-modal" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin-top:0;">{$t("detail.artTitle", { values: { name: game.title } })}</h3>
-      <div class="art-search">
-        <input bind:value={artQuery} placeholder={game.title} onkeydown={(e) => e.key === "Enter" && searchArt()} />
-        <button class="ghost" onclick={searchArt}>{$t("common.search")}</button>
-      </div>
-
-      {#if artBusy}
-        <div class="art-hint">{$t("detail.loading")}</div>
-      {:else if artGames.length > 1}
-        <div class="art-games">
-          {#each artGames as [id, name]}
-            <button class="ghost" class:active={id === artPicked} onclick={() => loadAssets(id)}>{name}</button>
-          {/each}
-        </div>
-      {/if}
-
-      <div class="art-tabs">
-        {#each artSlots as slot}
-          {@const count = artAssets.filter((asset) => asset.slot === slot.key).length}
-          <button
-            class="art-tab"
-            class:active={artTab === slot.key}
-            title={slot.hint}
-            onclick={() => (artTab = slot.key)}
-          >
-            {slot.label}<span>{count}</span>
-          </button>
-        {/each}
-        <button class="art-file" onclick={() => pickArtFile(artTab)}>{$t("detail.file")}</button>
-      </div>
-
-      {#if artList.length}
-        <div class="art-grid" style={`--tile-ratio:${artShape.ratio};--tile-min:${artShape.min}px;`}>
-          {#each artList as asset}
-            <button
-              class="art-tile"
-              class:applied={asset.url === artApplied}
-              title={`${asset.source} · ${asset.width}×${asset.height}`}
-              onclick={() => applyArt(asset)}
-            >
-              <img src={asset.thumb} alt="" loading="lazy" />
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <div class="art-hint">
-          {$t("detail.noArtHint", { values: { name: artLabel } })}
-        </div>
-      {/if}
-
-      <div style="margin-top:16px;text-align:right;">
-        <button class="ghost" onclick={closeArt}>{$t("common.close")}</button>
-      </div>
-    </div>
-  </div>
-{/if}
+<GameOptions
+  bind:opened={optionsOpen}
+  {game}
+  {mediaBase}
+  {protons}
+  {onChanged}
+  {onAdjustBackground}
+/>

@@ -56,9 +56,18 @@
       : Math.max(12, anchor.left - MENU_WIDTH - 6);
     sub = {
       entries: opt.children,
+      opener: opt.value,
       top: Math.max(12, Math.min(rect.top, window.innerHeight - height - 12)),
       left,
     };
+  }
+
+  // El gamepad vuelve con «atrás»; primero cierra el submenú, luego el menú.
+  function onKeydown(event) {
+    if (event.key !== "Escape" || !open) return;
+    event.preventDefault();
+    if (sub) sub = null;
+    else close();
   }
 
   function activate(opt, event) {
@@ -87,6 +96,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <div class="dropdown">
   <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? close() : show())}>
     {#if prefix}<span class="dropdown-prefix">{prefix}</span>{/if}
@@ -102,6 +113,7 @@
         {:else}
           <button
             class="dropdown-option"
+            data-option={opt.value}
             class:active={opt.value === value}
             onclick={(e) => activate(opt, e)}
             onmouseenter={(e) => opt.children && openSub(opt, e.currentTarget)}
@@ -125,6 +137,7 @@
       <div
         use:portal
         class="dropdown-menu glass dropdown-sub"
+        data-opener={sub.opener}
         style={`top:${sub.top}px;left:${sub.left}px;width:${MENU_WIDTH}px;`}
       >
         {#each sub.entries as entry, index (entry.value ?? `sub-${index}`)}
