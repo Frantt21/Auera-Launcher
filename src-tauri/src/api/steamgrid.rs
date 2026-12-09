@@ -201,7 +201,11 @@ pub fn cache_dir(game_id: &str) -> PathBuf {
 /// Nombre estable por URL: al cambiar de imagen cambia la ruta y con ella la
 /// miniatura y el acento guardados en caché.
 pub fn asset_file(slot: Slot, url: &str) -> String {
-    let extension = url
+    // Las capturas de Steam llevan `?t=...`; sin quitar la query la extensión
+    // se pierde y un JPEG acaba guardado como `.png`, que el decodificador no
+    // puede abrir por extensión.
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let extension = path
         .rsplit('.')
         .next()
         .filter(|ext| ext.len() <= 4 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -336,5 +340,13 @@ mod tests {
         assert!(name.ends_with(".png"));
         assert_eq!(name, super::manual_file(super::Slot::Cover, &source));
         assert_ne!(name, super::manual_file(super::Slot::Hero, &source));
+    }
+
+    #[test]
+    fn conserva_la_extension_aunque_la_url_tenga_query() {
+        let url = "https://cdn.example/ss_juego.1920x1080.jpg?t=1795011072";
+        let name = super::asset_file(super::Slot::Hero, url);
+        assert!(name.ends_with(".jpg"));
+        assert_ne!(name, super::asset_file(super::Slot::Cover, url));
     }
 }

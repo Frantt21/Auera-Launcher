@@ -47,6 +47,16 @@ impl Library {
 
     /// Fusiona un escaneo con la biblioteca existente conservando los ajustes manuales.
     pub fn merge(&mut self, scanned: Vec<Game>) -> usize {
+        let fresh_dirs: Vec<PathBuf> = scanned.iter().map(|game| game.install_dir.clone()).collect();
+        self.games.retain(|existing| {
+            if !existing.id.starts_with("folder:") {
+                return true;
+            }
+            !fresh_dirs
+                .iter()
+                .any(|dir| dir.starts_with(&existing.install_dir))
+        });
+
         let mut added = 0;
         for fresh in scanned {
             match self.games.iter_mut().find(|g| g.id == fresh.id) {
@@ -92,5 +102,46 @@ impl Library {
 
     pub fn count_by_source(&self, source: Source) -> usize {
         self.games.iter().filter(|g| g.source == source).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn game(value: serde_json::Value) -> Game {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn merge_elimina_el_contenedor_folder_que_agrupa_el_juego() {
+        let container = game(json!({
+            "id": "folder:runmediafrandiscolocalssdgamesepicgames",
+            "title": "Epic Games",
+            "source": "manual",
+            "executable": null,
+            "install_dir": "/run/media/fran/Disco Local SSD/Games/Epic Games",
+            "platform": "windows"
+        }));
+        let fresh = game(json!({
+            "id": "epic:530145df28a24424923f5828cc9031a1",
+            "title": "Rocket League",
+            "source": "epic",
+            "executable": "/run/media/fran/Disco Local SSD/Games/Epic Games/rocketleague/Binaries/Win64/Launcher.exe",
+            "install_dir": "/run/media/fran/Disco Local SSD/Games/Epic Games/rocketleague",
+            "platform": "windows"
+        }));
+        let path = std::env::temp_dir().join(format!("auera-merge-{}.json", std::process::id()));
+        let mut library = Library {
+            games: vec![container],
+            path: path.clone(),
+        };
+
+        assert_eq!(library.merge(vec![fresh]), 1);
+        assert_eq!(library.games.len(), 1);
+        assert_eq!(library.games[0].title, "Rocket League");
+        assert_eq!(library.games[0].source, Source::Epic);
+        let _ = std::fs::remove_file(path);
     }
 }
