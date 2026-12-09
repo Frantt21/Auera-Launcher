@@ -783,19 +783,33 @@ button.danger2 {
     cursor: default;
 }
 
-.detail-info {
+/* Carrusel y resumen comparten una sola columna: si el texto crece, la
+   columna crece hacia arriba en vez de montarse sobre el carrusel. */
+.detail-side {
     position: fixed;
     right: 6px;
     bottom: 6px;
     display: flex;
-    gap: 24px;
-    padding: 14px 20px;
+    flex-direction: column;
+    gap: 6px;
+    width: min(380px, calc(100vw - 12px));
+}
+
+.detail-info {
+    display: flex;
+    justify-content: space-between;
+    gap: clamp(8px, 1vw, 16px);
+    padding: 14px 16px;
     border-radius: var(--radius);
     background: rgba(0, 0, 0, 0.47);
     backdrop-filter: blur(12px);
-    width: 380px;
-    min-width: 380px;
-    max-width: 380px;
+    width: 100%;
+    box-sizing: border-box;
+    white-space: nowrap;
+}
+
+.detail-info > div {
+    min-width: 0;
 }
 
 .detail-info span {
@@ -804,6 +818,9 @@ button.danger2 {
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .detail-info b {
@@ -811,6 +828,9 @@ button.danger2 {
     margin-top: 4px;
     font-size: 13px;
     font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .detail-platform { text-transform: capitalize; }
@@ -1736,10 +1756,7 @@ button.danger2 {
 
 /* Carrusel de capturas de RAWG, justo encima del resumen del juego. */
 .shots {
-    position: fixed;
-    right: 6px;
-    bottom: 76px;
-    width: 380px;
+    width: 100%;
     aspect-ratio: 16 / 9;
     border-radius: var(--radius);
     overflow: hidden;

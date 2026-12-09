@@ -802,7 +802,12 @@
   }
 
   async function scan() {
-    await invoke("scan");
+    try {
+      const next = await invoke("scan");
+      if (Array.isArray(next)) applyLibrary(next);
+    } catch (e) {
+      pushToast(String(e));
+    }
   }
   async function fetchArt() {
     await invoke("fetch_art", { only: null });

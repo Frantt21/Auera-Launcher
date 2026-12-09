@@ -10,13 +10,88 @@ const BASE: &str = "https://api.rawg.io/api";
 const LIMIT: usize = 6;
 /// Marca un juego sin capturas para no repetir la consulta en cada visita.
 const EMPTY: &str = ".none";
+const EMPTY_BACKGROUND: &str = ".none-background";
 
-pub fn cache_dir(game_id: &str) -> PathBuf {
-    let slug: String = game_id
+fn slug(game_id: &str) -> String {
+    game_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    crate::config::data_dir().join("shots").join(slug)
+        .collect()
+}
+
+pub fn cache_dir(game_id: &str) -> PathBuf {
+    crate::config::data_dir().join("shots").join(slug(game_id))
+}
+
+pub fn background_dir(game_id: &str) -> PathBuf {
+    crate::config::data_dir().join("backgrounds").join(slug(game_id))
+}
+
+/// Fondo real de RAWG. Se guarda aparte de las capturas del carrusel.
+pub struct Background {
+    pub path: PathBuf,
+    pub rawg_id: Option<u32>,
+}
+
+/// Ancho mínimo para aceptar un fondo de RAWG. Si el `background_image` es una
+/// miniatura, se prueban las alternativas y las capturas; así no se pierde
+/// resolución frente al arte de Steam.
+const MIN_BACKGROUND_WIDTH: u32 = 1600;
+
+/// Descarga el mejor fondo disponible de RAWG y lo cachea. El arte local queda
+/// como último respaldo en el llamador.
+pub fn background(game_id: &str, title: &str, known: Option<u32>) -> Option<Background> {
+    let dir = background_dir(game_id);
+    if dir.join(EMPTY_BACKGROUND).is_file() {
+        return None;
+    }
+    if let Some(cached) = read_background(&dir) {
+        return Some(cached);
+    }
+
+    let key = crate::config::rawg_key();
+    if key.is_empty() {
+        return None;
+    }
+    let http = client()?;
+    let Some((rawg_id, urls)) = resolve_background(&http, key, title, known) else {
+        mark_empty_background(&dir);
+        return None;
+    };
+
+    let mut fallback = None;
+    for url in urls {
+        let Some(image) = fetch_background(&http, &url) else {
+            continue;
+        };
+        if image.width >= MIN_BACKGROUND_WIDTH {
+            if let Some(path) = store_background(&dir, &image) {
+                return Some(finish_background(&dir, rawg_id, path));
+            }
+        }
+        if fallback.as_ref().map(|best: &Fetched| image.width > best.width).unwrap_or(true) {
+            fallback = Some(image);
+        }
+    }
+    if let Some(image) = fallback {
+        if let Some(path) = store_background(&dir, &image) {
+            return Some(finish_background(&dir, rawg_id, path));
+        }
+    }
+    mark_empty_background(&dir);
+    None
+}
+
+fn finish_background(dir: &Path, rawg_id: u32, path: PathBuf) -> Background {
+    let _ = std::fs::write(dir.join("id"), rawg_id.to_string());
+    Background {
+        path,
+        rawg_id: Some(rawg_id),
+    }
+}
+
+pub fn invalidate_background(game_id: &str) {
+    let _ = std::fs::remove_dir_all(background_dir(game_id));
 }
 
 /// Tanda de capturas: `done` marca la última y `rawg_id` el juego de RAWG usado.
@@ -115,6 +190,125 @@ fn read_cache(dir: &Path) -> Option<Vec<PathBuf>> {
 fn mark_empty(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
     let _ = std::fs::write(dir.join(EMPTY), b"");
+}
+
+fn mark_empty_background(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(EMPTY_BACKGROUND), b"");
+}
+
+fn read_background(dir: &Path) -> Option<Background> {
+    let path = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("jpg" | "jpeg" | "png" | "webp")
+            )
+        })?;
+    let rawg_id = std::fs::read_to_string(dir.join("id"))
+        .ok()
+        .and_then(|value| value.trim().parse().ok());
+    Some(Background { path, rawg_id })
+}
+
+fn resolve_background(
+    http: &reqwest::blocking::Client,
+    key: &str,
+    title: &str,
+    known: Option<u32>,
+) -> Option<(u32, Vec<String>)> {
+    if let Some(id) = known {
+        if let Some(urls) = candidate_urls(http, key, id) {
+            return Some((id, urls));
+        }
+    }
+    let id = find_game(http, key, title)?;
+    candidate_urls(http, key, id).map(|urls| (id, urls))
+}
+
+fn candidate_urls(
+    http: &reqwest::blocking::Client,
+    key: &str,
+    rawg_id: u32,
+) -> Option<Vec<String>> {
+    let body: Value = http
+        .get(format!("{BASE}/games/{rawg_id}"))
+        .query(&[("key", key)])
+        .send()
+        .ok()?
+        .json()
+        .ok()?;
+    let mut urls: Vec<String> = ["background_image", "background_image_additional"]
+        .into_iter()
+        .filter_map(|field| {
+            body.get(field)
+                .and_then(Value::as_str)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string)
+        })
+        .collect();
+    urls.extend(shot_urls(http, key, rawg_id).into_iter().take(3));
+    urls.dedup();
+    (!urls.is_empty()).then_some(urls)
+}
+
+struct Fetched {
+    bytes: Vec<u8>,
+    extension: &'static str,
+    width: u32,
+}
+
+fn fetch_background(http: &reqwest::blocking::Client, url: &str) -> Option<Fetched> {
+    let bytes = http.get(url).send().ok()?.bytes().ok()?;
+    if bytes.len() < 1024 {
+        return None;
+    }
+    let format = image::guess_format(&bytes).ok()?;
+    let extension = match format {
+        image::ImageFormat::Jpeg => "jpg",
+        image::ImageFormat::Png => "png",
+        image::ImageFormat::WebP => "webp",
+        _ => return None,
+    };
+    // No guardar respuestas corruptas como si fueran el fondo del juego.
+    let image = image::load_from_memory(&bytes).ok()?;
+    Some(Fetched {
+        bytes: bytes.to_vec(),
+        extension,
+        width: image.width(),
+    })
+}
+
+fn store_background(dir: &Path, image: &Fetched) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
+    let path = dir.join(format!("background.{}", image.extension));
+    write_atomic(&path, &image.bytes).then_some(path)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let Some(folder) = path.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(folder).is_err() {
+        return false;
+    }
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = folder.join(format!(".background-{unique}.tmp"));
+    if std::fs::write(&temp, bytes).is_err() {
+        return false;
+    }
+    if std::fs::rename(&temp, path).is_ok() {
+        true
+    } else {
+        let _ = std::fs::remove_file(&temp);
+        false
+    }
 }
 
 /// Juego de RAWG que corresponde al título: exacto, luego el que empieza igual.

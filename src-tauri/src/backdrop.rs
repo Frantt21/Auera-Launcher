@@ -67,7 +67,15 @@ pub fn generate(id: &str, source: &Path) -> Option<PathBuf> {
 /// Escribe el JPEG reducido. `DynamicImage::save` falla con una ruta temporal
 /// sin extensión conocida, así que el codificador va explícito.
 fn encode(source: &Path, path: &Path) -> bool {
-    let Ok(image) = image::open(source) else {
+    // El arte descargado puede tener una extensión heredada o incorrecta;
+    // manda el contenido real de la imagen.
+    let Ok(reader) = image::ImageReader::open(source) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    let Ok(image) = reader.decode() else {
         return false;
     };
     let (width, height) = (image.width(), image.height());
@@ -179,4 +187,20 @@ mod tests {
         assert_eq!(a.extension().and_then(|e| e.to_str()), Some("jpg"));
     }
 
+    #[test]
+    fn acepta_una_imagen_con_extension_incorrecta() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/backdrop-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let jpeg = dir.join("real.jpg");
+        image::RgbImage::from_pixel(80, 40, image::Rgb([40, 80, 120]))
+            .save(&jpeg)
+            .unwrap();
+        let wrong = dir.join("equivocada.png");
+        std::fs::copy(&jpeg, &wrong).unwrap();
+        let target = dir.join("desde-extension-incorrecta.jpg");
+        let _ = std::fs::remove_file(&target);
+
+        assert!(encode(&wrong, &target));
+        assert!(target.is_file());
+    }
 }
