@@ -354,6 +354,9 @@ fn map_button(button: Button, bindings: &Bindings) -> Option<Nav> {
         _ if Some(button) == bindings.context => Some(Nav::Context),
         _ if Some(button) == bindings.previous_section => Some(Nav::PreviousSection),
         _ if Some(button) == bindings.next_section => Some(Nav::NextSection),
+        // Los gatillos traseros acompañan a los bumpers al cambiar de sección.
+        Button::LeftTrigger2 => Some(Nav::PreviousSection),
+        Button::RightTrigger2 => Some(Nav::NextSection),
         _ => None,
     }
 }
@@ -388,6 +391,13 @@ mod tests {
         let keys = effective_bindings(&GamepadBindings::default(), ControllerFamily::Xbox);
         let bindings = resolve_bindings(&keys);
         assert_eq!(map_button(Button::North, &bindings), Some(Nav::Context));
+    }
+
+    #[test]
+    fn rear_triggers_alias_sections() {
+        let bindings = resolve_bindings(&effective_bindings(&GamepadBindings::default(), ControllerFamily::Xbox));
+        assert_eq!(map_button(Button::LeftTrigger2, &bindings), Some(Nav::PreviousSection));
+        assert_eq!(map_button(Button::RightTrigger2, &bindings), Some(Nav::NextSection));
     }
 
     #[test]
