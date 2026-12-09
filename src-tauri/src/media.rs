@@ -156,7 +156,11 @@ fn resize_cached(path: &Path, width: u32) -> Result<(Vec<u8>, &'static str), Box
         return Ok((bytes, mime));
     }
 
-    let img = image::open(path)?;
+    // El formato se detecta por el contenido: hay arte antiguo guardado con
+    // una extensión que no coincide con sus bytes.
+    let img = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()?;
     let (w, h) = img.dimensions();
     let scale = width as f32 / w as f32;
     let target_h = ((h as f32 * scale).round() as u32).max(1);

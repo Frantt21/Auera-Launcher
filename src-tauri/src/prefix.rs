@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::config;
 use crate::model::{Game, Source};
-use crate::scan::{hydra, steam, steam_roots};
+use crate::scan::{epic, hydra, steam, steam_roots};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Proton {
@@ -213,6 +213,60 @@ pub fn heroic_prefix(app_id: &str) -> Option<(PathBuf, Option<String>)> {
         }
     }
     None
+}
+
+/// Prefijo de Epic Games Launcher (EGL v2) para un item, artifact o instalación.
+pub fn epic_prefix(app_id: &str) -> Option<(PathBuf, Option<String>)> {
+    let needle = app_id.to_lowercase();
+    for entry in epic::egl_installations() {
+        if entry.item_id.to_lowercase() == needle
+            || entry.artifact_id.to_lowercase() == needle
+            || entry.installation_id.to_lowercase() == needle
+        {
+            if let Some(found) = egl_prefix(&entry.artifact_id) {
+                return Some(found);
+            }
+        }
+    }
+    for base in epic::egl_bases() {
+        if let Some(found) = egl_prefix_in(&base, app_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Prefijo de EGL para un juego que ya está en la biblioteca, aunque se haya
+/// escaneado como carpeta suelta.
+pub fn epic_prefix_for_dir(install_dir: &Path) -> Option<(PathBuf, Option<String>)> {
+    let target = install_dir.to_string_lossy().to_lowercase();
+    for entry in epic::egl_installations() {
+        let dir = entry.dir.to_string_lossy().to_lowercase();
+        if dir == target || related_paths(&dir, &target) {
+            if let Some(found) = egl_prefix(&entry.artifact_id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn egl_prefix(artifact_id: &str) -> Option<(PathBuf, Option<String>)> {
+    for base in epic::egl_bases() {
+        if let Some(found) = egl_prefix_in(&base, artifact_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn egl_prefix_in(base: &Path, name: &str) -> Option<(PathBuf, Option<String>)> {
+    if name.is_empty() {
+        return None;
+    }
+    let compat = base.join("compat/compatdata").join(name);
+    let prefix = normalize(&compat)?;
+    Some((prefix, proton_label(&compat)))
 }
 
 fn heroic_config(file: &Path) -> Option<(PathBuf, Option<String>)> {
@@ -542,13 +596,17 @@ fn by_launcher_id(game: &Game) -> Option<(PathBuf, Option<String>)> {
         Source::Steam => game.app_id.and_then(steam_prefix),
         Source::Hydra => hydra_object_id(&game.id).and_then(hydra_prefix),
         Source::Heroic => heroic_app_id(&game.id).and_then(heroic_prefix),
-        Source::Epic => game.id.strip_prefix("epic:").and_then(heroic_prefix),
+        Source::Epic => game
+            .id
+            .strip_prefix("epic:")
+            .and_then(|id| epic_prefix(id).or_else(|| heroic_prefix(id))),
         _ => game.app_id.and_then(steam_prefix),
     }
 }
 
 fn by_install_dir(install_dir: &Path) -> Option<(PathBuf, Option<String>)> {
-    hydra_prefix_for_dir(install_dir)
+    epic_prefix_for_dir(install_dir)
+        .or_else(|| hydra_prefix_for_dir(install_dir))
         .or_else(|| steam_app_for_dir(install_dir).and_then(steam_prefix))
         .or_else(|| lutris_prefix(install_dir))
 }

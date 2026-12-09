@@ -205,48 +205,50 @@
     {/if}
   </div>
 
-  {#if shotSrc || !shotsReady}
-    <div class="shots" class:pending={!shotSrc}>
-      {#if shotSrc}
-        <button class="shots-open" aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })} onclick={() => openGallery(shotIndex)}>
-          <img
-            class="shots-image"
-            src={shotSrc}
-            alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
-          />
-        </button>
-        {#if shots.length > 1}
-          <button class="shots-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
-            <Icon name="back" size={18} />
+  <div class="detail-side">
+    {#if shotSrc || !shotsReady}
+      <div class="shots" class:pending={!shotSrc}>
+        {#if shotSrc}
+          <button class="shots-open" aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })} onclick={() => openGallery(shotIndex)}>
+            <img
+              class="shots-image"
+              src={shotSrc}
+              alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
+            />
           </button>
-          <button class="shots-arrow next" aria-label={$t("detail.nextShot")} onclick={() => stepShot(1)}>
-            <Icon name="next" size={18} />
-          </button>
-          <div class="shots-dots">
-            {#each shots as shot, index (shot)}
-              <button
-                class="shots-dot"
-                class:active={index === shotIndex}
-                aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
-                onclick={() => goToShot(index)}
-              ></button>
-            {/each}
-          </div>
+          {#if shots.length > 1}
+            <button class="shots-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
+              <Icon name="back" size={18} />
+            </button>
+            <button class="shots-arrow next" aria-label={$t("detail.nextShot")} onclick={() => stepShot(1)}>
+              <Icon name="next" size={18} />
+            </button>
+            <div class="shots-dots">
+              {#each shots as shot, index (shot)}
+                <button
+                  class="shots-dot"
+                  class:active={index === shotIndex}
+                  aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
+                  onclick={() => goToShot(index)}
+                ></button>
+              {/each}
+            </div>
+          {/if}
         {/if}
-      {/if}
-    </div>
-  {/if}
-
-  <div class="detail-info">
-    <div><span>{$t("detail.playtime")}</span><b>{playtime}</b></div>
-    <div><span>{$t("detail.weight")}</span><b>{size}</b></div>
-    <div><span>{$t("detail.platform")}</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
-    {#if linux}
-      <div>
-        <span>{$t("detail.compatibility")}</span>
-        <b class="detail-tier" data-tier={compat.key} title={compat.title}>{compat.label}</b>
       </div>
     {/if}
+
+    <div class="detail-info">
+      <div><span>{$t("detail.playtime")}</span><b>{playtime}</b></div>
+      <div><span>{$t("detail.weight")}</span><b>{size}</b></div>
+      <div><span>{$t("detail.platform")}</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
+      {#if linux}
+        <div>
+          <span>{$t("detail.compatibility")}</span>
+          <b class="detail-tier" data-tier={compat.key} title={compat.title}>{compat.label}</b>
+        </div>
+      {/if}
+    </div>
   </div>
 </div>
 

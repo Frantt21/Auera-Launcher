@@ -268,6 +268,18 @@ impl Service {
 
     pub fn backdrop_for(&self, id: &str) -> Option<String> {
         let game = self.library.lock().unwrap().get(id).cloned()?;
+        if let Some(rawg) = api::rawg::background(&game.id, &game.title, game.rawg_id) {
+            if let Some(rawg_id) = rawg.rawg_id.filter(|rawg_id| game.rawg_id != Some(*rawg_id)) {
+                let mut lib = self.library.lock().unwrap();
+                if let Some(stored) = lib.get_mut(id) {
+                    stored.rawg_id = Some(rawg_id);
+                }
+                lib.save();
+            }
+            if let Some(path) = backdrop::generate(&game.id, &rawg.path) {
+                return Some(crate::media::url(&path, 0));
+            }
+        }
         let source = game.art.hero.clone().or(game.art.cover.clone())?;
         let path = backdrop::generate(&game.id, &source)?;
         Some(crate::media::url(&path, 0))
@@ -424,30 +436,27 @@ pub fn start_background(app: AppHandle) {
     start_gamepad(app);
 }
 
-pub fn start_scan(app: AppHandle) {
+pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
     let service = app.state::<Service>();
     if service.scanning.swap(true, Ordering::SeqCst) {
-        return;
+        return Ok(service.games());
     }
     service.emit_busy();
     let cfg = service.cfg();
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        let found = scan::scan_all(&cfg);
-        let count = found.len();
-        let service = app2.state::<Service>();
-        {
-            let mut lib = service.library.lock().unwrap();
-            lib.merge(found);
-        }
-        service.log(format!("Escaneo completado: {count} juegos detectados"));
-        service.scanning.store(false, Ordering::SeqCst);
-        service.emit_library();
-        service.emit_busy();
-        start_art(app2.clone(), None);
-        start_tiers(app2.clone());
-        start_prefix_scan(app2.clone());
-    });
+    let found = scan::scan_all(&cfg);
+    let count = found.len();
+    {
+        let mut lib = service.library.lock().unwrap();
+        lib.merge(found);
+    }
+    service.log(format!("Escaneo completado: {count} juegos detectados"));
+    service.scanning.store(false, Ordering::SeqCst);
+    service.emit_library();
+    service.emit_busy();
+    start_art(app.clone(), None);
+    start_tiers(app.clone());
+    start_prefix_scan(app.clone());
+    Ok(service.games())
 }
 
 pub fn start_art(app: AppHandle, only: Option<String>) {

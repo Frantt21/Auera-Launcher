@@ -43,8 +43,11 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
 }
 
 #[tauri::command]
-pub fn scan(app: AppHandle) {
-    service::start_scan(app);
+pub async fn scan(app: AppHandle) -> Result<Vec<Game>, String> {
+    match tauri::async_runtime::spawn_blocking(move || service::scan_blocking(app)).await {
+        Ok(result) => result,
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -179,6 +182,7 @@ pub async fn warm_media(path: String, width: u32) -> bool {
 #[tauri::command]
 pub async fn refresh_backdrop(app: AppHandle, id: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::api::rawg::invalidate_background(&id);
         crate::backdrop::invalidate(&id);
         app.state::<Service>().backdrop_for(&id)
     })
