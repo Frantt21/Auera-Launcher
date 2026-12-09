@@ -28,6 +28,8 @@
   let shotIndex = 0;
   let shotsId = null;
   let stopping = false;
+  let galleryOpen = false;
+  let galleryIndex = 0;
 
   // Las capturas llegan por tandas; se ignoran las del juego anterior.
   onMount(() => {
@@ -41,7 +43,17 @@
       // El primer evento pudo salir antes de registrar el listener.
       if (game) loadShots(game.id, true);
     });
-    return () => off?.();
+    const onKey = (event) => {
+      if (!galleryOpen) return;
+      if (event.key === "Escape") closeGallery();
+      else if (event.key === "ArrowLeft") stepGallery(-1);
+      else if (event.key === "ArrowRight") stepGallery(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      off?.();
+      window.removeEventListener("keydown", onKey);
+    };
   });
 
   $: if (game) loadShots(game.id);
@@ -86,6 +98,21 @@
     shotIndex = (shotIndex + step + shots.length) % shots.length;
   }
 
+  function openGallery(index) {
+    if (!shots[index]) return;
+    galleryIndex = index;
+    galleryOpen = true;
+  }
+
+  function closeGallery() {
+    galleryOpen = false;
+  }
+
+  function stepGallery(step) {
+    if (shots.length < 2) return;
+    galleryIndex = (galleryIndex + step + shots.length) % shots.length;
+  }
+
   async function stopGame() {
     if (stopping) return;
     stopping = true;
@@ -110,7 +137,13 @@
 
   <div class="console-shot" class:empty={!shotSrc}>
     {#if shotSrc}
-      <img src={shotSrc} alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })} />
+      <button
+        class="shots-open"
+        aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })}
+        onclick={() => openGallery(shotIndex)}
+      >
+        <img src={shotSrc} alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })} />
+      </button>
     {/if}
     {#if shots.length > 1}
       <button class="console-shot-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
@@ -160,3 +193,41 @@
     </div>
   </div>
 </div>
+
+{#if galleryOpen && shots.length}
+  <div
+    class="gallery"
+    role="dialog"
+    aria-modal="true"
+    aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}
+  >
+    <button class="gallery-backdrop" aria-label={$t("common.close")} onclick={closeGallery}></button>
+    <div class="gallery-frame">
+      <button class="gallery-close" aria-label={$t("common.close")} onclick={closeGallery}>
+        <img
+          class="gallery-image"
+          src={mediaUrl(mediaBase, shots[galleryIndex])}
+          alt={$t("detail.shotAlt", { values: { name: game.title, current: galleryIndex + 1, total: shots.length } })}
+        />
+      </button>
+      {#if shots.length > 1}
+        <button class="gallery-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepGallery(-1)}>
+          <Icon name="back" size={20} />
+        </button>
+        <button class="gallery-arrow next" aria-label={$t("detail.nextShot")} onclick={() => stepGallery(1)}>
+          <Icon name="next" size={20} />
+        </button>
+        <div class="gallery-dots">
+          {#each shots as shot, index (shot)}
+            <button
+              class="shots-dot"
+              class:active={index === galleryIndex}
+              aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
+              onclick={() => (galleryIndex = index)}
+            ></button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
