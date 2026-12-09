@@ -563,6 +563,31 @@
       ?? document.querySelector(".shell");
   }
 
+  function consoleCards() {
+    const grid = document.querySelector(".card-grid");
+    return grid ? [...grid.querySelectorAll(".game-card")].filter(isVisible) : [];
+  }
+
+  // En consola las flechas no salen de la fila: en los extremos se quedan quietas.
+  function navigateConsoleCards(direction) {
+    const grid = document.querySelector(".card-grid");
+    const active = document.activeElement;
+    if (!grid || !(active instanceof Element) || !grid.contains(active)) return false;
+    navigate(direction, grid, "library");
+    return true;
+  }
+
+  function stepConsoleCard(step) {
+    if (!cfg?.console_mode || view !== "library") return false;
+    const cards = consoleCards();
+    if (!cards.length) return false;
+    const active = document.activeElement instanceof Element ? document.activeElement.closest(".game-card") : null;
+    const index = active ? cards.indexOf(active) : -1;
+    const target = index === -1 ? (step > 0 ? 0 : cards.length - 1) : clamp(index + step, 0, cards.length - 1);
+    focusElement(cards[target]);
+    return true;
+  }
+
   function focusCard(id) {
     if (!id) return;
     setTimeout(() => {
@@ -683,7 +708,9 @@
       case "down":
       case "left":
       case "right":
-        if (!navigateMenu(nav)) navigate(nav, scope, view);
+        if (navigateMenu(nav)) break;
+        if (cfg?.console_mode && view === "library" && navigateConsoleCards(nav)) break;
+        navigate(nav, scope, view);
         break;
       case "confirm": {
         const active =
@@ -699,6 +726,11 @@
         break;
       }
       case "back": {
+        if (document.querySelector(".gallery")) {
+          document.querySelector(".gallery-backdrop")?.click();
+          refocusSoon();
+          break;
+        }
         const modal = lastVisible(".modal-backdrop");
         if (modal) {
           modal.click();
@@ -751,6 +783,7 @@
         break;
       }
       case "previous_section": {
+        if (stepConsoleCard(-1)) break;
         if (scope !== document.querySelector(".shell")) break;
         const rail = document.querySelector(".rail");
         const first = rail ? focusables(rail)[0] : null;
@@ -758,6 +791,7 @@
         break;
       }
       case "next_section": {
+        if (stepConsoleCard(1)) break;
         if (scope !== document.querySelector(".shell")) break;
         const content = document.querySelector(".content");
         const first = content ? focusables(content)[0] : null;
@@ -1216,7 +1250,9 @@
     />
   {/if}
 
-  <GamepadHints info={gamepadInfo} items={gamepadHints} detail={view === "detail"} />
+  {#if cfg?.console_mode}
+    <GamepadHints info={gamepadInfo} items={gamepadHints} detail={view === "detail"} />
+  {/if}
   <Toasts {toasts} />
 </div>
 
