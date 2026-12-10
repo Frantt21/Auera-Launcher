@@ -17,7 +17,7 @@ pub struct AssetUrls {
     pub icon: Option<String>,
 }
 
-/// Los cuatro huecos de arte que guarda la biblioteca.
+/// Los huecos de arte que guarda la biblioteca.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Slot {
@@ -25,10 +25,13 @@ pub enum Slot {
     Cover,
     Logo,
     Icon,
+    /// Fondo de la ficha. Se descarga de RAWG, no de SteamGridDB.
+    Background,
 }
 
 impl Slot {
     pub const ALL: [Slot; 4] = [Slot::Hero, Slot::Cover, Slot::Logo, Slot::Icon];
+    pub const PICKER: [Slot; 5] = [Slot::Hero, Slot::Cover, Slot::Logo, Slot::Icon, Slot::Background];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -36,11 +39,12 @@ impl Slot {
             Self::Cover => "cover",
             Self::Logo => "logo",
             Self::Icon => "icon",
+            Self::Background => "background",
         }
     }
 
     pub fn from_key(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|slot| slot.key() == value)
+        Self::PICKER.into_iter().find(|slot| slot.key() == value)
     }
 
     /// Filtros de la API para que cada hueco reciba lo que le corresponde:
@@ -53,6 +57,7 @@ impl Slot {
             }
             Self::Logo => format!("logos/game/{game_id}?mimes=image/png,image/webp"),
             Self::Icon => format!("icons/game/{game_id}?mimes=image/png"),
+            Self::Background => String::new(),
         }
     }
 }
@@ -76,6 +81,7 @@ pub fn slot_mut(art: &mut crate::model::Art, slot: Slot) -> &mut Option<PathBuf>
         Slot::Cover => &mut art.cover,
         Slot::Logo => &mut art.logo,
         Slot::Icon => &mut art.icon,
+        Slot::Background => &mut art.background,
     }
 }
 

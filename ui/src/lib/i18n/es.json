@@ -31,6 +31,10 @@
     "settings": "Ajustes",
     "console": "Modo consola",
     "consoleOn": "Salir del modo consola",
+    "libraryTab": "Biblioteca",
+    "favoritesTab": "Favoritos",
+    "settingsTab": "Ajustes",
+    "systemBattery": "Batería del ordenador",
     "minimize": "Minimizar",
     "close": "Cerrar",
     "searchPlaceholder": "Buscar...",
@@ -99,8 +103,8 @@
     "searchArt": "Buscar arte",
     "searchArtHint": "Resultados de Steam y SteamGridDB por tipo.",
     "searchArtButton": "Buscar arte…",
-    "background": "Fondo",
-    "backgroundHint": "Mueve y amplía la imagen de fondo del juego.",
+    "background": "Encuadre",
+    "backgroundHint": "Ajusta el zoom y la posición del fondo del juego.",
     "adjustBackground": "Ajustar fondo…",
     "artTitle": "Arte de «{name}»",
     "loading": "Cargando…",
@@ -117,7 +121,9 @@
       "logo": "Logo",
       "logoHint": "Título transparente",
       "icon": "Icono",
-      "iconHint": "Cuadrado"
+      "iconHint": "Cuadrado",
+      "background": "Fondo",
+      "backgroundHint": "Imagen de fondo de RAWG"
     },
     "previousShot": "Captura anterior",
     "nextShot": "Captura siguiente",
@@ -262,5 +268,13 @@
     "deleteTitle": "Eliminar carpeta",
     "deleteBody": "Se eliminará «{name}». Los juegos siguen en la biblioteca.",
     "empty": "«{name}» todavía no tiene juegos"
+  },
+  "keyboard": {
+    "title": "Teclado virtual",
+    "empty": "Escribe…",
+    "space": "Espacio",
+    "backspace": "Borrar",
+    "clear": "Limpiar",
+    "open": "Abrir teclado"
   }
 }

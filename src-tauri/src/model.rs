@@ -109,11 +109,17 @@ pub struct Art {
     pub cover: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     pub icon: Option<PathBuf>,
+    #[serde(default)]
+    pub background: Option<PathBuf>,
 }
 
 impl Art {
     pub fn is_empty(&self) -> bool {
-        self.hero.is_none() && self.cover.is_none() && self.logo.is_none() && self.icon.is_none()
+        self.hero.is_none()
+            && self.cover.is_none()
+            && self.logo.is_none()
+            && self.icon.is_none()
+            && self.background.is_none()
     }
 
     /// Arte pendiente cuando falta alguna pieza o su archivo ya no existe.
@@ -123,7 +129,7 @@ impl Art {
     }
 
     pub fn paths(&self) -> Vec<&PathBuf> {
-        [&self.hero, &self.cover, &self.logo, &self.icon]
+        [&self.hero, &self.cover, &self.logo, &self.icon, &self.background]
             .into_iter()
             .flatten()
             .collect()

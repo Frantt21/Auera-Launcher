@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { fade } from "svelte/transition";
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import { t } from "../lib/i18n";
@@ -129,9 +130,19 @@
 <div class="console-side">
   <div class="console-head">
     {#if logoUrl}
-      <img class="console-logo" src={logoUrl} alt={game.title} />
+      {#key logoUrl}
+        <img
+          class="console-logo"
+          src={logoUrl}
+          alt={game.title}
+          in:fade={{ duration: 450 }}
+          out:fade={{ duration: 450 }}
+        />
+      {/key}
     {:else}
-      <h2 class="console-name">{game.title}</h2>
+      {#key game.id}
+        <h2 class="console-name" in:fade={{ duration: 450 }} out:fade={{ duration: 450 }}>{game.title}</h2>
+      {/key}
     {/if}
   </div>
 
@@ -142,7 +153,14 @@
         aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })}
         onclick={() => openGallery(shotIndex)}
       >
-        <img src={shotSrc} alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })} />
+        {#key shotSrc}
+          <img
+            src={shotSrc}
+            alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
+            in:fade={{ duration: 450 }}
+            out:fade={{ duration: 450 }}
+          />
+        {/key}
       </button>
     {/if}
     {#if shots.length > 1}
