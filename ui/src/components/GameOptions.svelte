@@ -19,6 +19,7 @@
     cover: { ratio: "3 / 4", min: 132 },
     logo: { ratio: "3 / 1", min: 160 },
     icon: { ratio: "1 / 1", min: 96 },
+    background: { ratio: "16 / 9", min: 160 },
   };
 
   let tab = "compat";
@@ -33,12 +34,14 @@
   let artTab = "hero";
   let artApplied = null;
   let artPreview = {};
+  let backgroundFetched = false;
 
   $: artSlots = [
     { key: "hero", label: $t("detail.art.banner"), hint: $t("detail.art.bannerHint") },
     { key: "cover", label: $t("detail.art.panel"), hint: $t("detail.art.panelHint") },
     { key: "logo", label: $t("detail.art.logo"), hint: $t("detail.art.logoHint") },
     { key: "icon", label: $t("detail.art.icon"), hint: $t("detail.art.iconHint") },
+    { key: "background", label: $t("detail.art.background"), hint: $t("detail.art.backgroundHint") },
   ];
   $: artShape = ART_SHAPES[artTab] ?? ART_SHAPES.hero;
   $: artList = artAssets.filter((asset) => asset.slot === artTab);
@@ -63,13 +66,19 @@
       }));
       stops.push(await listen("art-assets", (e) => {
         if (e.payload.id !== game.id) return;
-        artAssets = e.payload.assets;
+        artAssets = [...artAssets.filter((asset) => asset.slot === "background"), ...e.payload.assets];
         artPicked = e.payload.sgdb_id;
         artBusy = false;
         if (!artAssets.some((asset) => asset.slot === artTab)) {
           const first = artSlots.find((slot) => artAssets.some((asset) => asset.slot === slot.key));
           if (first) artTab = first.key;
         }
+      }));
+      stops.push(await listen("art-backgrounds", (e) => {
+        if (e.payload.id !== game.id) return;
+        artAssets = [...artAssets.filter((asset) => asset.slot !== "background"), ...e.payload.assets];
+        backgroundFetched = true;
+        artBusy = false;
       }));
     })();
     return () => stops.forEach((stop) => stop());
@@ -82,7 +91,20 @@
     artGames = [];
     artAssets = [];
     artPicked = null;
-    searchArt();
+    backgroundFetched = false;
+    if (slot === "background") loadBackgrounds();
+    else searchArt();
+  }
+
+  function selectArtTab(slot) {
+    artTab = slot;
+    if (slot === "background" && !backgroundFetched) loadBackgrounds();
+  }
+
+  async function loadBackgrounds() {
+    backgroundFetched = true;
+    artBusy = true;
+    await invoke("art_backgrounds", { id: game.id });
   }
 
   async function closeArt() {
@@ -127,7 +149,7 @@
 
   // Miniaturas de lo que tiene puesto el juego, ya redimensionadas.
   async function loadPreviews() {
-    const widths = { hero: 480, cover: 320, logo: 420, icon: 96 };
+    const widths = { hero: 480, cover: 320, logo: 420, icon: 96, background: 480 };
     const next = {};
     for (const slot of artSlots) {
       const path = game.art?.[slot.key];
@@ -299,7 +321,7 @@
               <button
                 class="ghost"
                 onclick={() => { opened = false; onAdjustBackground(game); }}
-                disabled={!game.art?.hero && !game.art?.cover}
+                disabled={!game.art?.background && !game.art?.hero && !game.art?.cover && game.rawg_id == null}
               >
                 {$t("detail.adjustBackground")}
               </button>
@@ -319,14 +341,16 @@
   <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
     <div class="modal glass art-modal" onclick={(e) => e.stopPropagation()}>
       <h3 style="margin-top:0;">{$t("detail.artTitle", { values: { name: game.title } })}</h3>
-      <div class="art-search">
-        <input bind:value={artQuery} placeholder={game.title} onkeydown={(e) => e.key === "Enter" && searchArt()} />
-        <button class="ghost" onclick={searchArt}>{$t("common.search")}</button>
-      </div>
+      {#if artTab !== "background"}
+        <div class="art-search">
+          <input bind:value={artQuery} placeholder={game.title} onkeydown={(e) => e.key === "Enter" && searchArt()} />
+          <button class="ghost" onclick={searchArt}>{$t("common.search")}</button>
+        </div>
+      {/if}
 
       {#if artBusy}
         <div class="art-hint">{$t("detail.loading")}</div>
-      {:else if artGames.length > 1}
+      {:else if artTab !== "background" && artGames.length > 1}
         <div class="art-games">
           {#each artGames as [id, name]}
             <button class="ghost" class:active={id === artPicked} onclick={() => loadAssets(id)}>{name}</button>
@@ -341,7 +365,7 @@
             class="art-tab"
             class:active={artTab === slot.key}
             title={slot.hint}
-            onclick={() => (artTab = slot.key)}
+            onclick={() => selectArtTab(slot.key)}
           >
             {slot.label}<span>{count}</span>
           </button>
@@ -355,7 +379,7 @@
             <button
               class="art-tile"
               class:applied={asset.url === artApplied}
-              title={`${asset.source} · ${asset.width}×${asset.height}`}
+              title={asset.width ? `${asset.source} · ${asset.width}×${asset.height}` : asset.source}
               onclick={() => applyArt(asset)}
             >
               <img src={asset.thumb} alt="" loading="lazy" />

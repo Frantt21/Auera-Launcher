@@ -13,6 +13,7 @@
   import Settings from "./components/Settings.svelte";
   import Toasts from "./components/Toasts.svelte";
   import GamepadHints from "./components/GamepadHints.svelte";
+  import VirtualKeyboard from "./components/VirtualKeyboard.svelte";
   import LightRays from "./components/LightRays.svelte";
   import Aurora from "./components/Aurora.svelte";
   import GridDistortion from "./components/GridDistortion.svelte";
@@ -22,7 +23,8 @@
   import FaultyTerminal from "./components/FaultyTerminal.svelte";
   import Grainient from "./components/Grainient.svelte";
   import Icon from "./components/Icon.svelte";
-  import { rgbToHex } from "./lib/tauri";
+  import appIcon from "./assets/app-icon.png";
+  import { mediaUrl, rgbToHex } from "./lib/tauri";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
 
@@ -89,11 +91,18 @@
   let drag = null;
 
   let gamepadInfo = null;
+  let systemBattery = null;
   let hoverTarget = null;
   let focusTarget = null;
   let contextMenu = null;
   let pendingDelete = null;
   let detailOptions = false;
+  let keyboardOpen = false;
+  let keyboardValue = "";
+  let keyboardTarget = null;
+  let consoleBlackout = false;
+  let consoleSplash = false;
+  let consoleSplashTimer = 0;
   let query = "";
 
   // Carpetas del usuario: agrupan juegos sin tocar la biblioteca.
@@ -101,6 +110,7 @@
   let activeFolder = null;
   // En modo consola no hay ficha: el juego activo se resume en el panel inferior.
   let consoleId = null;
+  let consoleTab = "library";
   let consoleOptions = null;
   let consoleOptionsOpen = false;
   let folderModal = null;
@@ -108,6 +118,7 @@
 
   // Modo consola: pantalla completa y disposición a distancia de sofá.
   let consoleApplied = null;
+  let consoleFullscreen = Promise.resolve();
 
   let accentMap = {};
   let accentQueue = [];
@@ -123,10 +134,17 @@
     ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
     : games;
   $: visibleGames = sortGames(folderGames, prefs);
+  $: consoleGames = sortGames(games, { ...prefs, source: null, platform: null, favorites_only: false });
+  $: consoleVisibleGames = consoleTab === "favorites" ? consoleGames.filter((g) => g.favorite) : consoleGames;
+  $: displayedGames = cfg?.console_mode ? consoleVisibleGames : visibleGames;
   $: consoleGame = cfg?.console_mode
-    ? visibleGames.find((g) => g.id === consoleId) ?? visibleGames[0] ?? null
+    ? consoleVisibleGames.find((g) => g.id === consoleId) ?? consoleVisibleGames[0] ?? null
     : null;
-  $: if (cfg?.console_mode && focusTarget?.dataset?.gameId) consoleId = focusTarget.dataset.gameId;
+  $: if (cfg?.console_mode && focusTarget?.dataset?.gameId) {
+    consoleId = focusTarget.dataset.gameId;
+    if (view === "library") hoverBackdrop(consoleId);
+  }
+  $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!consoleOptionsOpen && consoleOptions) {
     focusCard(consoleOptions.id);
     consoleOptions = null;
@@ -397,7 +415,7 @@
   // Prepara los fondos de la primera pantalla para que el primer hover sea inmediato.
   async function warmBackdrops() {
     for (const g of games.slice(0, 20)) {
-      if (!g.art?.hero && !g.art?.cover) continue;
+      if (!g.art?.background && !g.art?.hero && !g.art?.cover && g.rawg_id == null) continue;
       await invoke("backdrop", { id: g.id }).catch(() => null);
     }
   }
@@ -510,7 +528,9 @@
     };
     const onFocusIn = (e) => {
       const target = gamepadActionTarget(e.target);
-      if (target?.classList.contains("gp-focus")) focusTarget = target;
+      if (!target?.classList.contains("gp-focus")) return;
+      focusTarget = target;
+      if (cfg?.console_mode && isTextField(target)) openVirtualKeyboard(target);
     };
     const onFocusOut = (e) => {
       if (!focusTarget) return;
@@ -549,6 +569,41 @@
     document.body.classList.add("cursor-idle");
   }
 
+  function isTextField(element) {
+    if (!(element instanceof HTMLElement)) return false;
+    if (element instanceof HTMLTextAreaElement) return true;
+    if (!(element instanceof HTMLInputElement)) return false;
+    return ["text", "search", "number", "email", "url", "password"].includes(element.type);
+  }
+
+  function openVirtualKeyboard(target) {
+    keyboardTarget = target;
+    keyboardValue = target.value ?? "";
+    keyboardOpen = true;
+  }
+
+  function closeVirtualKeyboard() {
+    keyboardOpen = false;
+    keyboardTarget = null;
+  }
+
+  function typeVirtualKeyboard(value) {
+    keyboardValue = value;
+    if (keyboardTarget?.isConnected) {
+      keyboardTarget.value = value;
+      keyboardTarget.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  onMount(() => {
+    async function refresh() {
+      systemBattery = await invoke("system_battery").catch(() => null);
+    }
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  });
+
   let focusTimer = 0;
 
   function lastVisible(selector) {
@@ -568,7 +623,7 @@
     return grid ? [...grid.querySelectorAll(".game-card")].filter(isVisible) : [];
   }
 
-  // En consola las flechas no salen de la fila: en los extremos se quedan quietas.
+  // En consola las flechas laterales no salen de la fila.
   function navigateConsoleCards(direction) {
     const grid = document.querySelector(".card-grid");
     const active = document.activeElement;
@@ -709,7 +764,12 @@
       case "left":
       case "right":
         if (navigateMenu(nav)) break;
-        if (cfg?.console_mode && view === "library" && navigateConsoleCards(nav)) break;
+        if (
+          cfg?.console_mode
+          && view === "library"
+          && (nav === "left" || nav === "right")
+          && navigateConsoleCards(nav)
+        ) break;
         navigate(nav, scope, view);
         break;
       case "confirm": {
@@ -822,8 +882,8 @@
     contextMenu = {
       game,
       mode: "game",
-      x: onConsole ? 24 : Math.min(e.clientX, window.innerWidth - 190),
-      y: onConsole ? 64 : Math.min(e.clientY, window.innerHeight - 130),
+      x: onConsole ? 0 : Math.min(e.clientX, window.innerWidth - 190),
+      y: onConsole ? 0 : Math.min(e.clientY, window.innerHeight - 130),
     };
   }
 
@@ -877,8 +937,9 @@
     contextMenu = null;
     const url = await invoke("refresh_backdrop", { id: game.id }).catch(() => null);
     if (!url) return;
+    const bust = `${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
     bgKey = game.id;
-    bgRequest = setBackdrop(url, gameView(game));
+    bgRequest = setBackdrop(`${url}${bust}`, gameView(game));
     await bgRequest;
   }
 
@@ -900,20 +961,27 @@
   }
   // El arte de origen del fondo: cambiarlo obliga a regenerarlo.
   function artSource(game) {
-    return game ? game.art.hero ?? game.art.cover ?? null : null;
+    if (!game) return null;
+    return JSON.stringify({
+      background: game.art?.background ?? null,
+      hero: game.art?.hero ?? null,
+      cover: game.art?.cover ?? null,
+      rawg: game.rawg_id ?? null,
+    });
   }
 
   // La biblioteca puede llegar por el evento `library` o por `bootstrap`; en
-  // ambos casos el arte del juego abierto se refresca en caliente.
+  // ambos casos el arte del juego visible se refresca en caliente.
   function applyLibrary(next) {
-    const before = artSource(games.find((g) => g.id === selectedId));
+    const activeId = view === "detail" ? selectedId : bgKey;
+    const before = artSource(games.find((g) => g.id === activeId));
     games = next;
-    const after = artSource(next.find((g) => g.id === selectedId));
-    if (view !== "detail" || !selectedId || after === before) return;
-    const { [selectedId]: _old, ...rest } = accentMap;
+    const after = artSource(next.find((g) => g.id === activeId));
+    if (!activeId || after === before) return;
+    const { [activeId]: _old, ...rest } = accentMap;
     accentMap = rest;
     bgKey = null;
-    showBackdrop(selectedId);
+    showBackdrop(activeId);
   }
 
   async function playGame(game) {
@@ -948,18 +1016,63 @@
   }
 
   function applyConsoleMode(on) {
-    if (consoleApplied === on) return;
+    if (consoleApplied === on) return consoleFullscreen;
     consoleApplied = on;
-    appWindow.setFullscreen(on).catch(() => {});
+    consoleFullscreen = appWindow.setFullscreen(on).catch(() => {});
+    return consoleFullscreen;
+  }
+
+  async function enterConsole() {
+    consoleBlackout = true;
+    // Deja pintar el negro antes de tocar el modo ventana/fullscreen.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    view = "library";
+    consoleTab = "library";
+    query = "";
+    activeFolder = null;
+    showBackdrop(null);
+
+    try {
+      await applyCfg({ ...cfg, console_mode: true });
+      await applyConsoleMode(true);
+    } finally {
+      consoleSplash = true;
+      clearTimeout(consoleSplashTimer);
+      consoleSplashTimer = setTimeout(() => {
+        consoleSplash = false;
+        consoleSplashTimer = 0;
+      }, 1050);
+      consoleBlackout = false;
+    }
   }
 
   function toggleConsole() {
     if (!cfg) return;
     if (!cfg.console_mode) {
-      view = "library";
-      showBackdrop(null);
+      enterConsole();
+      return;
     }
-    applyCfg({ ...cfg, console_mode: !cfg.console_mode });
+    consoleBlackout = false;
+    consoleSplash = false;
+    clearTimeout(consoleSplashTimer);
+    consoleSplashTimer = 0;
+    applyCfg({ ...cfg, console_mode: false });
+  }
+
+  function selectConsoleTab(tab) {
+    if (tab === "settings") {
+      view = "settings";
+      showBackdrop(null);
+      return;
+    }
+    view = "library";
+    consoleTab = tab;
+    const first = (tab === "favorites" ? consoleGames.filter((g) => g.favorite) : consoleGames)[0];
+    if (first) {
+      consoleId = first.id;
+      setTimeout(() => hoverBackdrop(first.id), 80);
+    }
   }
 
   
@@ -1020,6 +1133,9 @@
     onSettings={() => { view = "settings"; }}
     console={Boolean(cfg?.console_mode)}
     onConsole={toggleConsole}
+    consoleTab={view === "settings" ? "settings" : consoleTab}
+    onConsoleTab={selectConsoleTab}
+    {systemBattery}
     {gamepadInfo}
     {folders}
     {activeFolder}
@@ -1058,7 +1174,7 @@
         out:fly={{ y: -10, duration: 160 }}
       >
         <Library
-          games={visibleGames}
+          games={displayedGames}
           {mediaBase}
           {running}
           accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
@@ -1078,7 +1194,7 @@
           }}
           onContext={openContext}
           {query}
-          filtersActive={Boolean(prefs.source || prefs.platform || prefs.favorites_only || activeFolder)}
+          filtersActive={!cfg?.console_mode && Boolean(prefs.source || prefs.platform || prefs.favorites_only || activeFolder)}
           onClearFilters={clearFilters}
           {folders}
           {activeFolder}
@@ -1181,7 +1297,17 @@
         <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>{$t("folders.new")}</button>
       {:else}
         {#if cfg?.console_mode}
-          <div class="ctx-title">{contextMenu.game.title}</div>
+          <div class="ctx-game-heading">
+            {#if contextMenu.game.art?.logo}
+              <img
+                src={mediaUrl(mediaBase, contextMenu.game.art.logo, 720)}
+                alt={contextMenu.game.title}
+                class="ctx-game-logo"
+              />
+            {:else}
+              <div class="ctx-title">{contextMenu.game.title}</div>
+            {/if}
+          </div>
         {/if}
         <button onclick={openSettings}>{$t("context.settings")}</button>
         <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
@@ -1244,6 +1370,10 @@
     </div>
   {/if}
 
+  {#if cfg?.console_mode && keyboardOpen}
+    <VirtualKeyboard value={keyboardValue} onInput={typeVirtualKeyboard} onClose={closeVirtualKeyboard} />
+  {/if}
+
   {#if cfg?.console_mode && consoleOptions}
     <GameOptions
       game={consoleOptions}
@@ -1259,5 +1389,13 @@
     <GamepadHints info={gamepadInfo} items={gamepadHints} detail={view === "detail"} />
   {/if}
   <Toasts {toasts} />
+  {#if consoleBlackout}
+    <div class="console-blackout"></div>
+  {/if}
+  {#if consoleSplash}
+    <div class="console-splash" transition:fade={{ duration: 280 }}>
+      <img src={appIcon} alt="" />
+    </div>
+  {/if}
 </div>
 

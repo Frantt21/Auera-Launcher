@@ -24,6 +24,52 @@ pub struct Bootstrap {
     pub os: String,
 }
 
+#[derive(serde::Serialize)]
+pub struct SystemBattery {
+    pub percent: Option<u8>,
+    pub state: String,
+}
+
+#[tauri::command]
+pub fn system_battery() -> Option<SystemBattery> {
+    system_battery_info()
+}
+
+#[cfg(target_os = "linux")]
+fn system_battery_info() -> Option<SystemBattery> {
+    let entries = std::fs::read_dir("/sys/class/power_supply").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !name.starts_with("bat") {
+            continue;
+        }
+        let dir = entry.path();
+        let percent = std::fs::read_to_string(dir.join("capacity"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u8>().ok());
+        let state = std::fs::read_to_string(dir.join("status"))
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let state = match state.as_str() {
+            "charging" => "charging",
+            "full" => "charged",
+            "discharging" => "discharging",
+            _ => "unknown",
+        };
+        return Some(SystemBattery {
+            percent,
+            state: state.to_string(),
+        });
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_battery_info() -> Option<SystemBattery> {
+    None
+}
+
 #[tauri::command]
 pub fn bootstrap(state: State<Service>) -> Bootstrap {
     Bootstrap {
@@ -73,6 +119,11 @@ pub fn art_games(app: AppHandle, id: String, query: String) {
 #[tauri::command]
 pub fn art_assets(app: AppHandle, id: String, sgdb_id: u32) {
     service::art_assets(app, id, sgdb_id);
+}
+
+#[tauri::command]
+pub fn art_backgrounds(app: AppHandle, id: String) {
+    service::art_backgrounds(app, id);
 }
 
 #[tauri::command]
