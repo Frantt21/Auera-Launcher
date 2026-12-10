@@ -64,12 +64,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
+            commands::system_battery,
             commands::scan,
             commands::fetch_art,
             commands::fetch_tiers,
             commands::game_screenshots,
             commands::art_games,
             commands::art_assets,
+            commands::art_backgrounds,
             commands::art_apply,
             commands::art_file,
             commands::compute_size,

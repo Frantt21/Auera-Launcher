@@ -1,5 +1,5 @@
 <script>
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
@@ -15,6 +15,9 @@
   export let onSettings = () => {};
   export let console = false;
   export let onConsole = () => {};
+  export let consoleTab = "library";
+  export let onConsoleTab = () => {};
+  export let systemBattery = null;
   export let gamepadInfo = null;
   export let folders = [];
   export let activeFolder = null;
@@ -41,6 +44,30 @@
         .filter(Boolean)
         .join(" · ")
     : "";
+
+  let now = new Date();
+  onMount(() => {
+    const timer = setInterval(() => (now = new Date()), 15_000);
+    return () => clearInterval(timer);
+  });
+  $: clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  $: systemPercent = typeof systemBattery?.percent === "number"
+    ? Math.max(0, Math.min(100, Math.round(systemBattery.percent)))
+    : null;
+  $: systemState = systemBattery?.state ?? null;
+  $: gamepadLow = batteryPercent !== null && batteryPercent <= 20 && battery?.state !== "charging";
+  $: gamepadCharging = battery?.state === "charging";
+  $: systemLow = systemPercent !== null && systemPercent <= 20 && systemState === "discharging";
+  $: systemCharging = systemState === "charging";
+  $: systemIcon = systemState === "charging"
+    ? "battery-charging"
+    : systemPercent === null
+      ? "battery"
+      : systemPercent <= 20
+        ? "battery-low"
+        : systemPercent <= 60
+          ? "battery-medium"
+          : "battery-full";
 
   $: sorts = [
     { value: "recent", label: $t("titlebar.sortRecent") },
@@ -150,20 +177,78 @@
   }
 </script>
 
-<div class="titlebar" class:with-gamepad={gamepadInfo?.name} data-tauri-drag-region="deep" use:noMaximize>
+<div class="titlebar" class:with-gamepad={gamepadInfo?.name} class:console-mode={console} data-tauri-drag-region="deep" use:noMaximize>
 
-  <div class="title-actions">
-    {#if console && back}
-      <button
-        class="title-back"
-        data-tauri-drag-region="false"
-        onclick={onBack}
-        aria-label={$t("titlebar.back")}
-      >
-        <Icon name="back" size={15} />
-      </button>
-    {/if}
+  {#if console}
+    <div class="console-topbar">
+      <div class="console-tabs">
+        <button
+          class="console-tab"
+          class:active={!settings && consoleTab !== "favorites"}
+          data-tauri-drag-region="false"
+          onclick={() => onConsoleTab("library")}
+        >
+          <span>{$t("titlebar.libraryTab")}</span>
+          <span class="console-tab-bold" aria-hidden="true">{$t("titlebar.libraryTab")}</span>
+        </button>
+        <button
+          class="console-tab"
+          class:active={!settings && consoleTab === "favorites"}
+          data-tauri-drag-region="false"
+          onclick={() => onConsoleTab("favorites")}
+        >
+          <span>{$t("titlebar.favoritesTab")}</span>
+          <span class="console-tab-bold" aria-hidden="true">{$t("titlebar.favoritesTab")}</span>
+        </button>
+        <button
+          class="console-tab"
+          class:active={settings}
+          data-tauri-drag-region="false"
+          onclick={() => onConsoleTab("settings")}
+        >
+          <span>{$t("titlebar.settingsTab")}</span>
+          <span class="console-tab-bold" aria-hidden="true">{$t("titlebar.settingsTab")}</span>
+        </button>
+      </div>
 
+      <div class="console-status">
+        <button
+          class="console-exit"
+          data-tauri-drag-region="false"
+          onclick={onConsole}
+          aria-label={$t("titlebar.consoleOn")}
+        >
+          <Icon name="tv" size={18} />
+        </button>
+        <div
+          class="console-status-item"
+          class:low={gamepadLow}
+          class:charging={gamepadCharging}
+          title={gamepadTitle || $t("gamepad.batteryUnknown")}
+        >
+          <Icon name="gamepad" size={15} />
+          <span>{batteryText || "—"}</span>
+          {#if battery?.state === "charging"}
+            <span class="title-charging"><Icon name="zap" size={10} /></span>
+          {/if}
+        </div>
+        <div
+          class="console-status-item"
+          class:low={systemLow}
+          class:charging={systemCharging}
+          title={$t("titlebar.systemBattery")}
+        >
+          <Icon name={systemIcon} size={15} />
+          <span>{systemPercent !== null ? `${systemPercent}%` : "AC"}</span>
+          {#if systemState === "charging"}
+            <Icon name="zap" size={10} />
+          {/if}
+        </div>
+        <div class="console-clock">{clock}</div>
+      </div>
+    </div>
+  {:else}
+    <div class="title-actions">
     {#if !back && !settings}
       <div class="title-search" class:open data-tauri-drag-region="false">
         <input
@@ -212,12 +297,11 @@
 
     <button
       class="title-console"
-      class:active={console}
       data-tauri-drag-region="false"
       onclick={onConsole}
-      aria-label={console ? $t("titlebar.consoleOn") : $t("titlebar.console")}
+      aria-label={$t("titlebar.console")}
     >
-      <Icon name="max" size={15} />
+      <Icon name="tv" size={15} />
     </button>
 
     <button
@@ -235,5 +319,6 @@
       <span class="cluster-divider"></span>
       <button class="danger" aria-label={$t("titlebar.close")} onclick={close}><Icon name="close" size={12} /></button>
     </div>
-  </div>
+    </div>
+  {/if}
 </div>

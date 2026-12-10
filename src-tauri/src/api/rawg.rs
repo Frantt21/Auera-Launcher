@@ -94,6 +94,51 @@ pub fn invalidate_background(game_id: &str) {
     let _ = std::fs::remove_dir_all(background_dir(game_id));
 }
 
+/// Fondos disponibles para el selector: `background_image`,
+/// `background_image_additional` y capturas grandes.
+pub fn background_assets(title: &str, known: Option<u32>) -> Vec<String> {
+    let key = crate::config::rawg_key();
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let Some(http) = client() else {
+        return Vec::new();
+    };
+    let Some((_id, urls)) = resolve_background(&http, key, title, known) else {
+        return Vec::new();
+    };
+    urls
+}
+
+/// Descarga una URL de fondo y la guarda como arte manual del juego.
+pub fn download_background_to(
+    url: &str,
+    target: &Path,
+) -> bool {
+    let Some(http) = client() else {
+        return false;
+    };
+    let Some(image) = fetch_background(&http, url) else {
+        return false;
+    };
+    let Some(folder) = target.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(folder).is_err() {
+        return false;
+    }
+    let temp = folder.join(".rawg-background.tmp");
+    if std::fs::write(&temp, &image.bytes).is_err() {
+        return false;
+    }
+    if std::fs::rename(&temp, target).is_ok() {
+        true
+    } else {
+        let _ = std::fs::remove_file(&temp);
+        false
+    }
+}
+
 /// Tanda de capturas: `done` marca la última y `rawg_id` el juego de RAWG usado.
 pub struct Batch {
     pub shots: Vec<PathBuf>,
