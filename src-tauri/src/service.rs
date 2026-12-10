@@ -114,22 +114,89 @@ impl Service {
     /// Cierra el juego en curso matando su grupo de procesos. El hilo que
     /// espera al proceso se encarga de limpiar el estado y sumar el tiempo.
     pub fn stop_game(&self) -> Result<(), String> {
-        let pid = self
-            .running
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|running| running.pid)
-            .ok_or("El juego todavía se está iniciando")?;
+        let (pid, id) = {
+            let running = self.running.lock().unwrap();
+            let running = running.as_ref().ok_or("No hay ningún juego en ejecución")?;
+            (running.pid.ok_or("El juego todavía se está iniciando")?, running.id.clone())
+        };
 
         #[cfg(unix)]
         {
-            let status = std::process::Command::new("kill")
-                .args(["-KILL", "--", &format!("-{pid}")])
-                .status()
-                .map_err(|e| format!("No se pudo cerrar el juego: {e}"))?;
-            if !status.success() {
-                return Err("No se pudo cerrar el juego".into());
+            fn descendants(root: u32) -> Vec<u32> {
+                let mut out = Vec::new();
+                let mut stack = vec![root];
+                while let Some(pid) = stack.pop() {
+                    let Ok(entries) = std::fs::read_dir("/proc") else { continue };
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let Some(child) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+                        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+                        // pid (comm) state ppid ...
+                        let Some(close) = stat.rfind(')') else { continue };
+                        let rest = &stat[close + 2..];
+                        let mut parts = rest.split_whitespace();
+                        let _state = parts.next();
+                        let Some(ppid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else { continue };
+                        if ppid == pid && !out.contains(&child) {
+                            out.push(child);
+                            stack.push(child);
+                        }
+                    }
+                }
+                out
+            }
+
+            fn signal_pids(pids: &[u32], signal: &str) {
+                for pid in pids {
+                    let _ = std::process::Command::new("kill").args([signal, &pid.to_string()]).status();
+                }
+            }
+
+            let pg = format!("-{pid}");
+            let pid_s = pid.to_string();
+            let mut pids = descendants(pid);
+            pids.push(pid);
+            // Algunos wrappers salen antes que el juego real; se mata el grupo,
+            // el árbol de procesos y también el PID por si no quedó como líder.
+            let _ = std::process::Command::new("kill").args(["-TERM", "--", &pg]).status();
+            let _ = std::process::Command::new("kill").args(["-TERM", &pid_s]).status();
+            signal_pids(&pids, "-TERM");
+            // Para Proton/Wine cerramos también el servidor del prefijo.
+            let game = self.library.lock().unwrap().get(&id).cloned();
+            let mut wine_prefix = None;
+            let mut wine_server = std::path::PathBuf::from("wineserver");
+            if let Some(game) = game.as_ref() {
+                if game.needs_wine() {
+                    if let Some(prefix) = game.prefix.as_ref() {
+                        let prefix = prefix::expand(&prefix.to_string_lossy());
+                        let compat = prefix::compat_dir(&prefix);
+                        wine_server = game.proton.as_deref().and_then(|name| {
+                            self.protons.iter().find(|p| p.name == name).map(|p| {
+                                let bin = p.dir.join("files").join("bin").join("wineserver");
+                                if bin.is_file() { bin } else { std::path::PathBuf::from("wineserver") }
+                            })
+                        }).unwrap_or_else(|| std::path::PathBuf::from("wineserver"));
+                        let _ = std::process::Command::new(&wine_server)
+                            .arg("-k")
+                            .env("WINEPREFIX", &prefix)
+                            .env("STEAM_COMPAT_DATA_PATH", &compat)
+                            .status();
+                        wine_prefix = Some((prefix, compat));
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let mut pids = descendants(pid);
+            pids.push(pid);
+            let _ = std::process::Command::new("kill").args(["-KILL", "--", &pg]).status();
+            let _ = std::process::Command::new("kill").args(["-KILL", &pid_s]).status();
+            signal_pids(&pids, "-KILL");
+            if let Some((prefix, compat)) = wine_prefix {
+                let _ = std::process::Command::new(&wine_server)
+                    .arg("-k")
+                    .env("WINEPREFIX", &prefix)
+                    .env("STEAM_COMPAT_DATA_PATH", &compat)
+                    .status();
             }
             return Ok(());
         }
@@ -268,6 +335,10 @@ impl Service {
 
     pub fn backdrop_for(&self, id: &str) -> Option<String> {
         let game = self.library.lock().unwrap().get(id).cloned()?;
+        if let Some(source) = game.art.background.clone().filter(|p| p.is_file()) {
+            let path = backdrop::generate(&game.id, &source)?;
+            return Some(crate::media::url(&path, 0));
+        }
         if let Some(rawg) = api::rawg::background(&game.id, &game.title, game.rawg_id) {
             if let Some(rawg_id) = rawg.rawg_id.filter(|rawg_id| game.rawg_id != Some(*rawg_id)) {
                 let mut lib = self.library.lock().unwrap();
@@ -404,25 +475,82 @@ impl Service {
         }
         self.emit_running();
 
+        let wine_prefix = if cfg!(unix) && game.needs_wine() {
+            game.prefix.clone().map(|p| prefix::expand(&p.to_string_lossy()))
+        } else {
+            None
+        };
+        let wine_server = if cfg!(unix) && game.needs_wine() {
+            game.proton.as_deref().and_then(|name| {
+                self.protons.iter().find(|p| p.name == name).map(|p| {
+                    let bin = p.dir.join("files").join("bin").join("wineserver");
+                    if bin.is_file() { bin } else { std::path::PathBuf::from("wineserver") }
+                })
+            })
+        } else {
+            None
+        };
+
         self.log(format!("Lanzando {}", game.title));
         let app = self.app.clone();
         let id_owned = id.to_string();
         let started = Instant::now();
         std::thread::spawn(move || {
             let _ = child.wait();
+            // Algunos wrappers (Proton) salen antes que el juego real. Si el
+            // prefijo sigue teniendo un wineserver vivo, esperamos a que cierre.
+            if let Some(prefix) = wine_prefix.as_ref() {
+                let server = wine_server.clone().unwrap_or_else(|| std::path::PathBuf::from("wineserver"));
+                let compat = prefix::compat_dir(prefix);
+                loop {
+                    let still_running = {
+                        let service = app.state::<Service>();
+                        let running = service.running.lock().unwrap();
+                        running.as_ref().map(|r| r.id.as_str()) == Some(id_owned.as_str())
+                    };
+                    if !still_running {
+                        break;
+                    }
+                    let status = std::process::Command::new(&server)
+                        .arg("-w")
+                        .env("WINEPREFIX", prefix)
+                        .env("STEAM_COMPAT_DATA_PATH", &compat)
+                        .status();
+                    match status {
+                        Ok(s) if s.success() => break,
+                        Ok(_) => {
+                            // Sin servidor activo o wineserver no disponible: no colgar.
+                            let has_server = std::process::Command::new("pgrep")
+                                .args(["-af", &format!("wineserver.*{}", prefix.display())])
+                                .output()
+                                .map(|o| o.status.success())
+                                .unwrap_or(false);
+                            if !has_server { break; }
+                        }
+                        Err(_) => break,
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
             let minutes = (started.elapsed().as_secs() / 60).max(1) as u64;
             let service = app.state::<Service>();
-            {
-                let mut lib = service.library.lock().unwrap();
-                if let Some(g) = lib.get_mut(&id_owned) {
-                    g.playtime_min += minutes;
-                    g.last_played = Some(unix_now());
+            let should_finish = {
+                let running = service.running.lock().unwrap();
+                running.as_ref().map(|r| r.id.as_str()) == Some(id_owned.as_str())
+            };
+            if should_finish {
+                {
+                    let mut lib = service.library.lock().unwrap();
+                    if let Some(g) = lib.get_mut(&id_owned) {
+                        g.playtime_min += minutes;
+                        g.last_played = Some(unix_now());
+                    }
+                    lib.save();
                 }
-                lib.save();
+                service.clear_running();
+                service.log(format!("Sesión finalizada (+{minutes} min)"));
+                service.emit_library();
             }
-            service.clear_running();
-            service.log(format!("Sesión finalizada (+{minutes} min)"));
-            service.emit_library();
         });
         Ok(())
     }
@@ -669,6 +797,12 @@ pub struct ArtAssets {
     pub assets: Vec<api::steamgrid::Asset>,
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct BackgroundAssets {
+    pub id: String,
+    pub assets: Vec<api::steamgrid::Asset>,
+}
+
 fn steamgrid_key(service: &Service) -> Option<String> {
     let key = service.cfg().steamgrid_key.trim().to_string();
     if key.is_empty() {
@@ -775,6 +909,27 @@ pub fn art_assets(app: AppHandle, id: String, sgdb_id: u32) {
     });
 }
 
+/// Fondos de RAWG para el selector de arte. Se piden aparte de SteamGridDB
+/// porque no dependen de su clave y así el resto de huecos carga igual.
+pub fn art_backgrounds(app: AppHandle, id: String) {
+    let service = app.state::<Service>();
+    let Some(game) = service.games().into_iter().find(|game| game.id == id) else { return };
+    std::thread::spawn(move || {
+        let assets = api::rawg::background_assets(&game.title, game.rawg_id)
+            .into_iter()
+            .map(|url| api::steamgrid::Asset {
+                slot: api::steamgrid::Slot::Background,
+                source: "RAWG",
+                thumb: url.clone(),
+                url,
+                width: 0,
+                height: 0,
+            })
+            .collect();
+        let _ = app.emit("art-backgrounds", BackgroundAssets { id, assets });
+    });
+}
+
 /// Imagen elegida del disco: se copia al arte del juego para que no dependa de
 /// la ruta original y se comprueba que de verdad sea una imagen.
 pub fn art_file(app: AppHandle, id: String, slot: String, chosen: String) {
@@ -805,10 +960,22 @@ pub fn art_file(app: AppHandle, id: String, slot: String, chosen: String) {
 pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
     let Some(slot) = api::steamgrid::Slot::from_key(&slot) else { return };
     let service = app.state::<Service>();
+    let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::asset_file(slot, &url));
+    if slot == api::steamgrid::Slot::Background {
+        std::thread::spawn(move || {
+            if !api::rawg::download_background_to(&url, &target) {
+                app.state::<Service>().toast("No se pudo descargar el fondo".into());
+                return;
+            }
+            let service = app.state::<Service>();
+            set_art(&service, &id, slot, &target);
+            service.toast("Fondo actualizado".into());
+        });
+        return;
+    }
     let Some(key) = steamgrid_key(&service) else { return };
     std::thread::spawn(move || {
         let Some(client) = api::steamgrid::Client::new(&key) else { return };
-        let target = api::steamgrid::cache_dir(&id).join(api::steamgrid::asset_file(slot, &url));
         if client.download(&url, &target).is_none() {
             app.state::<Service>().toast("No se pudo descargar la imagen".into());
             return;

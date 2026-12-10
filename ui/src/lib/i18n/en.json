@@ -31,6 +31,10 @@
     "settings": "Settings",
     "console": "Console mode",
     "consoleOn": "Exit console mode",
+    "libraryTab": "Library",
+    "favoritesTab": "Favorites",
+    "settingsTab": "Settings",
+    "systemBattery": "Computer battery",
     "minimize": "Minimize",
     "close": "Close",
     "searchPlaceholder": "Search...",
@@ -99,8 +103,8 @@
     "searchArt": "Search art",
     "searchArtHint": "Steam and SteamGridDB results by type.",
     "searchArtButton": "Search art…",
-    "background": "Background",
-    "backgroundHint": "Move and zoom the game's background image.",
+    "background": "Framing",
+    "backgroundHint": "Adjust the game background's zoom and position.",
     "adjustBackground": "Adjust background…",
     "artTitle": "Art for «{name}»",
     "loading": "Loading…",
@@ -117,7 +121,9 @@
       "logo": "Logo",
       "logoHint": "Transparent title",
       "icon": "Icon",
-      "iconHint": "Square"
+      "iconHint": "Square",
+      "background": "Background",
+      "backgroundHint": "RAWG background image"
     },
     "previousShot": "Previous screenshot",
     "nextShot": "Next screenshot",
@@ -262,5 +268,13 @@
     "deleteTitle": "Delete folder",
     "deleteBody": "«{name}» will be removed. Its games stay in the library.",
     "empty": "«{name}» has no games yet"
+  },
+  "keyboard": {
+    "title": "Virtual keyboard",
+    "empty": "Type…",
+    "space": "Space",
+    "backspace": "Backspace",
+    "clear": "Clear",
+    "open": "Open keyboard"
   }
 }
