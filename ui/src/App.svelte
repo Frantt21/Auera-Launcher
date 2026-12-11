@@ -1169,9 +1169,9 @@
       </div>
     {:else if view === "library"}
       <div
-        class="screen"
+        class="screen library-screen"
         in:fly={{ y: 14, duration: 280, delay: 20 }}
-        out:fly={{ y: -10, duration: 160 }}
+        out:fade={{ duration: 140 }}
       >
         <Library
           games={displayedGames}
@@ -1212,7 +1212,7 @@
       </div>
     {:else if view === "detail" && selectedGame}
       {#key selectedGame.id}
-        <div class="screen" in:fade={{ duration: 200 }} out:fade={{ duration: 140 }}>
+        <div class="screen detail-screen" in:fade={{ duration: 200 }} out:fade={{ duration: 140 }}>
           <Detail
             game={selectedGame}
             {mediaBase}
