@@ -58,7 +58,10 @@ pub struct Service {
     pub scanning: AtomicBool,
     pub prefix_scanning: AtomicBool,
     pub art_fetching: AtomicBool,
+    pub art_pending: AtomicBool,
     pub tier_fetching: AtomicBool,
+    pub asset_queue: Mutex<Vec<String>>,
+    pub asset_worker: AtomicBool,
     pub running: Mutex<Option<RunningGame>>,
 }
 
@@ -93,7 +96,10 @@ impl Service {
             scanning: AtomicBool::new(false),
             prefix_scanning: AtomicBool::new(false),
             art_fetching: AtomicBool::new(false),
+            art_pending: AtomicBool::new(false),
             tier_fetching: AtomicBool::new(false),
+            asset_queue: Mutex::new(Vec::new()),
+            asset_worker: AtomicBool::new(false),
             running: Mutex::new(None),
         }
     }
@@ -559,9 +565,102 @@ impl Service {
 // --- funciones libres que lanzan trabajo en segundo plano ---
 
 pub fn start_background(app: AppHandle) {
+    start_asset_warmup(app.clone(), None);
     start_prefix_scan(app.clone());
     start_missing_tiers(app.clone());
     start_gamepad(app);
+}
+
+/// Prepara arte, capturas y fondos de los juegos en segundo plano. Se usa al
+/// arrancar, tras un escaneo y al añadir un juego, para que la ficha no tenga
+/// que ser la primera en pedir los assets.
+pub fn start_asset_warmup(app: AppHandle, only: Option<String>) {
+    start_art(app.clone(), only.clone());
+    queue_rawg_assets(app, only);
+}
+
+fn queue_rawg_assets(app: AppHandle, only: Option<String>) {
+    if crate::config::rawg_key().is_empty() {
+        return;
+    }
+    let service = app.state::<Service>();
+    let ids: Vec<String> = match only {
+        Some(id) => vec![id],
+        None => service.games().into_iter().map(|game| game.id).collect(),
+    };
+    {
+        let mut queue = service.asset_queue.lock().unwrap();
+        for id in ids {
+            if !id.is_empty() && !queue.contains(&id) {
+                queue.push(id);
+            }
+        }
+    }
+    spawn_asset_worker(app);
+}
+
+fn spawn_asset_worker(app: AppHandle) {
+    let service = app.state::<Service>();
+    if service.asset_worker.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        let next = app
+            .state::<Service>()
+            .asset_queue
+            .lock()
+            .unwrap()
+            .pop();
+        if let Some(id) = next {
+            warm_assets_for_game(&app, &id);
+            continue;
+        }
+        // Marcar libre y volver a mirar la cola evita perder un alta que llegue
+        // justo mientras el trabajador se está deteniendo.
+        let service = app.state::<Service>();
+        service.asset_worker.store(false, Ordering::SeqCst);
+        if service.asset_queue.lock().unwrap().is_empty() {
+            break;
+        }
+        if service.asset_worker.swap(true, Ordering::SeqCst) {
+            break;
+        }
+    });
+}
+
+fn warm_assets_for_game(app: &AppHandle, id: &str) {
+    let service = app.state::<Service>();
+    let Some(game) = service.games().into_iter().find(|game| game.id == id) else {
+        return;
+    };
+    let mut saved = game.rawg_id;
+    api::rawg::screenshots(&game.id, &game.title, game.rawg_id, |batch| {
+        if let Some(rawg_id) = batch.rawg_id.filter(|rawg_id| saved != Some(*rawg_id)) {
+            store_rawg_id(app, &game.id, rawg_id);
+            saved = Some(rawg_id);
+        }
+        let _ = app.emit(
+            "game-shots",
+            Shots {
+                id: game.id.clone(),
+                shots: batch.shots,
+                done: batch.done,
+            },
+        );
+    });
+    // El fondo usa el `rawg_id` recién resuelto y deja el JPEG listo para el hover.
+    let _ = service.backdrop_for(id);
+}
+
+fn store_rawg_id(app: &AppHandle, game_id: &str, rawg_id: u32) {
+    let service = app.state::<Service>();
+    let mut lib = service.library.lock().unwrap();
+    if let Some(stored) = lib.get_mut(game_id) {
+        if stored.rawg_id != Some(rawg_id) {
+            stored.rawg_id = Some(rawg_id);
+            lib.save();
+        }
+    }
 }
 
 pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
@@ -581,7 +680,7 @@ pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
     service.scanning.store(false, Ordering::SeqCst);
     service.emit_library();
     service.emit_busy();
-    start_art(app.clone(), None);
+    start_asset_warmup(app.clone(), None);
     start_tiers(app.clone());
     start_prefix_scan(app.clone());
     Ok(service.games())
@@ -590,6 +689,9 @@ pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
 pub fn start_art(app: AppHandle, only: Option<String>) {
     let service = app.state::<Service>();
     if service.art_fetching.swap(true, Ordering::SeqCst) {
+        // Un alta o un escaneo puede llegar mientras la tanda anterior sigue
+        // viva; al terminar se vuelve a mirar la biblioteca en vez de perderlo.
+        service.art_pending.store(true, Ordering::SeqCst);
         return;
     }
     service.emit_busy();
@@ -599,8 +701,7 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
         if !cfg.steamgrid_enabled {
             let service = app2.state::<Service>();
             service.log("SteamGridDB desactivado".into());
-            service.art_fetching.store(false, Ordering::SeqCst);
-            service.emit_busy();
+            finish_art(&app2);
             return;
         }
         let client = if cfg.steamgrid_key.trim().is_empty() {
@@ -611,8 +712,7 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
         let Some(client) = client else {
             let service = app2.state::<Service>();
             service.log("SteamGridDB no configurado".into());
-            service.art_fetching.store(false, Ordering::SeqCst);
-            service.emit_busy();
+            finish_art(&app2);
             return;
         };
         let service = app2.state::<Service>();
@@ -624,9 +724,7 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
             all.into_iter().filter(|g| g.art.needs_download()).collect()
         };
         if games.is_empty() {
-            let service = app2.state::<Service>();
-            service.art_fetching.store(false, Ordering::SeqCst);
-            service.emit_busy();
+            finish_art(&app2);
             return;
         }
         for game in games {
@@ -648,10 +746,18 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
             let _ = app2.emit("art-updated", &game.id);
         }
         let service = app2.state::<Service>();
-        service.art_fetching.store(false, Ordering::SeqCst);
-        service.emit_busy();
         service.log("Arte sincronizado".into());
+        finish_art(&app2);
     });
+}
+
+fn finish_art(app: &AppHandle) {
+    let service = app.state::<Service>();
+    service.art_fetching.store(false, Ordering::SeqCst);
+    service.emit_busy();
+    if service.art_pending.swap(false, Ordering::SeqCst) {
+        start_art(app.clone(), None);
+    }
 }
 
 pub fn start_tiers(app: AppHandle) {
@@ -832,12 +938,7 @@ pub fn game_screenshots(app: AppHandle, id: String) {
         api::rawg::screenshots(&game.id, &game.title, known, |batch| {
             // El id resuelto se guarda para no repetir la búsqueda por título.
             if let Some(rawg_id) = batch.rawg_id.filter(|id| saved != Some(*id)) {
-                let service = app.state::<Service>();
-                let mut lib = service.library.lock().unwrap();
-                if let Some(stored) = lib.get_mut(&game.id) {
-                    stored.rawg_id = Some(rawg_id);
-                }
-                lib.save();
+                store_rawg_id(&app, &game.id, rawg_id);
                 saved = Some(rawg_id);
             }
             let _ = app.emit(
@@ -1144,7 +1245,7 @@ pub fn add_manual_game(
     service.emit_library();
     service.log(format!("Juego añadido manualmente: {}", game.title));
     compute_size(app.clone(), game.id.clone());
-    start_art(app.clone(), Some(game.id.clone()));
+    start_asset_warmup(app.clone(), Some(game.id.clone()));
     if cfg!(target_os = "linux") && service.cfg().protondb_enabled {
         let app2 = app.clone();
         let game_for_tier = game.clone();
