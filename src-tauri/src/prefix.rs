@@ -109,22 +109,17 @@ pub fn default_prefix(game: &Game, root: Option<&Path>) -> PathBuf {
 /// app id, título o nombre del ejecutable. Sirve para recuperar prefijos que ya
 /// existen pero no están asociados en la biblioteca.
 pub fn detect_in_root(game: &Game, root: &Path) -> Option<(PathBuf, Option<String>)> {
-    if !game.needs_wine() {
-        return None;
-    }
     let root = expand(&root.to_string_lossy());
     let mut wanted = vec![slug(&game.id)];
     if let Some(app_id) = game.app_id {
         wanted.push(app_id.to_string());
     }
     wanted.push(game.title.clone());
-    if let Some(stem) = game
-        .executable
-        .as_ref()
-        .and_then(|path| path.file_stem())
-        .and_then(|stem| stem.to_str())
-    {
-        wanted.push(stem.to_string());
+    if let Some(executable) = game.executable.as_ref() {
+        if let Some(stem) = executable.file_stem().and_then(|stem| stem.to_str()) {
+            wanted.push(stem.to_string());
+        }
+        wanted.push(executable.to_string_lossy().to_string());
     }
     let wanted: Vec<String> = wanted
         .into_iter()
@@ -134,6 +129,14 @@ pub fn detect_in_root(game: &Game, root: &Path) -> Option<(PathBuf, Option<Strin
     if wanted.is_empty() {
         return None;
     }
+    // Los prefijos antiguos pueden llevar el id serializado dentro del nombre
+    // (`manual_<ruta>_exe`), así que también se acepta una coincidencia parcial
+    // cuando el fragmento es suficientemente específico.
+    let partial: Vec<&str> = wanted
+        .iter()
+        .map(String::as_str)
+        .filter(|name| name.len() >= 10)
+        .collect();
 
     let direct = root.join(slug(&game.id));
     if let Some(prefix) = normalize(&direct) {
@@ -154,7 +157,7 @@ pub fn detect_in_root(game: &Game, root: &Path) -> Option<(PathBuf, Option<Strin
                 .file_name()
                 .map(|name| crate::scan::normalize(&name.to_string_lossy()))
                 .unwrap_or_default();
-            if wanted.contains(&name) {
+            if wanted.contains(&name) || partial.iter().any(|token| name.contains(token)) {
                 if let Some(prefix) = normalize(&path) {
                     return Some((prefix.clone(), proton_label(&compat_dir(&prefix))));
                 }
@@ -172,7 +175,9 @@ pub fn detect_for_with_root(
     game: &Game,
     root: Option<&Path>,
 ) -> Option<(PathBuf, Option<String>)> {
-    detect_for(game).or_else(|| root.and_then(|root| detect_in_root(game, root)))
+    let fallback = config::data_dir().join("prefixes");
+    let root = root.unwrap_or(&fallback);
+    detect_for(game).or_else(|| detect_in_root(game, root))
 }
 
 /// Nombre de Proton instalado que corresponde a una etiqueta como `11.0-100`
@@ -630,7 +635,8 @@ pub fn proton_label(compat: &Path) -> Option<String> {
     None
 }
 
-/// Busca el prefijo de un juego ya existente; los nativos no usan Wine.
+/// Busca el prefijo de un juego ya existente. Un juego marcado como Linux no
+/// tiene por qué ser nativo: Steam/Heroic/Hydra pueden haberle creado uno.
 /// Primero por el id del lanzador, luego comparando la instalación con sus
 /// bases (Hydra, Steam, Lutris) y al final por prefijos junto al juego.
 pub fn detect_for(game: &Game) -> Option<(PathBuf, Option<String>)> {
@@ -641,10 +647,6 @@ pub fn detect_for(game: &Game) -> Option<(PathBuf, Option<String>)> {
             .clone()
             .or_else(|| proton_label(&compat_dir(prefix)));
         return Some((prefix.clone(), proton));
-    }
-    // Un `.exe` usa Wine aunque la plataforma se haya fijado a mano.
-    if !game.needs_wine() {
-        return None;
     }
 
     if let Some(found) = by_launcher_id(game) {
@@ -892,7 +894,32 @@ mod tests {
             crate::model::Source::Manual,
             std::path::PathBuf::from("/tmp"),
         );
-        game.platform = crate::model::Platform::Windows;
+        game.platform = crate::model::Platform::Linux;
+        let found = super::detect_in_root(&game, &base).map(|(path, _)| path);
+        assert_eq!(found, Some(prefix));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn encuentra_prefijos_antiguos_por_la_ruta_del_ejecutable() {
+        let base = std::env::temp_dir().join(format!("auera-prefix-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let executable = std::path::PathBuf::from("/tmp/juegos/Stardew Valley/Stardew Valley.exe");
+        let folder = base.join(format!(
+            "manual_{}",
+            crate::scan::normalize(&executable.to_string_lossy())
+        ));
+        let prefix = folder.join("pfx");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::write(prefix.join("system.reg"), "").unwrap();
+        let mut game = crate::model::Game::new(
+            "steam:413150".into(),
+            "Stardew Valley".into(),
+            crate::model::Source::Steam,
+            std::path::PathBuf::from("/tmp"),
+        );
+        game.platform = crate::model::Platform::Linux;
+        game.executable = Some(executable);
         let found = super::detect_in_root(&game, &base).map(|(path, _)| path);
         assert_eq!(found, Some(prefix));
         let _ = std::fs::remove_dir_all(&base);
