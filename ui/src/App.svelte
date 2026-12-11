@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -1024,7 +1024,12 @@
 
   async function enterConsole() {
     consoleBlackout = true;
+    consoleSplash = false;
+    clearTimeout(consoleSplashTimer);
+    consoleSplashTimer = 0;
+
     // Deja pintar el negro antes de tocar el modo ventana/fullscreen.
+    await tick();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
     view = "library";
@@ -1037,7 +1042,9 @@
       await applyCfg({ ...cfg, console_mode: true });
       await applyConsoleMode(true);
     } finally {
+      // El splash ya es opaco de fondo: se puede retirar el negro debajo.
       consoleSplash = true;
+      await tick();
       clearTimeout(consoleSplashTimer);
       consoleSplashTimer = setTimeout(() => {
         consoleSplash = false;
@@ -1393,7 +1400,7 @@
     <div class="console-blackout"></div>
   {/if}
   {#if consoleSplash}
-    <div class="console-splash" transition:fade={{ duration: 280 }}>
+    <div class="console-splash">
       <img src={appIcon} alt="" />
     </div>
   {/if}

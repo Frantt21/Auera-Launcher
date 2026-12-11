@@ -15,6 +15,8 @@
 
   const LOGO_WIDTH = 480;
   const SHOT_WIDTH = 640;
+  const GALLERY_WIDTH = 1600;
+  const SHOT_DELAY = 220;
   const TIERS = {
     platinum: "Platinum",
     gold: "Gold",
@@ -28,9 +30,15 @@
   let shots = [];
   let shotIndex = 0;
   let shotsId = null;
+  let shotsTimer = 0;
+  let shotPath = null;
+  let shotSrc = null;
+  let shotWarm = 0;
   let stopping = false;
   let galleryOpen = false;
   let galleryIndex = 0;
+  let gallerySrc = null;
+  let galleryWarm = 0;
 
   // Las capturas llegan por tandas; se ignoran las del juego anterior.
   onMount(() => {
@@ -41,8 +49,6 @@
       if (shotIndex >= shots.length) shotIndex = Math.max(0, shots.length - 1);
     }).then((stop) => {
       off = stop;
-      // El primer evento pudo salir antes de registrar el listener.
-      if (game) loadShots(game.id, true);
     });
     const onKey = (event) => {
       if (!galleryOpen) return;
@@ -53,13 +59,19 @@
     window.addEventListener("keydown", onKey);
     return () => {
       off?.();
+      clearTimeout(shotsTimer);
       window.removeEventListener("keydown", onKey);
     };
   });
 
-  $: if (game) loadShots(game.id);
+  $: if (game) scheduleShots(game.id);
   $: if (game?.art?.logo !== logoPath) loadLogo(game?.art?.logo);
-  $: shotSrc = shots[shotIndex] ? mediaUrl(mediaBase, shots[shotIndex], SHOT_WIDTH) : null;
+  $: shotPath = shots[shotIndex] ?? null;
+  $: if (shotPath) {
+    warmShot(shotPath, mediaBase);
+  } else {
+    clearShot();
+  }
   $: playtime =
     game.playtime_min === 0
       ? "—"
@@ -76,12 +88,32 @@
   })();
   $: isRunning = running?.id === game.id;
 
-  function loadShots(id, force = false) {
-    if (!force && id === shotsId) return;
+  // Espera a que el foco se asiente antes de pedir capturas. Al navegar por la
+  // consola se tocaban muchos juegos seguidos y se acumulaban descargas.
+  function scheduleShots(id) {
+    if (!id || id === shotsId) return;
     shotsId = id;
     shots = [];
     shotIndex = 0;
-    invoke("game_screenshots", { id }).catch(() => {});
+    clearTimeout(shotsTimer);
+    shotsTimer = setTimeout(() => {
+      shotsTimer = 0;
+      invoke("game_screenshots", { id }).catch(() => {});
+    }, SHOT_DELAY);
+  }
+
+  function clearShot() {
+    shotWarm++;
+    shotSrc = null;
+  }
+
+  // La captura solo se muestra cuando su miniatura ya está en caché; así el
+  // protocolo no decodifica la imagen original en el hilo de la interfaz.
+  async function warmShot(path, base) {
+    const token = ++shotWarm;
+    await warmMedia(path, SHOT_WIDTH);
+    if (token !== shotWarm || path !== shotPath || base !== mediaBase) return;
+    shotSrc = mediaUrl(base, path, SHOT_WIDTH);
   }
 
   // El logo entra cuando su miniatura ya está en caché.
@@ -99,19 +131,32 @@
     shotIndex = (shotIndex + step + shots.length) % shots.length;
   }
 
+  async function showGallery(index) {
+    const path = shots[index];
+    const token = ++galleryWarm;
+    gallerySrc = null;
+    if (!path) return;
+    await warmMedia(path, GALLERY_WIDTH);
+    if (token !== galleryWarm || !galleryOpen || galleryIndex !== index) return;
+    gallerySrc = mediaUrl(mediaBase, path, GALLERY_WIDTH);
+  }
+
   function openGallery(index) {
     if (!shots[index]) return;
     galleryIndex = index;
     galleryOpen = true;
+    showGallery(index);
   }
 
   function closeGallery() {
     galleryOpen = false;
+    galleryWarm++;
   }
 
   function stepGallery(step) {
     if (shots.length < 2) return;
     galleryIndex = (galleryIndex + step + shots.length) % shots.length;
+    showGallery(galleryIndex);
   }
 
   async function stopGame() {
@@ -135,6 +180,7 @@
           class="console-logo"
           src={logoUrl}
           alt={game.title}
+          decoding="async"
           in:fade={{ duration: 450 }}
           out:fade={{ duration: 450 }}
         />
@@ -157,6 +203,7 @@
           <img
             src={shotSrc}
             alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
+            decoding="async"
             in:fade={{ duration: 450 }}
             out:fade={{ duration: 450 }}
           />
@@ -222,11 +269,14 @@
     <button class="gallery-backdrop" aria-label={$t("common.close")} onclick={closeGallery}></button>
     <div class="gallery-frame">
       <button class="gallery-close" aria-label={$t("common.close")} onclick={closeGallery}>
-        <img
-          class="gallery-image"
-          src={mediaUrl(mediaBase, shots[galleryIndex])}
-          alt={$t("detail.shotAlt", { values: { name: game.title, current: galleryIndex + 1, total: shots.length } })}
-        />
+        {#if gallerySrc}
+          <img
+            class="gallery-image"
+            src={gallerySrc}
+            alt={$t("detail.shotAlt", { values: { name: game.title, current: galleryIndex + 1, total: shots.length } })}
+            decoding="async"
+          />
+        {/if}
       </button>
       {#if shots.length > 1}
         <button class="gallery-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepGallery(-1)}>
@@ -241,7 +291,7 @@
               class="shots-dot"
               class:active={index === galleryIndex}
               aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
-              onclick={() => (galleryIndex = index)}
+              onclick={() => { galleryIndex = index; showGallery(index); }}
             ></button>
           {/each}
         </div>
