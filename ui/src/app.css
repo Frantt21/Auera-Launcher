@@ -53,6 +53,20 @@ button {
     border-radius: var(--radius);
 }
 
+/* Mantiene la capa de blur durante transiciones de fondo y navegación. */
+.glass,
+.dropdown-toggle,
+.window-cluster,
+.title-gamepad,
+.title-search input,
+.detail-info,
+.settings-nav::before,
+.settings-pane::before,
+.gamepad-hints,
+.console-panel {
+    will-change: backdrop-filter;
+}
+
 button.primary {
     background: var(--accent);
     color: #0b0b0f;
@@ -682,6 +696,11 @@ button.danger2 {
 }
 
 .screen {
+    position: absolute;
+    inset: 0;
+}
+
+.library-body {
     position: absolute;
     inset: 0;
 }
