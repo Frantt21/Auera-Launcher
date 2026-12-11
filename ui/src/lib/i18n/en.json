@@ -181,7 +181,7 @@
     "window": "Window",
     "windowHint": "Remembered size: {w} × {h} px.",
     "consoleMode": "Console mode (fullscreen)",
-    "consoleModeHint": "Couch-distance interface: larger cards, visible titles and a stronger controller focus. Exit with the titlebar button or F11.",
+    "consoleModeHint": "Couch-distance interface: larger cards, title on focus, screenshots on down and a stronger controller focus. Exit with the titlebar button or F11.",
     "animatedBackground": "Animated background",
     "enableAnimatedBackground": "Show an animated background behind the interface",
     "animatedBackgroundHint": "Disable it to reduce GPU usage. Effects pause while a game background is visible.",
