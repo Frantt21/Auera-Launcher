@@ -1049,7 +1049,7 @@ pub fn start_prefix_scan(app: AppHandle) {
         .games()
         .into_iter()
         .filter(|g| {
-            g.needs_wine()
+            g.may_use_prefix()
                 && (g.prefix.is_none() || g.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true))
         })
         .collect();
@@ -1616,7 +1616,7 @@ pub fn detect_prefix(app: AppHandle, id: String) {
             }
             service.emit_library();
             service.log("Prefijo detectado".into());
-        } else if game.needs_wine() {
+        } else if game.may_use_prefix() {
             app2.state::<Service>().toast("No se encontró prefijo".into());
         } else {
             app2.state::<Service>().toast("Juego nativo: no necesita prefijo".into());

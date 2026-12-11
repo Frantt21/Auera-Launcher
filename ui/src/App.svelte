@@ -113,6 +113,7 @@
   let consoleId = null;
   let consoleTab = "library";
   let consoleGalleryOpen = false;
+  let consoleGalleryGameId = null;
   let consoleOptions = null;
   let consoleOptionsOpen = false;
   let folderModal = null;
@@ -152,6 +153,9 @@
     navLog("console-game", consoleId ?? "");
   }
   $: if (!cfg?.console_mode || view !== "library") consoleGalleryOpen = false;
+  $: if (consoleGalleryOpen && consoleGame?.id !== consoleGalleryGameId) {
+    closeConsoleGallery(false);
+  }
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!consoleOptionsOpen && consoleOptions) {
     focusCard(consoleOptions.id);
@@ -691,6 +695,7 @@
   async function openConsoleGallery() {
     if (!consoleGame) return;
     navLog("console-gallery:open", consoleGame.id);
+    consoleGalleryGameId = consoleGame.id;
     consoleGalleryOpen = true;
     await tick();
     if (!consoleGalleryOpen) return;
@@ -715,10 +720,18 @@
   function closeConsoleGallery(refocus = false) {
     navLog("console-gallery:close", `refocus=${refocus}`);
     consoleGalleryOpen = false;
+    consoleGalleryGameId = null;
     if (!refocus) return;
     const card = [...document.querySelectorAll(".game-card")]
       .find((el) => el.dataset.gameId === consoleId) ?? consoleCards()[0];
     if (card) focusElement(card);
+  }
+
+  function closeConsoleGalleryOutside(event) {
+    if (!cfg?.console_mode || !consoleGalleryOpen) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(".console-gallery, .gallery")) return;
+    closeConsoleGallery(false);
   }
 
   // Navegación exclusiva por zonas: la cabecera no salta a las tarjetas al
@@ -1250,6 +1263,7 @@
       toggleConsole();
     }
   }}
+  onclick={closeConsoleGalleryOutside}
   onresize={() => (viewport = { w: window.innerWidth, h: window.innerHeight })}
 />
 

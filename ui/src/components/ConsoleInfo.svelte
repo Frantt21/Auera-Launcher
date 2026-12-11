@@ -61,12 +61,25 @@
       else if (event.key === "ArrowLeft") stepGallery(-1);
       else if (event.key === "ArrowRight") stepGallery(1);
     };
+    const onFocusIn = (event) => {
+      if (!lightboxOpen || !gallery) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const thumb = target.closest(".console-shot-thumb");
+      if (!thumb) return;
+      const index = Number(thumb.dataset.index);
+      if (!Number.isInteger(index) || index === galleryIndex || !shots[index]) return;
+      galleryIndex = index;
+      showGallery(index);
+    };
     window.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       off?.();
       clearTimeout(shotsTimer);
       logoWarm++;
       window.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocusIn);
     };
   });
 
@@ -80,7 +93,8 @@
         ? `${game.playtime_min} min`
         : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
-  $: isNativeLinux = game.platform === "linux" && !/\.exe$/i.test(game.executable ?? "");
+  $: isNativeLinux =
+    game.platform === "linux" && !game.prefix && !/\.exe$/i.test(game.executable ?? "");
   $: tier = (() => {
     const label = TIERS[game.tier ?? ""];
     if (label) return label;
@@ -156,6 +170,11 @@
   function closeGallery() {
     navLog("lightbox:close");
     lightboxOpen = false;
+  }
+
+  function closeGalleryAndCarousel() {
+    closeGallery();
+    onGalleryClose();
   }
 
   function stepGallery(step) {
@@ -237,6 +256,7 @@
           <button
             class="console-shot-thumb"
             class:active={index === galleryIndex}
+            data-index={index}
             aria-label={$t("detail.openShot", { values: { index: index + 1 } })}
             onclick={() => openGallery(index)}
           >
@@ -266,7 +286,7 @@
     aria-modal="true"
     aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}
   >
-    <button class="gallery-backdrop" aria-label={$t("common.close")} onclick={closeGallery}></button>
+    <button class="gallery-backdrop" aria-label={$t("common.close")} onclick={closeGalleryAndCarousel}></button>
     <div class="gallery-frame">
       <button class="gallery-close" aria-label={$t("common.close")} onclick={closeGallery}>
         {#if gallerySrc}
