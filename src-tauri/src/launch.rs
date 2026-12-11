@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::{Child, Command};
 
-use crate::model::Game;
+use crate::model::{Game, Source};
 use crate::prefix::{self, Proton};
 
 /// Ajustes globales de lanzamiento (solo se usan en Linux para Wine, MangoHud
@@ -26,6 +26,12 @@ impl Default for LaunchOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanKind {
+    Direct,
+    EpicUri,
+}
+
 pub struct Plan {
     program: PathBuf,
     args: Vec<String>,
@@ -33,9 +39,14 @@ pub struct Plan {
     env: Vec<(String, String)>,
     gamemode: bool,
     mangohud: bool,
+    kind: PlanKind,
 }
 
 impl Plan {
+    pub fn kind(&self) -> PlanKind {
+        self.kind
+    }
+
     pub fn spawn(&self) -> Result<Child, String> {
         let (program, args) = self.command();
         let mut command = Command::new(program);
@@ -108,6 +119,47 @@ fn mangohud_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
     }
 }
 
+fn source_args(game: &Game) -> Vec<String> {
+    match game.source {
+        Source::Epic => vec!["-EpicPortal".into()],
+        _ => Vec::new(),
+    }
+}
+
+fn source_env(game: &Game) -> Vec<(String, String)> {
+    match (game.source, game.app_id) {
+        (Source::Steam, Some(app_id)) => {
+            let id = app_id.to_string();
+            vec![
+                ("SteamAppId".into(), id.clone()),
+                ("SteamGameId".into(), id),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn epic_uri(app_name: &str) -> String {
+    format!("com.epicgames.launcher://apps/{app_name}?action=launch&silent=true")
+}
+
+fn epic_uri_plan(game: &Game) -> Option<Plan> {
+    if game.manual_exe || !cfg!(unix) || game.source != Source::Epic {
+        return None;
+    }
+    let app_name = crate::scan::epic::egl_app_name(game)?;
+    let launcher = crate::scan::epic::launcher()?;
+    Some(Plan {
+        program: launcher,
+        args: vec![epic_uri(&app_name)],
+        cwd: game.install_dir.clone(),
+        env: Vec::new(),
+        gamemode: false,
+        mangohud: false,
+        kind: PlanKind::EpicUri,
+    })
+}
+
 /// Construye el comando de arranque, usando Proton para juegos de Windows en Linux.
 pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<Plan, String> {
     let executable = game
@@ -119,8 +171,12 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
         .unwrap_or(&game.install_dir)
         .to_path_buf();
 
+    if let Some(plan) = epic_uri_plan(game) {
+        return Ok(plan);
+    }
+
     if cfg!(windows) || !game.needs_wine() {
-        return native(executable, cwd, options);
+        return native(game, executable, cwd, options);
     }
 
     let proton = match game.proton.as_ref() {
@@ -165,46 +221,54 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
             options.wine_dll_overrides.clone(),
         ));
     }
+    env.extend(source_env(game));
     mangohud_env(&mut env, options);
+    let mut args = vec!["run".into(), executable.to_string_lossy().to_string()];
+    args.extend(source_args(game));
 
     Ok(Plan {
         program: proton.script(),
-        args: vec!["run".into(), executable.to_string_lossy().to_string()],
+        args,
         cwd,
         env,
         gamemode: options.gamemode && cfg!(unix),
         mangohud: options.mangohud && cfg!(unix),
+        kind: PlanKind::Direct,
     })
 }
 
-fn native(executable: PathBuf, cwd: PathBuf, options: &LaunchOptions) -> Result<Plan, String> {
+fn native(
+    game: &Game,
+    executable: PathBuf,
+    cwd: PathBuf,
+    options: &LaunchOptions,
+) -> Result<Plan, String> {
     if !executable.exists() {
         return Err(format!("No existe {}", executable.display()));
     }
-    let (program, args) = {
+    let mut args = source_args(game);
+    let program = {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             if executable.extension().and_then(|e| e.to_str()) == Some("sh") {
                 let meta = std::fs::metadata(&executable).map_err(|e| e.to_string())?;
                 if meta.permissions().mode() & 0o111 == 0 {
-                    (
-                        PathBuf::from("/bin/sh"),
-                        vec![executable.to_string_lossy().to_string()],
-                    )
+                    args.insert(0, executable.to_string_lossy().to_string());
+                    PathBuf::from("/bin/sh")
                 } else {
-                    (executable, Vec::new())
+                    executable
                 }
             } else {
-                (executable, Vec::new())
+                executable
             }
         }
         #[cfg(not(unix))]
         {
-            (executable, Vec::new())
+            executable
         }
     };
-    let mut env = Vec::new();
+    let mut env = source_env(game);
     mangohud_env(&mut env, options);
     Ok(Plan {
         program,
@@ -213,6 +277,7 @@ fn native(executable: PathBuf, cwd: PathBuf, options: &LaunchOptions) -> Result<
         env,
         gamemode: options.gamemode && cfg!(unix),
         mangohud: options.mangohud && cfg!(unix),
+        kind: PlanKind::Direct,
     })
 }
 
@@ -254,5 +319,45 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(err.contains(&home.display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn steam_expone_el_app_id_al_juego() {
+        let mut game = Game::new(
+            "steam:252950".into(),
+            "Test".into(),
+            Source::Steam,
+            PathBuf::from("/tmp"),
+        );
+        game.app_id = Some(252950);
+        game.platform = Platform::Linux;
+        game.executable = Some(PathBuf::from("/bin/true"));
+
+        let plan = plan(&game, &[], &LaunchOptions::default()).unwrap();
+        assert!(plan
+            .env
+            .contains(&("SteamAppId".into(), "252950".into())));
+        assert!(plan
+            .env
+            .contains(&("SteamGameId".into(), "252950".into())));
+    }
+
+    #[test]
+    fn epic_usa_epic_portal_como_respaldo() {
+        let game = Game::new(
+            "epic:Sugar".into(),
+            "Test".into(),
+            Source::Epic,
+            PathBuf::from("/tmp"),
+        );
+        assert_eq!(source_args(&game), vec!["-EpicPortal"]);
+    }
+
+    #[test]
+    fn epic_uri_usa_action_launch() {
+        assert_eq!(
+            epic_uri("Sugar"),
+            "com.epicgames.launcher://apps/Sugar?action=launch&silent=true"
+        );
     }
 }
