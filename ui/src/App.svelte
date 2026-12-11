@@ -31,6 +31,9 @@
 
   const DEFAULT_ACCENT = "#e6e6ec";
   const NEUTRAL_STOPS = ["#f7f7ff", "#c3c7d6", "#f7f7ff"];
+  // Espera algo más que el repeat del D-pad (180 ms) para no actualizar
+  // fondo ni resumen entre pasos mientras se mantiene pulsado.
+  const CONSOLE_SETTLE_DELAY = 220;
   const appWindow = getCurrentWindow();
 
   function mixHex(a, b, amount) {
@@ -111,6 +114,8 @@
   let activeFolder = null;
   // En modo consola no hay ficha: el juego activo se resume en el panel inferior.
   let consoleId = null;
+  let consoleInfoId = null;
+  let consoleInfoTimer = null;
   let consoleTab = "library";
   let consoleGalleryOpen = false;
   let consoleGalleryGameId = null;
@@ -142,6 +147,14 @@
   $: displayedGames = cfg?.console_mode ? consoleVisibleGames : visibleGames;
   $: consoleGame = cfg?.console_mode
     ? consoleVisibleGames.find((g) => g.id === consoleId) ?? consoleVisibleGames[0] ?? null
+    : null;
+
+  // El resumen de consola espera a que la navegación se detenga: al mantener
+  // pulsado el D-pad no debe parpadear con cada juego que pasa por foco.
+  $: queueConsoleInfo(cfg?.console_mode, view, consoleId);
+
+  $: consoleInfoGame = cfg?.console_mode
+    ? consoleGames.find((g) => g.id === consoleInfoId) ?? consoleGame
     : null;
   $: if (cfg?.console_mode && focusTarget?.dataset?.gameId) {
     consoleId = focusTarget.dataset.gameId;
@@ -312,6 +325,18 @@
     await setBackdrop(url, game ? gameView(game) : { x: 0, y: 0, zoom: 1 });
   }
 
+  function queueConsoleInfo(active, currentView, id) {
+    clearTimeout(consoleInfoTimer);
+    if (!active || currentView !== "library" || !id) {
+      consoleInfoId = null;
+      return;
+    }
+    if (id === consoleInfoId) return;
+    consoleInfoTimer = setTimeout(() => {
+      if (cfg?.console_mode && view === "library" && consoleId === id) consoleInfoId = id;
+    }, CONSOLE_SETTLE_DELAY);
+  }
+
   // Retrasa la carga del fondo mientras el ratón barre varias tarjetas.
   // Al salir se conserva o se limpia según la configuración.
   function hoverBackdrop(id) {
@@ -325,7 +350,7 @@
       return;
     }
     if (id === bgKey) return;
-    const delay = cfg?.console_mode ? 180 : 60;
+    const delay = cfg?.console_mode ? CONSOLE_SETTLE_DELAY : 60;
     navLog("backdrop:schedule", `${id} ${delay}ms`);
     hoverTimer = setTimeout(() => showBackdrop(id), delay);
   }
@@ -1387,7 +1412,7 @@
     const first = (tab === "favorites" ? consoleGames.filter((g) => g.favorite) : consoleGames)[0];
     if (first) {
       consoleId = first.id;
-      setTimeout(() => hoverBackdrop(first.id), 80);
+      hoverBackdrop(first.id);
     }
   }
 
@@ -1485,42 +1510,44 @@
         </div>
       </div>
     {:else if view === "library"}
-      <div
-        class="screen library-screen"
-        in:fly={{ y: 14, duration: 280, delay: 20 }}
-        out:fade={{ duration: 140 }}
-      >
-        <Library
-          games={displayedGames}
-          {mediaBase}
-          {running}
-          accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
-          onSelect={(g) => {
-            if (cfg?.console_mode) {
-              consoleId = g.id;
-              consoleGalleryOpen = false;
-              playGame(g);
-              return;
-            }
-            selectedId = g.id;
-            detailOptions = false;
-            view = "detail";
-          }}
-          onHover={(g) => {
-            hoverBackdrop(g ? g.id : null);
-            if (g && cfg?.console_mode) consoleId = g.id;
-          }}
-          onContext={openContext}
-          {query}
-          filtersActive={!cfg?.console_mode && Boolean(prefs.source || prefs.platform || prefs.favorites_only || activeFolder)}
-          onClearFilters={clearFilters}
-          {folders}
-          {activeFolder}
-          console={Boolean(cfg?.console_mode)}
-        />
-        {#if cfg?.console_mode && consoleGame}
+      <div class="screen library-screen">
+        <div
+          class="library-body"
+          in:fly={{ y: 14, duration: 280, delay: 20 }}
+          out:fade={{ duration: 140 }}
+        >
+          <Library
+            games={displayedGames}
+            {mediaBase}
+            {running}
+            accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
+            onSelect={(g) => {
+              if (cfg?.console_mode) {
+                consoleId = g.id;
+                consoleGalleryOpen = false;
+                playGame(g);
+                return;
+              }
+              selectedId = g.id;
+              detailOptions = false;
+              view = "detail";
+            }}
+            onHover={(g) => {
+              hoverBackdrop(g ? g.id : null);
+              if (g && cfg?.console_mode) consoleId = g.id;
+            }}
+            onContext={openContext}
+            {query}
+            filtersActive={!cfg?.console_mode && Boolean(prefs.source || prefs.platform || prefs.favorites_only || activeFolder)}
+            onClearFilters={clearFilters}
+            {folders}
+            {activeFolder}
+            console={Boolean(cfg?.console_mode)}
+          />
+        </div>
+        {#if cfg?.console_mode && consoleInfoGame}
           <ConsoleInfo
-            game={consoleGame}
+            game={consoleInfoGame}
             {mediaBase}
             {running}
             linux={os === "linux"}
@@ -1532,7 +1559,7 @@
       </div>
     {:else if view === "detail" && selectedGame}
       {#key selectedGame.id}
-        <div class="screen detail-screen" in:fade={{ duration: 200 }} out:fade={{ duration: 140 }}>
+        <div class="screen detail-screen">
           <Detail
             game={selectedGame}
             {mediaBase}

@@ -197,41 +197,43 @@
 </script>
 
 <div class="console-side">
-  <div class="console-head">
-    {#if logoUrl}
-      <img class="console-logo" src={logoUrl} alt={game.title} decoding="async" />
-    {:else}
-      <h2 class="console-name">{game.title}</h2>
-    {/if}
-  </div>
-
-  <div class="console-panel">
-    <div class="console-details">
-      <div class="console-meta">
-        <span>{$t("detail.playtime")} <b>{playtime}</b></span>
-        <span>{$t("detail.weight")} <b>{size}</b></span>
-        <span>{$t("detail.platform")} <b>{game.platform === "linux" ? "Linux" : "Windows"}</b></span>
-        {#if linux}
-          <span>{$t("detail.compatibility")} <b>{tier}</b></span>
-        {/if}
-      </div>
-
-      {#if isRunning && !running.launching}
-        <div class="console-actions">
-          <button
-            class="ghost console-stop"
-            aria-label={$t("detail.closeGame")}
-            title={$t("detail.closeGameTitle", { values: { name: game.title } })}
-            disabled={stopping}
-            onclick={stopGame}
-          >
-            <Icon name="stop" size={16} />
-            {$t("detail.closeGame")}
-          </button>
-        </div>
+  {#key game.id}
+    <div class="console-head" in:fly={{ y: 16, duration: 450 }}>
+      {#if logoUrl}
+        <img class="console-logo" src={logoUrl} alt={game.title} decoding="async" />
+      {:else}
+        <h2 class="console-name">{game.title}</h2>
       {/if}
     </div>
-  </div>
+
+    <div class="console-panel" in:fly={{ y: 14, duration: 450 }}>
+      <div class="console-details">
+        <div class="console-meta">
+          <span>{$t("detail.playtime")} <b>{playtime}</b></span>
+          <span>{$t("detail.weight")} <b>{size}</b></span>
+          <span>{$t("detail.platform")} <b>{game.platform === "linux" ? "Linux" : "Windows"}</b></span>
+          {#if linux}
+            <span>{$t("detail.compatibility")} <b>{tier}</b></span>
+          {/if}
+        </div>
+
+        {#if isRunning && !running.launching}
+          <div class="console-actions">
+            <button
+              class="ghost console-stop"
+              aria-label={$t("detail.closeGame")}
+              title={$t("detail.closeGameTitle", { values: { name: game.title } })}
+              disabled={stopping}
+              onclick={stopGame}
+            >
+              <Icon name="stop" size={16} />
+              {$t("detail.closeGame")}
+            </button>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/key}
 </div>
 
 {#if gallery}
