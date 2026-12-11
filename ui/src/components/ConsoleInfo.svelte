@@ -2,8 +2,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { fade, fly } from "svelte/transition";
+  import { fly } from "svelte/transition";
   import { mediaUrl, warmMedia } from "../lib/tauri";
+  import { navLog } from "../lib/navlog";
   import Icon from "./Icon.svelte";
   import { t } from "../lib/i18n";
 
@@ -15,9 +16,8 @@
   export let gallery = false;
   export let onGalleryClose = () => {};
 
-  const LOGO_WIDTH = 480;
-  const SHOT_WIDTH = 640;
-  const GALLERY_WIDTH = 1600;
+  const LOGO_WIDTH = 512;
+  const SHOT_WIDTH = 480;
   const SHOT_DELAY = 220;
   const TIERS = {
     platinum: "Platinum",
@@ -29,6 +29,7 @@
 
   let logoPath = null;
   let logoUrl = null;
+  let logoWarm = 0;
   let shots = [];
   let shotsId = null;
   let shotsTimer = 0;
@@ -38,13 +39,13 @@
   let lightboxOpen = false;
   let galleryIndex = 0;
   let gallerySrc = null;
-  let galleryWarm = 0;
 
   // Las capturas llegan por tandas; se ignoran las del juego anterior.
   onMount(() => {
     let off = null;
     listen("game-shots", (event) => {
       if (event.payload.id !== game.id) return;
+      navLog("shots:event", `${game.id} count=${event.payload.shots?.length ?? 0} done=${event.payload.done}`);
       shots = event.payload.shots ?? [];
       if (galleryIndex >= shots.length) galleryIndex = Math.max(0, shots.length - 1);
     }).then((stop) => {
@@ -64,6 +65,7 @@
     return () => {
       off?.();
       clearTimeout(shotsTimer);
+      logoWarm++;
       window.removeEventListener("keydown", onKey);
     };
   });
@@ -90,60 +92,70 @@
   // La galería solo se carga cuando se abre; así navegar por las tarjetas no
   // dispara descargas ni decodifica capturas del juego enfocado.
   function scheduleShots(id) {
-    if (!id || id === shotsId) return;
+    if (!gallery || !id || id === shotsId) return;
     shotsId = id;
     shots = [];
     lightboxOpen = false;
-    galleryWarm++;
     clearTimeout(shotsTimer);
+    navLog("shots:schedule", `${id} ${SHOT_DELAY}ms`);
     shotsTimer = setTimeout(() => {
       shotsTimer = 0;
+      navLog("shots:invoke", id);
       invoke("game_screenshots", { id }).catch(() => {});
     }, SHOT_DELAY);
   }
 
-  // Cada miniatura se muestra cuando su copia reducida ya está en caché.
-  function warmThumbs(list, base) {
+  // Las miniaturas se preparan de una en una: abrir la galería no debe lanzar
+  // todas las decodificaciones a la vez y bloquear la interfaz.
+  async function warmThumbs(list, base) {
+    if (!gallery) return;
     const token = ++thumbWarm;
+    navLog("thumbs:warm", `count=${list.length}`);
     for (const path of list) {
       if (thumbUrls[path]) continue;
-      warmMedia(path, SHOT_WIDTH).then(() => {
-        if (token !== thumbWarm || !gallery) return;
-        thumbUrls = { ...thumbUrls, [path]: mediaUrl(base, path, SHOT_WIDTH) };
-      });
+      const started = performance.now();
+      await warmMedia(path, SHOT_WIDTH);
+      if (token !== thumbWarm || !gallery) return;
+      navLog("thumb:ready", `${(performance.now() - started).toFixed(0)}ms ${path.split("/").pop()}`);
+      thumbUrls = { ...thumbUrls, [path]: mediaUrl(base, path, SHOT_WIDTH) };
     }
   }
 
-  // El logo entra cuando su miniatura ya está en caché.
-  async function loadLogo(path) {
+  function loadLogo(path) {
     logoPath = path;
     logoUrl = null;
+    const token = ++logoWarm;
     if (!path) return;
-    await warmMedia(path, LOGO_WIDTH);
-    if (logoPath !== path) return;
-    logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
+    const started = performance.now();
+    navLog("logo:load", path.split("/").pop());
+    warmMedia(path, LOGO_WIDTH).then(() => {
+      if (token !== logoWarm) return;
+      navLog("logo:ready", `${(performance.now() - started).toFixed(0)}ms ${path.split("/").pop()}`);
+      logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
+    });
   }
 
-  async function showGallery(index) {
+  function showGallery(index) {
     const path = shots[index];
-    const token = ++galleryWarm;
-    gallerySrc = null;
-    if (!path) return;
-    await warmMedia(path, GALLERY_WIDTH);
-    if (token !== galleryWarm || !lightboxOpen || galleryIndex !== index) return;
-    gallerySrc = mediaUrl(mediaBase, path, GALLERY_WIDTH);
+    if (!path) {
+      gallerySrc = null;
+      return;
+    }
+    navLog("lightbox:load", `${index + 1}/${shots.length} ${path.split("/").pop()}`);
+    gallerySrc = mediaUrl(mediaBase, path);
   }
 
   function openGallery(index) {
     if (!shots[index]) return;
+    navLog("lightbox:open", `${index + 1}/${shots.length}`);
     galleryIndex = index;
     lightboxOpen = true;
     showGallery(index);
   }
 
   function closeGallery() {
+    navLog("lightbox:close");
     lightboxOpen = false;
-    galleryWarm++;
   }
 
   function stepGallery(step) {
@@ -168,20 +180,9 @@
 <div class="console-side">
   <div class="console-head">
     {#if logoUrl}
-      {#key logoUrl}
-        <img
-          class="console-logo"
-          src={logoUrl}
-          alt={game.title}
-          decoding="async"
-          in:fade={{ duration: 450 }}
-          out:fade={{ duration: 450 }}
-        />
-      {/key}
+      <img class="console-logo" src={logoUrl} alt={game.title} decoding="async" />
     {:else}
-      {#key game.id}
-        <h2 class="console-name" in:fade={{ duration: 450 }} out:fade={{ duration: 450 }}>{game.title}</h2>
-      {/key}
+      <h2 class="console-name">{game.title}</h2>
     {/if}
   </div>
 
@@ -243,6 +244,7 @@
               <img
                 src={thumbUrls[shot]}
                 alt={$t("detail.shotAlt", { values: { name: game.title, current: index + 1, total: shots.length } })}
+                loading="lazy"
                 decoding="async"
               />
             {:else}

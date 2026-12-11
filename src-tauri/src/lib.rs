@@ -64,6 +64,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
+            commands::nav_log,
             commands::system_battery,
             commands::scan,
             commands::fetch_art,

@@ -244,8 +244,12 @@ pub async fn refresh_backdrop(app: AppHandle, id: String) -> Option<String> {
 
 #[tauri::command]
 pub fn set_config(state: State<Service>, cfg: Config) {
+    let prefix_root_changed = state.cfg.lock().unwrap().prefix_root != cfg.prefix_root;
     cfg.save();
     *state.cfg.lock().unwrap() = cfg;
+    if prefix_root_changed {
+        service::start_prefix_scan(state.app.clone());
+    }
 }
 
 #[tauri::command]
@@ -340,4 +344,22 @@ pub fn toggle_favorite(state: State<Service>, id: String) {
     lib.save();
     drop(lib);
     state.emit_library();
+}
+
+static NAV_LOG_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Log temporal de navegación para diagnosticar bloqueos del hilo de interfaz.
+#[tauri::command]
+pub fn nav_log(lines: String) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("auera-nav.log");
+    let first = !NAV_LOG_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed);
+    let file = if first {
+        std::fs::File::create(&path)
+    } else {
+        std::fs::OpenOptions::new().append(true).create(true).open(&path)
+    };
+    if let Ok(mut file) = file {
+        let _ = writeln!(file, "{lines}");
+    }
 }

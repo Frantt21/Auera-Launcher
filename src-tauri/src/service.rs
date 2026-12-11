@@ -424,8 +424,17 @@ impl Service {
             }
         }
 
-        if cfg!(unix) && game.needs_wine() && game.prefix.is_none() {
-            if let Some((prefix, proton)) = prefix::detect_for(&game) {
+        let prefix_root = self.cfg.lock().unwrap().prefix_root.clone();
+        if cfg!(unix)
+            && game.needs_wine()
+            && game
+                .prefix
+                .as_ref()
+                .map(|prefix| !prefix.exists())
+                .unwrap_or(true)
+        {
+            if let Some((prefix, proton)) = prefix::detect_for_with_root(&game, prefix_root.as_deref())
+            {
                 game.prefix = Some(prefix);
                 if let Some(label) = proton {
                     game.proton = Some(prefix::best_proton(&self.protons, &label).unwrap_or(label));
@@ -441,20 +450,22 @@ impl Service {
             }
         }
 
-        let default_proton = self.cfg.lock().unwrap().default_proton.clone();
-        if cfg!(unix)
-            && game.needs_wine()
-            && game.proton.is_none()
-            && !default_proton.trim().is_empty()
-        {
-            if let Some(name) = prefix::best_proton(&self.protons, &default_proton) {
-                game.proton = Some(name);
+        if cfg!(unix) && game.needs_wine() && game.proton.is_none() {
+            let default_proton = self.cfg.lock().unwrap().default_proton.clone();
+            if !default_proton.trim().is_empty() {
+                if let Some(name) = prefix::best_proton(&self.protons, &default_proton) {
+                    game.proton = Some(name);
+                }
+            }
+            if game.proton.is_none() {
+                if let Some(first) = self.protons.first() {
+                    game.proton = Some(first.name.clone());
+                }
             }
         }
 
         if cfg!(unix) && game.needs_wine() && game.proton.is_some() {
             if game.prefix.is_none() || game.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true) {
-                let prefix_root = self.cfg.lock().unwrap().prefix_root.clone();
                 match prefix::ensure(&mut game, &self.protons, prefix_root.as_deref()) {
                     Ok(p) => {
                         game.prefix = Some(p);
@@ -1038,7 +1049,7 @@ pub fn start_prefix_scan(app: AppHandle) {
         .games()
         .into_iter()
         .filter(|g| {
-            g.platform == Platform::Windows
+            g.needs_wine()
                 && (g.prefix.is_none() || g.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true))
         })
         .collect();
@@ -1049,10 +1060,13 @@ pub fn start_prefix_scan(app: AppHandle) {
         return;
     }
     service.emit_busy();
+    let prefix_root = service.cfg.lock().unwrap().prefix_root.clone();
     let app2 = app.clone();
     std::thread::spawn(move || {
         for game in pending {
-            if let Some((prefix, proton)) = prefix::detect_for(&game) {
+            if let Some((prefix, proton)) =
+                prefix::detect_for_with_root(&game, prefix_root.as_deref())
+            {
                 let service = app2.state::<Service>();
                 let mut lib = service.library.lock().unwrap();
                 if let Some(stored) = lib.get_mut(&game.id) {
@@ -1579,9 +1593,12 @@ pub fn detect_prefix(app: AppHandle, id: String) {
     let app2 = app.clone();
     std::thread::spawn(move || {
         let service = app2.state::<Service>();
+        let prefix_root = service.cfg.lock().unwrap().prefix_root.clone();
         let game = service.games().into_iter().find(|g| g.id == id);
         let Some(game) = game else { return; };
-        if let Some((prefix, proton)) = prefix::detect_for(&game) {
+        if let Some((prefix, proton)) =
+            prefix::detect_for_with_root(&game, prefix_root.as_deref())
+        {
             let service = app2.state::<Service>();
             {
                 let mut lib = service.library.lock().unwrap();

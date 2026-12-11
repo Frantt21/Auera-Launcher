@@ -2122,12 +2122,12 @@ button.danger2 {
     background: #07070a;
 }
 
-.shell.console .backdrop-image {
-    filter: brightness(0.7) saturate(0.92);
+.shell.console .backdrop {
+    transition: opacity 0.2s ease;
 }
 
 .shell.console .backdrop-dim {
-    background: rgba(0, 0, 0, 0.62);
+    background: rgba(0, 0, 0, 0.7);
 }
 
 .shell.console .titlebar {

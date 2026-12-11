@@ -89,18 +89,90 @@ fn proton_name(dir: &Path, dir_name: &str) -> String {
     }
 }
 
+/// Nombre de carpeta estable para el prefijo de un juego.
+fn slug(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
 /// Prefijo por defecto cuando el juego no viene de un launcher con compatdata.
 pub fn default_prefix(game: &Game, root: Option<&Path>) -> PathBuf {
-    let slug: String = game
-        .id
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
     let base = root
         .map(|path| expand(&path.to_string_lossy()))
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| config::data_dir().join("prefixes"));
-    base.join(slug).join("pfx")
+    base.join(slug(&game.id)).join("pfx")
+}
+
+/// Busca en la carpeta configurada un prefijo que corresponda al juego por id,
+/// app id, título o nombre del ejecutable. Sirve para recuperar prefijos que ya
+/// existen pero no están asociados en la biblioteca.
+pub fn detect_in_root(game: &Game, root: &Path) -> Option<(PathBuf, Option<String>)> {
+    if !game.needs_wine() {
+        return None;
+    }
+    let root = expand(&root.to_string_lossy());
+    let mut wanted = vec![slug(&game.id)];
+    if let Some(app_id) = game.app_id {
+        wanted.push(app_id.to_string());
+    }
+    wanted.push(game.title.clone());
+    if let Some(stem) = game
+        .executable
+        .as_ref()
+        .and_then(|path| path.file_stem())
+        .and_then(|stem| stem.to_str())
+    {
+        wanted.push(stem.to_string());
+    }
+    let wanted: Vec<String> = wanted
+        .into_iter()
+        .map(|name| crate::scan::normalize(&name))
+        .filter(|name| !name.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return None;
+    }
+
+    let direct = root.join(slug(&game.id));
+    if let Some(prefix) = normalize(&direct) {
+        return Some((prefix.clone(), proton_label(&compat_dir(&prefix))));
+    }
+
+    let mut pending = vec![(root, 0u8)];
+    while let Some((dir, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|name| crate::scan::normalize(&name.to_string_lossy()))
+                .unwrap_or_default();
+            if wanted.contains(&name) {
+                if let Some(prefix) = normalize(&path) {
+                    return Some((prefix.clone(), proton_label(&compat_dir(&prefix))));
+                }
+            }
+            if depth < 2 {
+                pending.push((path, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+/// Detección habitual más la búsqueda en la carpeta de prefijos configurada.
+pub fn detect_for_with_root(
+    game: &Game,
+    root: Option<&Path>,
+) -> Option<(PathBuf, Option<String>)> {
+    detect_for(game).or_else(|| root.and_then(|root| detect_in_root(game, root)))
 }
 
 /// Nombre de Proton instalado que corresponde a una etiqueta como `11.0-100`
@@ -805,6 +877,25 @@ mod tests {
             super::default_prefix(&game, Some(std::path::Path::new("/tmp/prefijos"))),
             std::path::PathBuf::from("/tmp/prefijos/manual_test/pfx")
         );
+    }
+
+    #[test]
+    fn encuentra_prefijos_en_la_carpeta_configurada() {
+        let base = std::env::temp_dir().join(format!("auera-prefix-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let prefix = base.join("Mi_Juego").join("pfx");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::write(prefix.join("system.reg"), "").unwrap();
+        let mut game = crate::model::Game::new(
+            "manual:otro".into(),
+            "Mi Juego".into(),
+            crate::model::Source::Manual,
+            std::path::PathBuf::from("/tmp"),
+        );
+        game.platform = crate::model::Platform::Windows;
+        let found = super::detect_in_root(&game, &base).map(|(path, _)| path);
+        assert_eq!(found, Some(prefix));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

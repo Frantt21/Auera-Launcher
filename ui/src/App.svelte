@@ -25,6 +25,7 @@
   import Icon from "./components/Icon.svelte";
   import appIcon from "./assets/app-icon.png";
   import { mediaUrl, rgbToHex } from "./lib/tauri";
+  import { navLog, navLogNow } from "./lib/navlog";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
 
@@ -145,6 +146,11 @@
     consoleId = focusTarget.dataset.gameId;
     if (view === "library") hoverBackdrop(consoleId);
   }
+  let lastConsoleLog = null;
+  $: if (cfg?.console_mode && consoleId !== lastConsoleLog) {
+    lastConsoleLog = consoleId;
+    navLog("console-game", consoleId ?? "");
+  }
   $: if (!cfg?.console_mode || view !== "library") consoleGalleryOpen = false;
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!consoleOptionsOpen && consoleOptions) {
@@ -257,6 +263,7 @@
   // así el fundido no deja un fotograma vacío entre juegos.
   async function setBackdrop(url, view = { x: 0, y: 0, zoom: 1 }) {
     if (!url) {
+      navLog("backdrop:clear");
       bgActive = -1;
       return;
     }
@@ -269,8 +276,10 @@
     bgUrls = next === 0 ? [url, bgUrls[1]] : [bgUrls[0], url];
     bgViews = next === 0 ? [view, bgViews[1]] : [bgViews[0], view];
     const image = new Image();
+    const decodeStarted = performance.now();
     image.src = url;
     await image.decode().catch(() => {});
+    navLog("backdrop:decode", `${(performance.now() - decodeStarted).toFixed(1)}ms ${image.naturalWidth}x${image.naturalHeight}`);
     if (bgUrls[next] !== url) return;
     const size = { w: image.naturalWidth, h: image.naturalHeight };
     bgSizes = next === 0 ? [size, bgSizes[1]] : [bgSizes[0], size];
@@ -291,7 +300,9 @@
       return;
     }
     bgAccentId = id;
+    navLog("backdrop:load", id);
     const url = await invoke("backdrop", { id }).catch(() => null);
+    navLog("backdrop:url", `${id} ${url ? "ok" : "none"}`);
     if (id !== bgKey) return;
     const game = games.find((g) => g.id === id);
     await setBackdrop(url, game ? gameView(game) : { x: 0, y: 0, zoom: 1 });
@@ -310,7 +321,9 @@
       return;
     }
     if (id === bgKey) return;
-    hoverTimer = setTimeout(() => showBackdrop(id), 60);
+    const delay = cfg?.console_mode ? 180 : 60;
+    navLog("backdrop:schedule", `${id} ${delay}ms`);
+    hoverTimer = setTimeout(() => showBackdrop(id), delay);
   }
 
   // En la ficha manda el fondo del juego abierto: el rail no lo cambia.
@@ -416,10 +429,12 @@
 
   // Prepara los fondos de la primera pantalla para que el primer hover sea inmediato.
   async function warmBackdrops() {
+    navLog("warm-backdrops:start", `games=${Math.min(games.length, 20)}`);
     for (const g of games.slice(0, 20)) {
       if (!g.art?.background && !g.art?.hero && !g.art?.cover && g.rawg_id == null) continue;
       await invoke("backdrop", { id: g.id }).catch(() => null);
     }
+    navLog("warm-backdrops:done");
   }
 
   function queueAccents(list) {
@@ -449,6 +464,20 @@
         .finally(() => { accentWorkers--; pumpAccents(); });
     }
   }
+
+  onMount(() => {
+    navLog("session-start", `console=${Boolean(cfg?.console_mode)} games=${games.length}`);
+    let lastFrame = performance.now();
+    let raf = 0;
+    const tick = (now) => {
+      const gap = now - lastFrame;
+      if (gap > 100) navLog("frame-gap", `${Math.round(gap)}ms`);
+      lastFrame = now;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  });
 
   onMount(() => {
     let disposed = false;
@@ -481,6 +510,7 @@
         busy = b.busy;
         running = b.running ?? null;
         log = b.log;
+        navLog("bootstrap", `games=${games.length} console=${Boolean(cfg?.console_mode)}`);
       } catch (e) {
         fatal = String(e);
         return;
@@ -532,12 +562,14 @@
       const target = gamepadActionTarget(e.target);
       if (!target?.classList.contains("gp-focus")) return;
       focusTarget = target;
+      navLog("focus-in", "", target);
       if (cfg?.console_mode && isTextField(target)) openVirtualKeyboard(target);
     };
     const onFocusOut = (e) => {
       if (!focusTarget) return;
       const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
       if (to && (focusTarget.contains(to) || gamepadActionTarget(to) === focusTarget)) return;
+      navLog("focus-out", "", focusTarget);
       focusTarget = null;
     };
     // El cursor se esconde al dejar de moverse el ratón.
@@ -658,6 +690,7 @@
 
   async function openConsoleGallery() {
     if (!consoleGame) return;
+    navLog("console-gallery:open", consoleGame.id);
     consoleGalleryOpen = true;
     await tick();
     if (!consoleGalleryOpen) return;
@@ -680,6 +713,7 @@
   }
 
   function closeConsoleGallery(refocus = false) {
+    navLog("console-gallery:close", `refocus=${refocus}`);
     consoleGalleryOpen = false;
     if (!refocus) return;
     const card = [...document.querySelectorAll(".game-card")]
@@ -692,6 +726,7 @@
   function navigateConsole(direction) {
     const active = document.activeElement instanceof Element ? document.activeElement : null;
     const zone = consoleZone(active);
+    navLog("console-nav", `${direction} zone=${zone ?? "none"}`);
     if (!zone) return false;
 
     if (zone === "lightbox") {
@@ -868,8 +903,13 @@
     if (nav === lastNav.nav && now - lastNav.at < gap) return;
     lastNav = { nav, at: now };
 
+    navLog("nav", nav, document.activeElement);
+    const navStarted = performance.now();
     const scope = gamepadScope();
-    if (!scope) return;
+    if (!scope) {
+      navLog("nav:no-scope", nav);
+      return;
+    }
     switch (nav) {
       case "up":
       case "down":
@@ -970,6 +1010,8 @@
         break;
       }
     }
+    navLog("nav:done", `${nav} ${(performance.now() - navStarted).toFixed(1)}ms`, document.activeElement);
+    navLogNow();
   }
 
   async function scan() {
