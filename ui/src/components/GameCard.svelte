@@ -1,7 +1,8 @@
 <script>
   import { mediaUrl, glowOf } from "../lib/tauri";
+  import { navLog } from "../lib/navlog";
   import { t } from "../lib/i18n";
-  import PlatformIcon from "./PlatformIcon.svelte";
+  import SourceIcon from "./SourceIcon.svelte";
 
   export let game;
   export let mediaBase;
@@ -34,7 +35,15 @@
   oncontextmenu={(e) => { e.preventDefault(); onContext(e, game); }}
 >
   {#if coverUrl}
-    <img class="cover" src={coverUrl} alt={game.title} loading="lazy" />
+    <img
+      class="cover"
+      src={coverUrl}
+      alt={game.title}
+      loading="lazy"
+      decoding="async"
+      onload={() => navLog("cover:load", game.id)}
+      onerror={() => navLog("cover:error", game.id)}
+    />
   {:else}
     <div class="cover" style="display:flex;align-items:center;justify-content:center;background:var(--surface-high);">
       <span style="opacity:.5;">{game.title.slice(0,2).toUpperCase()}</span>
@@ -42,12 +51,8 @@
   {/if}
   <div class="title">
     <span class="title-name">{game.title}</span>
-    <span
-      class="title-platform"
-      title={game.platform === "linux" ? "Linux" : "Windows"}
-      aria-label={game.platform === "linux" ? "Linux" : "Windows"}
-    >
-      <PlatformIcon platform={game.platform} size={12} />
+    <span class="title-platform">
+      <SourceIcon source={game.source} size={12} />
     </span>
   </div>
   {#if game.favorite}

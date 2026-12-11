@@ -1,3 +1,5 @@
+import { navLog } from "./navlog";
+
 const SELECTOR = [
   "button:not([disabled])",
   "input:not([disabled])",
@@ -47,7 +49,9 @@ export function focusElement(el) {
   }
   el.classList.add("gp-focus");
   el.focus({ preventScroll: true });
+  const scrollStarted = performance.now();
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  navLog("focus-element", `scroll=${(performance.now() - scrollStarted).toFixed(1)}ms`, el);
   el.dispatchEvent(new MouseEvent("mouseenter"));
   return el;
 }
