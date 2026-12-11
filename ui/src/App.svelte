@@ -111,6 +111,7 @@
   // En modo consola no hay ficha: el juego activo se resume en el panel inferior.
   let consoleId = null;
   let consoleTab = "library";
+  let consoleGalleryOpen = false;
   let consoleOptions = null;
   let consoleOptionsOpen = false;
   let folderModal = null;
@@ -144,6 +145,7 @@
     consoleId = focusTarget.dataset.gameId;
     if (view === "library") hoverBackdrop(consoleId);
   }
+  $: if (!cfg?.console_mode || view !== "library") consoleGalleryOpen = false;
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!consoleOptionsOpen && consoleOptions) {
     focusCard(consoleOptions.id);
@@ -623,13 +625,123 @@
     return grid ? [...grid.querySelectorAll(".game-card")].filter(isVisible) : [];
   }
 
-  // En consola las flechas laterales no salen de la fila.
-  function navigateConsoleCards(direction) {
-    const grid = document.querySelector(".card-grid");
-    const active = document.activeElement;
-    if (!grid || !(active instanceof Element) || !grid.contains(active)) return false;
-    navigate(direction, grid, "library");
+  function consoleZone(el) {
+    if (!(el instanceof Element)) return null;
+    if (el.closest(".gallery")) return "lightbox";
+    if (el.closest(".console-gallery")) return "gallery";
+    if (el.closest(".console-topbar")) return "topbar";
+    if (el.closest(".card-grid")) return "cards";
+    if (el.closest(".console-side")) return "info";
+    return null;
+  }
+
+  function focusNearest(selector, from) {
+    const items = [...document.querySelectorAll(selector)].filter(isVisible);
+    if (!items.length) return false;
+    const rect = from?.getBoundingClientRect?.();
+    const x = rect ? rect.left + rect.width / 2 : null;
+    let best = items[0];
+    if (x !== null) {
+      let bestDistance = Infinity;
+      for (const item of items) {
+        const box = item.getBoundingClientRect();
+        const distance = Math.abs(box.left + box.width / 2 - x);
+        if (distance < bestDistance) {
+          best = item;
+          bestDistance = distance;
+        }
+      }
+    }
+    focusElement(best);
     return true;
+  }
+
+  async function openConsoleGallery() {
+    if (!consoleGame) return;
+    consoleGalleryOpen = true;
+    await tick();
+    if (!consoleGalleryOpen) return;
+    const thumb = [...document.querySelectorAll(".console-shot-thumb")].filter(isVisible)[0];
+    const target = thumb ?? document.querySelector(".console-gallery");
+    if (target) focusElement(target);
+    if (!thumb) focusGalleryFirstThumb();
+  }
+
+  function focusGalleryFirstThumb(attempt = 0) {
+    if (!consoleGalleryOpen) return;
+    const box = document.querySelector(".console-gallery");
+    if (!box || document.activeElement !== box) return;
+    const thumb = [...box.querySelectorAll(".console-shot-thumb")].filter(isVisible)[0];
+    if (thumb) {
+      focusElement(thumb);
+      return;
+    }
+    if (attempt < 20) setTimeout(() => focusGalleryFirstThumb(attempt + 1), 200);
+  }
+
+  function closeConsoleGallery(refocus = false) {
+    consoleGalleryOpen = false;
+    if (!refocus) return;
+    const card = [...document.querySelectorAll(".game-card")]
+      .find((el) => el.dataset.gameId === consoleId) ?? consoleCards()[0];
+    if (card) focusElement(card);
+  }
+
+  // Navegación exclusiva por zonas: la cabecera no salta a las tarjetas al
+  // moverse lateralmente y la fila de juegos no abandona su zona.
+  function navigateConsole(direction) {
+    const active = document.activeElement instanceof Element ? document.activeElement : null;
+    const zone = consoleZone(active);
+    if (!zone) return false;
+
+    if (zone === "lightbox") {
+      const dialog = active.closest(".gallery");
+      if (dialog) navigate(direction, dialog, view);
+      return true;
+    }
+
+    if (zone === "topbar") {
+      if (direction === "left" || direction === "right") {
+        const bar = active.closest(".console-topbar");
+        if (bar) navigate(direction, bar, view);
+      } else if (direction === "down") {
+        focusNearest(".card-grid .game-card", active);
+      }
+      return true;
+    }
+
+    if (zone === "cards") {
+      if (direction === "left" || direction === "right") {
+        const grid = active.closest(".card-grid");
+        if (grid) navigate(direction, grid, view);
+      } else if (direction === "up") {
+        focusNearest(".console-topbar button", active);
+      } else if (direction === "down") {
+        openConsoleGallery();
+      }
+      return true;
+    }
+
+    if (zone === "gallery") {
+      if (direction === "up") {
+        closeConsoleGallery(true);
+      } else if (direction === "left" || direction === "right") {
+        if (active.matches(".console-shot-thumb")) {
+          navigate(direction, active.closest(".console-gallery-row"), view);
+        } else {
+          const thumbs = [...document.querySelectorAll(".console-shot-thumb")].filter(isVisible);
+          if (thumbs.length) focusElement(direction === "left" ? thumbs[thumbs.length - 1] : thumbs[0]);
+        }
+      }
+      return true;
+    }
+
+    if (zone === "info") {
+      if (direction === "up") focusNearest(".card-grid .game-card", active);
+      return true;
+    }
+
+    return false;
   }
 
   function stepConsoleCard(step) {
@@ -764,12 +876,7 @@
       case "left":
       case "right":
         if (navigateMenu(nav)) break;
-        if (
-          cfg?.console_mode
-          && view === "library"
-          && (nav === "left" || nav === "right")
-          && navigateConsoleCards(nav)
-        ) break;
+        if (cfg?.console_mode && view === "library" && navigateConsole(nav)) break;
         navigate(nav, scope, view);
         break;
       case "confirm": {
@@ -807,6 +914,10 @@
           const card = contextMenu?.game?.id;
           document.querySelector(".ctx-scrim")?.click();
           focusCard(card);
+          break;
+        }
+        if (consoleGalleryOpen) {
+          closeConsoleGallery(true);
           break;
         }
         if (adjusting) {
@@ -879,6 +990,7 @@
   function openContext(e, game) {
     // En consola el menú es un panel fijo a la izquierda, no un emergente.
     const onConsole = Boolean(cfg?.console_mode);
+    if (onConsole) consoleGalleryOpen = false;
     contextMenu = {
       game,
       mode: "game",
@@ -1034,6 +1146,7 @@
 
     view = "library";
     consoleTab = "library";
+    consoleGalleryOpen = false;
     query = "";
     activeFolder = null;
     showBackdrop(null);
@@ -1062,12 +1175,14 @@
     }
     consoleBlackout = false;
     consoleSplash = false;
+    consoleGalleryOpen = false;
     clearTimeout(consoleSplashTimer);
     consoleSplashTimer = 0;
     applyCfg({ ...cfg, console_mode: false });
   }
 
   function selectConsoleTab(tab) {
+    consoleGalleryOpen = false;
     if (tab === "settings") {
       view = "settings";
       showBackdrop(null);
@@ -1188,6 +1303,7 @@
           onSelect={(g) => {
             if (cfg?.console_mode) {
               consoleId = g.id;
+              consoleGalleryOpen = false;
               playGame(g);
               return;
             }
@@ -1214,6 +1330,8 @@
             {running}
             linux={os === "linux"}
             onToast={pushToast}
+            gallery={consoleGalleryOpen}
+            onGalleryClose={() => closeConsoleGallery(true)}
           />
         {/if}
       </div>

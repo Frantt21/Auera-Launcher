@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { fade } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import { t } from "../lib/i18n";
@@ -12,6 +12,8 @@
   export let running = null;
   export let linux = false;
   export let onToast = () => {};
+  export let gallery = false;
+  export let onGalleryClose = () => {};
 
   const LOGO_WIDTH = 480;
   const SHOT_WIDTH = 640;
@@ -28,14 +30,12 @@
   let logoPath = null;
   let logoUrl = null;
   let shots = [];
-  let shotIndex = 0;
   let shotsId = null;
   let shotsTimer = 0;
-  let shotPath = null;
-  let shotSrc = null;
-  let shotWarm = 0;
+  let thumbUrls = {};
+  let thumbWarm = 0;
   let stopping = false;
-  let galleryOpen = false;
+  let lightboxOpen = false;
   let galleryIndex = 0;
   let gallerySrc = null;
   let galleryWarm = 0;
@@ -46,12 +46,16 @@
     listen("game-shots", (event) => {
       if (event.payload.id !== game.id) return;
       shots = event.payload.shots ?? [];
-      if (shotIndex >= shots.length) shotIndex = Math.max(0, shots.length - 1);
+      if (galleryIndex >= shots.length) galleryIndex = Math.max(0, shots.length - 1);
     }).then((stop) => {
       off = stop;
     });
     const onKey = (event) => {
-      if (!galleryOpen) return;
+      if (event.key === "Escape" && gallery && !lightboxOpen) {
+        onGalleryClose();
+        return;
+      }
+      if (!lightboxOpen) return;
       if (event.key === "Escape") closeGallery();
       else if (event.key === "ArrowLeft") stepGallery(-1);
       else if (event.key === "ArrowRight") stepGallery(1);
@@ -64,14 +68,9 @@
     };
   });
 
-  $: if (game) scheduleShots(game.id);
+  $: if (gallery && game) scheduleShots(game.id);
+  $: if (gallery) warmThumbs(shots, mediaBase);
   $: if (game?.art?.logo !== logoPath) loadLogo(game?.art?.logo);
-  $: shotPath = shots[shotIndex] ?? null;
-  $: if (shotPath) {
-    warmShot(shotPath, mediaBase);
-  } else {
-    clearShot();
-  }
   $: playtime =
     game.playtime_min === 0
       ? "—"
@@ -88,13 +87,14 @@
   })();
   $: isRunning = running?.id === game.id;
 
-  // Espera a que el foco se asiente antes de pedir capturas. Al navegar por la
-  // consola se tocaban muchos juegos seguidos y se acumulaban descargas.
+  // La galería solo se carga cuando se abre; así navegar por las tarjetas no
+  // dispara descargas ni decodifica capturas del juego enfocado.
   function scheduleShots(id) {
     if (!id || id === shotsId) return;
     shotsId = id;
     shots = [];
-    shotIndex = 0;
+    lightboxOpen = false;
+    galleryWarm++;
     clearTimeout(shotsTimer);
     shotsTimer = setTimeout(() => {
       shotsTimer = 0;
@@ -102,18 +102,16 @@
     }, SHOT_DELAY);
   }
 
-  function clearShot() {
-    shotWarm++;
-    shotSrc = null;
-  }
-
-  // La captura solo se muestra cuando su miniatura ya está en caché; así el
-  // protocolo no decodifica la imagen original en el hilo de la interfaz.
-  async function warmShot(path, base) {
-    const token = ++shotWarm;
-    await warmMedia(path, SHOT_WIDTH);
-    if (token !== shotWarm || path !== shotPath || base !== mediaBase) return;
-    shotSrc = mediaUrl(base, path, SHOT_WIDTH);
+  // Cada miniatura se muestra cuando su copia reducida ya está en caché.
+  function warmThumbs(list, base) {
+    const token = ++thumbWarm;
+    for (const path of list) {
+      if (thumbUrls[path]) continue;
+      warmMedia(path, SHOT_WIDTH).then(() => {
+        if (token !== thumbWarm || !gallery) return;
+        thumbUrls = { ...thumbUrls, [path]: mediaUrl(base, path, SHOT_WIDTH) };
+      });
+    }
   }
 
   // El logo entra cuando su miniatura ya está en caché.
@@ -126,30 +124,25 @@
     logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
   }
 
-  function stepShot(step) {
-    if (shots.length < 2) return;
-    shotIndex = (shotIndex + step + shots.length) % shots.length;
-  }
-
   async function showGallery(index) {
     const path = shots[index];
     const token = ++galleryWarm;
     gallerySrc = null;
     if (!path) return;
     await warmMedia(path, GALLERY_WIDTH);
-    if (token !== galleryWarm || !galleryOpen || galleryIndex !== index) return;
+    if (token !== galleryWarm || !lightboxOpen || galleryIndex !== index) return;
     gallerySrc = mediaUrl(mediaBase, path, GALLERY_WIDTH);
   }
 
   function openGallery(index) {
     if (!shots[index]) return;
     galleryIndex = index;
-    galleryOpen = true;
+    lightboxOpen = true;
     showGallery(index);
   }
 
   function closeGallery() {
-    galleryOpen = false;
+    lightboxOpen = false;
     galleryWarm++;
   }
 
@@ -192,44 +185,6 @@
     {/if}
   </div>
 
-  <div class="console-shot" class:empty={!shotSrc}>
-    {#if shotSrc}
-      <button
-        class="shots-open"
-        aria-label={$t("detail.openShot", { values: { index: shotIndex + 1 } })}
-        onclick={() => openGallery(shotIndex)}
-      >
-        {#key shotSrc}
-          <img
-            src={shotSrc}
-            alt={$t("detail.shotAlt", { values: { name: game.title, current: shotIndex + 1, total: shots.length } })}
-            decoding="async"
-            in:fade={{ duration: 450 }}
-            out:fade={{ duration: 450 }}
-          />
-        {/key}
-      </button>
-    {/if}
-    {#if shots.length > 1}
-      <button class="console-shot-arrow prev" aria-label={$t("detail.previousShot")} onclick={() => stepShot(-1)}>
-        <Icon name="back" size={16} />
-      </button>
-      <button class="console-shot-arrow next" aria-label={$t("detail.nextShot")} onclick={() => stepShot(1)}>
-        <Icon name="next" size={16} />
-      </button>
-      <div class="console-shot-dots">
-        {#each shots as shot, index (shot)}
-          <button
-            class="shots-dot"
-            class:active={index === shotIndex}
-            aria-label={$t("detail.goToShot", { values: { index: index + 1 } })}
-            onclick={() => (shotIndex = index)}
-          ></button>
-        {/each}
-      </div>
-    {/if}
-  </div>
-
   <div class="console-panel">
     <div class="console-details">
       <div class="console-meta">
@@ -259,7 +214,50 @@
   </div>
 </div>
 
-{#if galleryOpen && shots.length}
+{#if gallery}
+  <div
+    class="console-gallery"
+    role="region"
+    aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}
+    tabindex="-1"
+    in:fly={{ y: 220, duration: 220 }}
+    out:fly={{ y: 220, duration: 160 }}
+  >
+    <div class="console-gallery-head">
+      <span>{$t("detail.galleryLabel", { values: { name: game.title } })}</span>
+      <button class="console-gallery-close" aria-label={$t("common.close")} onclick={onGalleryClose}>
+        <Icon name="chevron" size={16} />
+      </button>
+    </div>
+
+    <div class="console-gallery-row">
+      {#if shots.length}
+        {#each shots as shot, index (shot)}
+          <button
+            class="console-shot-thumb"
+            class:active={index === galleryIndex}
+            aria-label={$t("detail.openShot", { values: { index: index + 1 } })}
+            onclick={() => openGallery(index)}
+          >
+            {#if thumbUrls[shot]}
+              <img
+                src={thumbUrls[shot]}
+                alt={$t("detail.shotAlt", { values: { name: game.title, current: index + 1, total: shots.length } })}
+                decoding="async"
+              />
+            {:else}
+              <span class="console-shot-skeleton"></span>
+            {/if}
+          </button>
+        {/each}
+      {:else}
+        <div class="console-gallery-empty">{$t("detail.loading")}</div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+{#if lightboxOpen && shots.length}
   <div
     class="gallery"
     role="dialog"
