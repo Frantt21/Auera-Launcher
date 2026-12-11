@@ -671,6 +671,16 @@ button.danger2 {
     top: 36px;
 }
 
+/* Al cambiar el alto del contenido durante un cruce, compensa la pantalla que
+   sigue visible para que no se desplace mientras se desvanece. */
+.shell:not(.console) .content:not(.library-view) .library-screen {
+    top: -20px;
+}
+
+.shell:not(.console) .content.library-view .detail-screen {
+    top: 20px;
+}
+
 .screen {
     position: absolute;
     inset: 0;
@@ -723,13 +733,11 @@ button.danger2 {
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
-    transition:
-        background 0.4s ease,
-        filter 0.2s ease;
+    transition: background 0.2s ease;
 }
 
 .detail-play:hover:not(:disabled) {
-    filter: brightness(1.12);
+    background: color-mix(in srgb, var(--glow) 86%, #ffffff);
 }
 
 .detail-play:disabled {
@@ -747,21 +755,17 @@ button.danger2 {
     justify-content: center;
     border: none;
     border-radius: 50%;
-    background: var(--glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    background: rgba(8, 8, 11, 0.58);
     color: var(--text);
     cursor: pointer;
     transition:
         background 0.12s ease,
         color 0.12s ease,
-        border-color 0.12s ease,
         opacity 0.12s ease;
 }
 
 .detail-options:hover {
-    border-color: rgba(255, 255, 255, 0.22);
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.16);
 }
 
 .detail-stop:hover:not(:disabled) {
@@ -791,7 +795,6 @@ button.danger2 {
     justify-content: space-between;
     gap: clamp(8px, 1vw, 16px);
     padding: 14px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius);
     background: var(--glass);
     backdrop-filter: blur(18px);
@@ -1974,7 +1977,6 @@ button.danger2 {
 .gallery-dots .shots-dot {
     width: 9px;
     height: 9px;
-    box-shadow: 0 0 4px rgba(0, 0, 0, 0.75);
 }
 
 .shots-arrow {
