@@ -668,7 +668,116 @@
     if (el.closest(".console-topbar")) return "topbar";
     if (el.closest(".card-grid")) return "cards";
     if (el.closest(".console-side")) return "info";
+    if (el.closest(".settings-nav")) return "settings-nav";
+    if (el.closest(".settings-pane")) return "settings-content";
     return null;
+  }
+
+  function focusSettingsCategory() {
+    const nav = document.querySelector(".settings-nav");
+    const target = nav?.querySelector("button.active") ?? nav?.querySelector("button");
+    if (!target) return false;
+    focusElement(target);
+    return true;
+  }
+
+  function focusSettingsCategorySoon() {
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = 0;
+      focusSettingsCategory();
+    }, 80);
+  }
+
+  function focusSettingsContent() {
+    const pane = document.querySelector(".settings-pane");
+    const first = pane ? focusables(pane)[0] : null;
+    if (first) focusElement(first);
+    return true;
+  }
+
+  // Agrupa los controles de Ajustes por filas visuales para que abajo/arriba
+  // recorran siempre el siguiente campo, sin depender de la geometría espacial.
+  function settingsRows(pane) {
+    const entries = focusables(pane).map((el) => ({ el, rect: el.getBoundingClientRect() }));
+    entries.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const rows = [];
+    for (const entry of entries) {
+      const row = rows[rows.length - 1];
+      if (row) {
+        const overlap = Math.min(row.bottom, entry.rect.bottom) - Math.max(row.top, entry.rect.top);
+        const minHeight = Math.min(row.bottom - row.top, entry.rect.height);
+        if (overlap > minHeight * 0.55) {
+          row.top = Math.min(row.top, entry.rect.top);
+          row.bottom = Math.max(row.bottom, entry.rect.bottom);
+          row.items.push(entry);
+          continue;
+        }
+      }
+      rows.push({ top: entry.rect.top, bottom: entry.rect.bottom, items: [entry] });
+    }
+    for (const row of rows) row.items.sort((a, b) => a.rect.left - b.rect.left);
+    return rows;
+  }
+
+  function nearestInSettingsRow(row, fromRect) {
+    const x = fromRect.left + fromRect.width / 2;
+    let best = row.items[0];
+    let bestDistance = Infinity;
+    for (const item of row.items) {
+      const center = item.rect.left + item.rect.width / 2;
+      const distance = Math.abs(center - x);
+      if (distance < bestDistance) {
+        best = item;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  function navigateSettingsContent(direction, active) {
+    const pane = active.closest(".settings-pane");
+    if (!pane) return false;
+    const rows = settingsRows(pane);
+    if (!rows.length) return false;
+    const activeRect = active.getBoundingClientRect();
+    const rowIndex = rows.findIndex((row) => row.items.some((item) => item.el === active));
+    if (rowIndex === -1) return false;
+
+    if (direction === "up") {
+      if (rowIndex === 0) return false;
+      focusElement(nearestInSettingsRow(rows[rowIndex - 1], activeRect).el);
+      return true;
+    }
+    if (direction === "down") {
+      if (rowIndex >= rows.length - 1) return true;
+      focusElement(nearestInSettingsRow(rows[rowIndex + 1], activeRect).el);
+      return true;
+    }
+    if (direction === "left" || direction === "right") {
+      const row = rows[rowIndex];
+      const index = row.items.findIndex((item) => item.el === active);
+      if (index === -1) return false;
+      const next = clamp(index + (direction === "left" ? -1 : 1), 0, row.items.length - 1);
+      if (next !== index) focusElement(row.items[next].el);
+      return true;
+    }
+    return false;
+  }
+
+  function stepSettingsTab(step) {
+    const tabs = [...document.querySelectorAll(".settings-nav button")].filter(isVisible);
+    if (!tabs.length) return false;
+    const active = document.activeElement instanceof Element
+      ? document.activeElement.closest(".settings-nav button")
+      : null;
+    const index = active ? tabs.indexOf(active) : -1;
+    const target = index === -1
+      ? (step > 0 ? 0 : tabs.length - 1)
+      : clamp(index + step, 0, tabs.length - 1);
+    tabs[target].click();
+    focusElement(tabs[target]);
+    return true;
   }
 
   function focusNearest(selector, from) {
@@ -753,8 +862,28 @@
         const bar = active.closest(".console-topbar");
         if (bar) navigate(direction, bar, view);
       } else if (direction === "down") {
-        focusNearest(".card-grid .game-card", active);
+        if (view === "settings") focusSettingsCategory();
+        else focusNearest(".card-grid .game-card", active);
       }
+      return true;
+    }
+
+    if (zone === "settings-nav") {
+      const nav = active.closest(".settings-nav");
+      if (!nav) return false;
+      if (direction === "down") {
+        focusSettingsContent();
+      } else if (direction === "up") {
+        focusNearest(".console-tabs button", active);
+      } else {
+        navigate(direction, nav, view);
+      }
+      return true;
+    }
+
+    if (zone === "settings-content") {
+      const moved = navigateSettingsContent(direction, active);
+      if (!moved && direction === "up") focusSettingsCategory();
       return true;
     }
 
@@ -832,7 +961,11 @@
     if (custom) return custom;
     const aria = target.getAttribute("aria-label");
     if (aria) return aria;
-    const text = (target.textContent ?? "").replace(/\s+/g, " ").trim();
+    let text = (target.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text && target instanceof HTMLElement) {
+      const label = target.closest("label");
+      text = (label?.textContent ?? "").replace(/\s+/g, " ").trim();
+    }
     if (!text) return translate("gamepad.select");
     return text.length > 32 ? `${text.slice(0, 31)}…` : text;
   }
@@ -929,7 +1062,7 @@
       case "left":
       case "right":
         if (navigateMenu(nav)) break;
-        if (cfg?.console_mode && view === "library" && navigateConsole(nav)) break;
+        if (cfg?.console_mode && navigateConsole(nav)) break;
         navigate(nav, scope, view);
         break;
       case "confirm": {
@@ -985,14 +1118,17 @@
         }
         break;
       }
-      case "menu":
+      case "menu": {
         if (adjusting) cancelAdjust();
         contextMenu = null;
         pendingDelete = null;
-        view = view === "settings" ? "library" : "settings";
+        const openingSettings = view !== "settings";
+        view = openingSettings ? "settings" : "library";
         showBackdrop(null);
-        refocusSoon();
+        if (openingSettings && cfg?.console_mode) focusSettingsCategorySoon();
+        else refocusSoon();
         break;
+      }
       case "context": {
         const active = currentFocus(scope);
         if (!active?.matches("[data-gamepad-context='true']")) break;
@@ -1007,6 +1143,7 @@
         break;
       }
       case "previous_section": {
+        if (cfg?.console_mode && view === "settings" && scope === document.querySelector(".shell") && stepSettingsTab(-1)) break;
         if (stepConsoleCard(-1)) break;
         if (scope !== document.querySelector(".shell")) break;
         const rail = document.querySelector(".rail");
@@ -1015,6 +1152,7 @@
         break;
       }
       case "next_section": {
+        if (cfg?.console_mode && view === "settings" && scope === document.querySelector(".shell") && stepSettingsTab(1)) break;
         if (stepConsoleCard(1)) break;
         if (scope !== document.querySelector(".shell")) break;
         const content = document.querySelector(".content");
