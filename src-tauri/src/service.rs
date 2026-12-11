@@ -43,6 +43,8 @@ pub struct RunningGame {
     pub launching: bool,
     #[serde(skip)]
     pub pid: Option<u32>,
+    #[serde(skip)]
+    pub external: bool,
 }
 
 pub struct Service {
@@ -120,11 +122,12 @@ impl Service {
     /// Cierra el juego en curso matando su grupo de procesos. El hilo que
     /// espera al proceso se encarga de limpiar el estado y sumar el tiempo.
     pub fn stop_game(&self) -> Result<(), String> {
-        let (pid, id) = {
+        let (pid, id, external) = {
             let running = self.running.lock().unwrap();
             let running = running.as_ref().ok_or("No hay ningún juego en ejecución")?;
-            (running.pid.ok_or("El juego todavía se está iniciando")?, running.id.clone())
+            (running.pid, running.id.clone(), running.external)
         };
+        let game = self.library.lock().unwrap().get(&id).cloned();
 
         #[cfg(unix)]
         {
@@ -158,6 +161,27 @@ impl Service {
                 }
             }
 
+            if external {
+                let mut pids = game
+                    .as_ref()
+                    .map(game_processes)
+                    .unwrap_or_default();
+                if let Some(pid) = pid {
+                    pids.push(pid);
+                }
+                pids.sort_unstable();
+                pids.dedup();
+                if pids.is_empty() {
+                    self.clear_running();
+                    return Ok(());
+                }
+                signal_pids(&pids, "-TERM");
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                signal_pids(&pids, "-KILL");
+                return Ok(());
+            }
+
+            let pid = pid.ok_or("El juego todavía se está iniciando")?;
             let pg = format!("-{pid}");
             let pid_s = pid.to_string();
             let mut pids = descendants(pid);
@@ -168,7 +192,6 @@ impl Service {
             let _ = std::process::Command::new("kill").args(["-TERM", &pid_s]).status();
             signal_pids(&pids, "-TERM");
             // Para Proton/Wine cerramos también el servidor del prefijo.
-            let game = self.library.lock().unwrap().get(&id).cloned();
             let mut wine_prefix = None;
             let mut wine_server = std::path::PathBuf::from("wineserver");
             if let Some(game) = game.as_ref() {
@@ -209,6 +232,7 @@ impl Service {
 
         #[cfg(windows)]
         {
+            let pid = pid.ok_or("El juego todavía se está iniciando")?;
             let status = std::process::Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .status()
@@ -377,6 +401,7 @@ impl Service {
                 title: game.title.clone(),
                 launching: true,
                 pid: None,
+                external: false,
             });
         }
         self.emit_running();
@@ -467,6 +492,7 @@ impl Service {
                 return Err(format!("{}: {e}", game.title));
             }
         };
+        let external = plan.kind() == crate::launch::PlanKind::EpicUri;
         let mut child = match plan.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -477,9 +503,71 @@ impl Service {
         let pid = child.id();
         if let Some(running) = self.running.lock().unwrap().as_mut() {
             running.launching = false;
-            running.pid = Some(pid);
+            running.external = external;
+            if !external {
+                running.pid = Some(pid);
+            }
         }
         self.emit_running();
+
+        if external {
+            let app = self.app.clone();
+            let id_owned = id.to_string();
+            let started = Instant::now();
+            let game_for_thread = game.clone();
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(180);
+                let mut found = false;
+                while Instant::now() < deadline {
+                    if !running_is(&app, &id_owned) {
+                        return;
+                    }
+                    let pids = game_processes(&game_for_thread);
+                    if !pids.is_empty() {
+                        found = true;
+                        let service = app.state::<Service>();
+                        let mut running = service.running.lock().unwrap();
+                        if let Some(current) = running.as_mut() {
+                            if current.id == id_owned {
+                                current.pid = pids.first().copied();
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                if !found {
+                    let service = app.state::<Service>();
+                    if running_is(&app, &id_owned) {
+                        service.clear_running();
+                        service.log(format!("No se detectó el proceso de {}", game_for_thread.title));
+                    }
+                    return;
+                }
+
+                let mut absent = 0;
+                loop {
+                    if !running_is(&app, &id_owned) {
+                        return;
+                    }
+                    if game_processes(&game_for_thread).is_empty() {
+                        absent += 1;
+                        if absent >= 2 {
+                            break;
+                        }
+                    } else {
+                        absent = 0;
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                finish_session(&app, &id_owned, started);
+            });
+            self.log(format!("Lanzando {}", game.title));
+            return Ok(());
+        }
 
         let wine_prefix = if cfg!(unix) && game.needs_wine() {
             game.prefix.clone().map(|p| prefix::expand(&p.to_string_lossy()))
@@ -509,12 +597,7 @@ impl Service {
                 let server = wine_server.clone().unwrap_or_else(|| std::path::PathBuf::from("wineserver"));
                 let compat = prefix::compat_dir(prefix);
                 loop {
-                    let still_running = {
-                        let service = app.state::<Service>();
-                        let running = service.running.lock().unwrap();
-                        running.as_ref().map(|r| r.id.as_str()) == Some(id_owned.as_str())
-                    };
-                    if !still_running {
+                    if !running_is(&app, &id_owned) {
                         break;
                     }
                     let status = std::process::Command::new(&server)
@@ -538,28 +621,128 @@ impl Service {
                     std::thread::sleep(std::time::Duration::from_secs(2));
                 }
             }
-            let minutes = (started.elapsed().as_secs() / 60).max(1) as u64;
-            let service = app.state::<Service>();
-            let should_finish = {
-                let running = service.running.lock().unwrap();
-                running.as_ref().map(|r| r.id.as_str()) == Some(id_owned.as_str())
-            };
-            if should_finish {
-                {
-                    let mut lib = service.library.lock().unwrap();
-                    if let Some(g) = lib.get_mut(&id_owned) {
-                        g.playtime_min += minutes;
-                        g.last_played = Some(unix_now());
-                    }
-                    lib.save();
-                }
-                service.clear_running();
-                service.log(format!("Sesión finalizada (+{minutes} min)"));
-                service.emit_library();
-            }
+            finish_session(&app, &id_owned, started);
         });
         Ok(())
     }
+}
+
+fn running_is(app: &AppHandle, id: &str) -> bool {
+    let service = app.state::<Service>();
+    let running = service.running.lock().unwrap();
+    running.as_ref().map(|r| r.id.as_str()) == Some(id)
+}
+
+fn finish_session(app: &AppHandle, id: &str, started: Instant) {
+    let minutes = (started.elapsed().as_secs() / 60).max(1) as u64;
+    let service = app.state::<Service>();
+    if !running_is(app, id) {
+        return;
+    }
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(g) = lib.get_mut(id) {
+            g.playtime_min += minutes;
+            g.last_played = Some(unix_now());
+        }
+        lib.save();
+    }
+    service.clear_running();
+    service.log(format!("Sesión finalizada (+{minutes} min)"));
+    service.emit_library();
+}
+
+#[cfg(unix)]
+fn game_processes(game: &Game) -> Vec<u32> {
+    let install = std::fs::canonicalize(&game.install_dir)
+        .unwrap_or_else(|_| game.install_dir.clone());
+    let install_text = install.to_string_lossy().to_string();
+    let install_win = format!("Z:{}", install_text.replace('/', "\\"));
+    let prefix = game
+        .prefix
+        .as_ref()
+        .map(|path| prefix::expand(&path.to_string_lossy()))
+        .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
+    let prefix_text = prefix.as_ref().map(|path| path.to_string_lossy().to_string());
+    let compat_text = prefix
+        .as_ref()
+        .map(|path| prefix::compat_dir(path).to_string_lossy().to_string());
+    let exe_name = game
+        .executable
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase());
+    let me = std::process::id();
+
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        let proc = entry.path();
+        let raw = std::fs::read(proc.join("cmdline")).unwrap_or_default();
+        let cmdline = String::from_utf8_lossy(&raw).replace('\0', " ");
+        let comm = std::fs::read_to_string(proc.join("comm")).unwrap_or_default();
+        let comm = comm.trim_end().to_string();
+        let exe = std::fs::read_link(proc.join("exe")).ok();
+        let exe_match = exe
+            .as_ref()
+            .map(|path| path.starts_with(&install))
+            .unwrap_or(false);
+        let cmd_match = !install_text.is_empty() && cmdline.contains(&install_text);
+        let win_match = !install_win.is_empty()
+            && cmdline
+                .to_ascii_lowercase()
+                .contains(&install_win.to_ascii_lowercase());
+        let comm_lower = comm.to_ascii_lowercase();
+        let name_match = prefix.is_none()
+            && exe_name
+                .as_ref()
+                .map(|name| {
+                    cmdline.to_ascii_lowercase().contains(name)
+                        || (!comm_lower.is_empty()
+                            && (comm_lower.starts_with(name) || name.starts_with(&comm_lower)))
+                })
+                .unwrap_or(false);
+        let mut env_match = false;
+        if !(exe_match || cmd_match || win_match || name_match) {
+            if let (Some(prefix_text), Some(compat_text)) =
+                (prefix_text.as_ref(), compat_text.as_ref())
+            {
+                let maybe_wine = cmdline.contains(".exe")
+                    || cmdline.contains(".ex")
+                    || cmdline.to_ascii_lowercase().contains("wine")
+                    || comm.to_ascii_lowercase().contains("wine");
+                if maybe_wine {
+                    let raw = std::fs::read(proc.join("environ")).unwrap_or_default();
+                    let env = String::from_utf8_lossy(&raw);
+                    env_match = env.split('\0').any(|kv| {
+                        kv == format!("WINEPREFIX={prefix_text}")
+                            || kv == format!("STEAM_COMPAT_DATA_PATH={compat_text}")
+                    });
+                }
+            }
+        }
+        if exe_match || cmd_match || win_match || env_match || name_match {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+#[cfg(not(unix))]
+fn game_processes(_game: &Game) -> Vec<u32> {
+    Vec::new()
 }
 
 // --- funciones libres que lanzan trabajo en segundo plano ---

@@ -144,6 +144,170 @@ pub fn egl_installations() -> Vec<EglInstallation> {
     found
 }
 
+pub fn egl_app_name(game: &Game) -> Option<String> {
+    let id = game.id.strip_prefix("epic:")?;
+    let install = std::fs::canonicalize(&game.install_dir)
+        .unwrap_or_else(|_| game.install_dir.clone());
+    for entry in egl_installations() {
+        let dir = std::fs::canonicalize(&entry.dir).unwrap_or_else(|_| entry.dir.clone());
+        if entry.item_id.eq_ignore_ascii_case(id)
+            || entry.artifact_id.eq_ignore_ascii_case(id)
+            || entry.installation_id.eq_ignore_ascii_case(id)
+            || dir == install
+        {
+            if !entry.artifact_id.trim().is_empty() {
+                return Some(entry.artifact_id);
+            }
+        }
+    }
+    None
+}
+
+pub fn launcher() -> Option<PathBuf> {
+    for name in ["EpicGamesLauncher", "epicgameslauncher", "epic-games-launcher"] {
+        if let Some(path) = which(name) {
+            return Some(path);
+        }
+    }
+
+    let home = home_dir();
+    for path in [
+        home.join("Applications/EpicGamesLauncher-x86_64.appimage"),
+        home.join("Applications/EpicGamesLauncher.AppImage"),
+        home.join(".local/bin/EpicGamesLauncher"),
+        PathBuf::from("/opt/EpicGamesLauncher/EpicGamesLauncher"),
+        PathBuf::from("/usr/bin/EpicGamesLauncher"),
+    ] {
+        if is_executable(&path) {
+            return Some(path);
+        }
+    }
+
+    let mut dirs = vec![
+        home.join(".local/share/applications"),
+        PathBuf::from("/usr/share/applications"),
+        PathBuf::from("/usr/local/share/applications"),
+        PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+        home.join(".local/share/flatpak/exports/share/applications"),
+    ];
+    if let Some(data) = dirs::data_dir() {
+        dirs.push(data.join("applications"));
+    }
+    for dir in dirs {
+        if let Some(found) = desktop_launcher(&dir) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn desktop_launcher(dir: &Path) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let is_epic = raw.lines().any(|line| {
+            line.trim() == "Name=Epic Games"
+                || (line.trim().starts_with("Exec=")
+                    && (line.contains("EpicGamesLauncher")
+                        || line.contains("epicgameslauncher")
+                        || line.contains("epic-games-launcher")))
+        });
+        if !is_epic {
+            continue;
+        }
+        for line in raw.lines() {
+            if let Some(exec) = line.strip_prefix("Exec=") {
+                if let Some(program) = exec_program(exec) {
+                    let name = program
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let launcher_name = name.contains("epicgameslauncher")
+                        || name.contains("epic-games-launcher");
+                    if launcher_name && is_executable(&program) {
+                        return Some(program);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn exec_program(exec: &str) -> Option<PathBuf> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for c in exec.chars() {
+        if escaped {
+            current.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                current.push(c);
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(c);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+
+    let mut tokens = tokens.into_iter();
+    let first = tokens.next()?;
+    if first == "env" {
+        return tokens
+            .find(|token| !token.contains('='))
+            .map(PathBuf::from);
+    }
+    Some(PathBuf::from(first))
+}
+
+fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(program);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn read_egl(entry: &EglInstallation, titles: &HashMap<String, String>) -> Option<Game> {
     let executable = entry
         .launch_executable
