@@ -85,6 +85,7 @@ pub struct Gamepad {
     stick_y: bool,
     last_repeat: Instant,
     held: Option<Nav>,
+    held_buttons: Vec<Nav>,
 }
 
 const PRESS: f32 = 0.55;
@@ -108,6 +109,7 @@ impl Gamepad {
             stick_y: false,
             last_repeat: Instant::now(),
             held: None,
+            held_buttons: Vec::new(),
         };
         pad.refresh_identity();
         Some(pad)
@@ -202,7 +204,19 @@ impl Gamepad {
             match event.event {
                 EventType::ButtonPressed(button, _) => {
                     if let Some(nav) = map_button(button, &self.bindings) {
+                        if is_direction(nav) {
+                            self.held_buttons.retain(|held| *held != nav);
+                            self.held_buttons.push(nav);
+                            self.last_repeat = Instant::now();
+                        }
                         navs.push(nav);
+                    }
+                }
+                EventType::ButtonReleased(button, _) => {
+                    if let Some(nav) = map_button(button, &self.bindings) {
+                        if is_direction(nav) {
+                            self.held_buttons.retain(|held| *held != nav);
+                        }
                     }
                 }
                 EventType::AxisChanged(axis, value, _) => {
@@ -242,16 +256,18 @@ impl Gamepad {
     }
 
     fn repeat(&mut self, navs: &mut Vec<Nav>) {
-        let Some(nav) = self.held else { return };
+        let stick = if self.stick_x || self.stick_y {
+            self.held
+        } else {
+            self.held = None;
+            None
+        };
+        let Some(nav) = stick.or_else(|| self.held_buttons.last().copied()) else { return };
         if self.last_repeat.elapsed() < REPEAT {
             return;
         }
-        if self.stick_x || self.stick_y {
-            navs.push(nav);
-            self.last_repeat = Instant::now();
-        } else {
-            self.held = None;
-        }
+        navs.push(nav);
+        self.last_repeat = Instant::now();
     }
 }
 
@@ -340,6 +356,10 @@ fn battery_from_power(power: PowerInfo) -> GamepadBattery {
             percent: Some(100),
         },
     }
+}
+
+fn is_direction(nav: Nav) -> bool {
+    matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right)
 }
 
 fn map_button(button: Button, bindings: &Bindings) -> Option<Nav> {
