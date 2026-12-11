@@ -1590,14 +1590,14 @@ button.danger2 {
     overflow: hidden;
     position: relative;
     cursor: pointer;
-    transition:
-        transform 0.12s ease,
-        box-shadow 0.12s ease;
+    background: var(--surface-high);
+    transition: transform 0.12s ease;
 }
 
 .game-card:hover {
     transform: scale(1.02);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
+    outline: 4px solid color-mix(in srgb, var(--glow) 65%, transparent);
+    outline-offset: -1px;
 }
 
 .game-card .cover {
@@ -2070,9 +2070,9 @@ button.danger2 {
 
 .game-card.gp-focus,
 .game-card.gp-focus:focus {
-    outline: none;
+    outline: 4px solid color-mix(in srgb, var(--glow) 65%, transparent);
+    outline-offset: -1px;
     transform: scale(1.02);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
 }
 
 .game-card.gp-focus .title {
@@ -2265,7 +2265,7 @@ button.danger2 {
 }
 
 .console-exit:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 0, 0, 0.14);
     color: var(--text);
 }
 
@@ -2324,6 +2324,122 @@ button.danger2 {
 
 .shell.console .content.library-view {
     top: 64px;
+}
+
+/* Ajustes en modo consola: categorías en fila y contenido a pantalla completa. */
+.shell.console .settings {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+    margin-top: 0;
+    padding: 18px 34px 26px;
+}
+
+.shell.console .settings-nav {
+    position: relative;
+    top: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 16px;
+}
+
+.shell.console .settings-nav button {
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 16px;
+}
+
+.shell.console .settings-pane {
+    border-radius: 16px;
+}
+
+.shell.console .settings-pane > .side-pane {
+    padding: 26px 30px 30px;
+}
+
+.shell.console .settings-card {
+    gap: 32px;
+}
+
+.shell.console .side-section h4 {
+    margin-bottom: 12px;
+    font-size: 18px;
+}
+
+.shell.console .side-section h4::before {
+    width: 4px;
+    height: 18px;
+}
+
+.shell.console .side-hint {
+    max-width: none;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.shell.console .side-path {
+    font-size: 14px;
+}
+
+.shell.console .check-row {
+    gap: 12px;
+    min-height: 38px;
+    font-size: 16px;
+}
+
+.shell.console .check-row input[type="checkbox"] {
+    width: 46px;
+    height: 28px;
+    background-size: 20px 20px;
+    background-position: left 4px center;
+}
+
+.shell.console .check-row input[type="checkbox"]:checked {
+    background-position: right 4px center;
+}
+
+.shell.console .settings-input {
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 15px;
+}
+
+.shell.console .settings-field {
+    gap: 6px;
+    margin-top: 14px;
+    font-size: 13px;
+}
+
+.shell.console .settings-field > span {
+    font-size: 14px;
+}
+
+.shell.console .settings-field.inline {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+    gap: 18px;
+}
+
+.shell.console .settings .dropdown-toggle {
+    min-height: 46px;
+    padding: 0 14px;
+    border-radius: 12px;
+    font-size: 15px;
+}
+
+.shell.console .launcher-grid {
+    grid-template-columns: repeat(auto-fill, 210px);
+    gap: 16px;
+}
+
+.shell.console .gamepad-bindings {
+    gap: 0 22px;
+}
+
+.shell.console .watched-item {
+    padding: 10px 12px;
+    font-size: 14px;
 }
 
 /* Fila única arriba; si los juegos no caben se desplaza en horizontal. */
@@ -2634,15 +2750,51 @@ button.danger2 {
     font-weight: 700;
 }
 
-.shell.console button.gp-focus:not(.console-tab):not(.console-shot-arrow):not(.shots-dot):not(.shots-open),
-.shell.console button.gp-focus:not(.console-tab):not(.console-shot-arrow):not(.shots-dot):not(.shots-open):focus {
+.shell.console button.gp-focus:not(.console-tab):not(.console-exit):not(.console-shot-arrow):not(.shots-dot):not(.shots-open),
+.shell.console button.gp-focus:not(.console-tab):not(.console-exit):not(.console-shot-arrow):not(.shots-dot):not(.shots-open):focus {
     background-color: rgba(255, 255, 255, 0.14);
+    color: var(--text);
+}
+
+.shell.console .console-exit.gp-focus,
+.shell.console .console-exit.gp-focus:focus {
+    background: rgba(255, 0, 0, 0.14);
     color: var(--text);
 }
 
 .shell.console .context-menu button.danger.gp-focus,
 .shell.console .context-menu button.danger.gp-focus:focus {
     background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+.shell.console .settings-nav button.gp-focus,
+.shell.console .settings-nav button.gp-focus:focus {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.shell.console .settings-pane .dropdown-toggle.gp-focus,
+.shell.console .settings-pane .dropdown-toggle.gp-focus:focus {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.shell.console .settings-pane .settings-input.gp-focus,
+.shell.console .settings-pane .settings-input.gp-focus:focus {
+    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    outline-offset: 2px;
+}
+
+.shell.console .settings-pane input[type="checkbox"].gp-focus,
+.shell.console .settings-pane input[type="checkbox"].gp-focus:focus {
+    outline: 2px solid color-mix(in srgb, var(--accent) 78%, transparent);
+    outline-offset: 3px;
+}
+
+.dropdown-menu button.gp-focus,
+.dropdown-menu button.gp-focus:focus {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text);
 }
 
 .shell.console .console-shot-arrow.gp-focus,
@@ -2658,9 +2810,9 @@ button.danger2 {
 /* El foco del mando se ve como el hover; sin aro extra. */
 .shell.console .game-card.gp-focus,
 .shell.console .game-card.gp-focus:focus {
-    outline: none;
+    outline: 4px solid color-mix(in srgb, var(--glow) 65%, transparent);
+    outline-offset: -1px;
     transform: scale(1.02);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
 }
 
 .shell.console .rail-fav.gp-focus {

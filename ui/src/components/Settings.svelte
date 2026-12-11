@@ -28,7 +28,9 @@
   $: TABS = [
     { key: "general", label: $t("settings.tabGeneral"), icon: "settings" },
     { key: "library", label: $t("settings.tabLibrary"), icon: "library" },
-    { key: "integrations", label: $t("settings.tabIntegrations"), icon: "gamepad" },
+    { key: "controls", label: $t("settings.tabControls"), icon: "gamepad" },
+    { key: "appearance", label: $t("settings.tabAppearance"), icon: "image" },
+    { key: "integrations", label: $t("settings.tabIntegrations"), icon: "zap" },
     { key: "compat", label: $t("settings.tabCompat"), icon: "sliders", linux: true },
     { key: "advanced", label: $t("settings.tabAdvanced"), icon: "info" },
   ];
@@ -345,43 +347,6 @@
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.input")}</h4>
-          <label class="check-row">
-            <input type="checkbox" bind:checked={cfg.gamepad_enabled} onchange={save} />
-            {$t("settings.gamepad")}
-          </label>
-          <p class="side-hint">{$t("settings.gamepadHint")}</p>
-          {#if cfg.gamepad_enabled}
-            <p class="side-hint">
-              {gamepadInfo?.name
-                ? $t("settings.gamepadDetected", { values: { name: gamepadInfo.name } })
-                : $t("settings.gamepadNotDetected")}
-            </p>
-            <label class="settings-field inline">
-              <span>{$t("settings.gamepadLayout")}</span>
-              <Dropdown
-                value={cfg.gamepad_layout ?? "auto"}
-                options={gamepadLayoutOptions}
-                onChange={setGamepadLayout}
-              />
-            </label>
-            <p class="side-hint">{$t("settings.gamepadBindingsHint")}</p>
-            <div class="gamepad-bindings">
-              {#each gamepadActions as action (action.key)}
-                <label class="settings-field">
-                  <span>{action.label}</span>
-                  <Dropdown
-                    value={action.value}
-                    options={gamepadButtonOptions}
-                    onChange={(value) => setGamepadBinding(action.key, value)}
-                  />
-                </label>
-              {/each}
-            </div>
-          {/if}
-        </section>
-
-        <section class="side-section">
           <h4>{$t("settings.window")}</h4>
           <p class="side-hint">
             {$t("settings.windowHint", { values: { w: Math.round(cfg.window_size[0]), h: Math.round(cfg.window_size[1]) } })}
@@ -391,53 +356,6 @@
             {$t("settings.consoleMode")}
           </label>
           <p class="side-hint">{$t("settings.consoleModeHint")}</p>
-        </section>
-
-        <section class="side-section">
-          <h4>{$t("settings.animatedBackground")}</h4>
-          <label class="check-row">
-            <input type="checkbox" bind:checked={cfg.light_rays} onchange={save} />
-            {$t("settings.enableAnimatedBackground")}
-          </label>
-          {#if cfg.light_rays}
-            <div class="settings-grid">
-              <label class="settings-field">
-                <span>{$t("settings.backgroundEffect")}</span>
-                <Dropdown value={cfg.background_effect ?? "light_rays"} options={effectOptions} onChange={setBackgroundEffect} />
-              </label>
-              <label class="settings-field">
-                <span>{$t("settings.backgroundFps")}</span>
-                <Dropdown value={fpsMode} options={fpsOptions} onChange={setBackgroundFps} />
-              </label>
-            </div>
-            {#if fpsMode === "custom"}
-              <label class="settings-field inline">
-                <span>{$t("settings.backgroundFpsCustom")}</span>
-                <input
-                  class="settings-input"
-                  type="number"
-                  min="1"
-                  max="240"
-                  value={cfg.background_fps}
-                  onchange={(e) => setCustomFps(e.currentTarget.value)}
-                />
-              </label>
-            {/if}
-            {#if cfg.background_effect === "grid_distortion"}
-              <p class="side-hint">{$t("settings.gridDistortionHint")}</p>
-            {:else}
-              <label class="settings-field inline">
-                <span>{$t("settings.backgroundColors")}</span>
-                <Dropdown value={cfg.background_colors ?? "neutral"} options={colorOptions} onChange={setBackgroundColors} />
-              </label>
-            {/if}
-          {/if}
-          <label class="check-row" style="margin-top:14px;">
-            <input type="checkbox" bind:checked={cfg.bg_clear_on_leave} onchange={save} />
-            {$t("settings.clearBackgroundOnLeave")}
-          </label>
-          <p class="side-hint">{$t("settings.animatedBackgroundHint")}</p>
-          <p class="side-hint">{$t("settings.clearBackgroundOnLeaveHint")}</p>
         </section>
       {:else if tab === "library"}
         <section class="side-section">
@@ -517,6 +435,90 @@
           {:else}
             <p class="side-hint">{$t("settings.noWatched")}</p>
           {/if}
+        </section>
+      {:else if tab === "controls"}
+        <section class="side-section">
+          <h4>{$t("settings.input")}</h4>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={cfg.gamepad_enabled} onchange={save} />
+            {$t("settings.gamepad")}
+          </label>
+          <p class="side-hint">{$t("settings.gamepadHint")}</p>
+          {#if cfg.gamepad_enabled}
+            <p class="side-hint">
+              {gamepadInfo?.name
+                ? $t("settings.gamepadDetected", { values: { name: gamepadInfo.name } })
+                : $t("settings.gamepadNotDetected")}
+            </p>
+            <label class="settings-field inline">
+              <span>{$t("settings.gamepadLayout")}</span>
+              <Dropdown
+                value={cfg.gamepad_layout ?? "auto"}
+                options={gamepadLayoutOptions}
+                onChange={setGamepadLayout}
+              />
+            </label>
+            <p class="side-hint">{$t("settings.gamepadBindingsHint")}</p>
+            <div class="gamepad-bindings">
+              {#each gamepadActions as action (action.key)}
+                <label class="settings-field">
+                  <span>{action.label}</span>
+                  <Dropdown
+                    value={action.value}
+                    options={gamepadButtonOptions}
+                    onChange={(value) => setGamepadBinding(action.key, value)}
+                  />
+                </label>
+              {/each}
+            </div>
+          {/if}
+        </section>
+      {:else if tab === "appearance"}
+        <section class="side-section">
+          <h4>{$t("settings.animatedBackground")}</h4>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={cfg.light_rays} onchange={save} />
+            {$t("settings.enableAnimatedBackground")}
+          </label>
+          {#if cfg.light_rays}
+            <div class="settings-grid">
+              <label class="settings-field">
+                <span>{$t("settings.backgroundEffect")}</span>
+                <Dropdown value={cfg.background_effect ?? "light_rays"} options={effectOptions} onChange={setBackgroundEffect} />
+              </label>
+              <label class="settings-field">
+                <span>{$t("settings.backgroundFps")}</span>
+                <Dropdown value={fpsMode} options={fpsOptions} onChange={setBackgroundFps} />
+              </label>
+            </div>
+            {#if fpsMode === "custom"}
+              <label class="settings-field inline">
+                <span>{$t("settings.backgroundFpsCustom")}</span>
+                <input
+                  class="settings-input"
+                  type="number"
+                  min="1"
+                  max="240"
+                  value={cfg.background_fps}
+                  onchange={(e) => setCustomFps(e.currentTarget.value)}
+                />
+              </label>
+            {/if}
+            {#if cfg.background_effect === "grid_distortion"}
+              <p class="side-hint">{$t("settings.gridDistortionHint")}</p>
+            {:else}
+              <label class="settings-field inline">
+                <span>{$t("settings.backgroundColors")}</span>
+                <Dropdown value={cfg.background_colors ?? "neutral"} options={colorOptions} onChange={setBackgroundColors} />
+              </label>
+            {/if}
+          {/if}
+          <label class="check-row" style="margin-top:14px;">
+            <input type="checkbox" bind:checked={cfg.bg_clear_on_leave} onchange={save} />
+            {$t("settings.clearBackgroundOnLeave")}
+          </label>
+          <p class="side-hint">{$t("settings.animatedBackgroundHint")}</p>
+          <p class="side-hint">{$t("settings.clearBackgroundOnLeaveHint")}</p>
         </section>
       {:else if tab === "integrations"}
         <section class="side-section">

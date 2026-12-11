@@ -152,6 +152,8 @@
   "settings": {
     "tabGeneral": "General",
     "tabLibrary": "Library",
+    "tabControls": "Controls",
+    "tabAppearance": "Appearance",
     "tabIntegrations": "Integrations",
     "tabCompat": "Compatibility",
     "tabAdvanced": "Advanced",
