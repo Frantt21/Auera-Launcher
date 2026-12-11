@@ -853,7 +853,8 @@
 
     if (zone === "lightbox") {
       const dialog = active.closest(".gallery");
-      if (dialog) navigate(direction, dialog, view);
+      if (!dialog) return false;
+      if (direction !== "up") navigate(direction, dialog, view);
       return true;
     }
 
@@ -901,7 +902,7 @@
 
     if (zone === "gallery") {
       if (direction === "up") {
-        closeConsoleGallery(true);
+        if (!document.querySelector(".gallery")) closeConsoleGallery(true);
       } else if (direction === "left" || direction === "right") {
         if (active.matches(".console-shot-thumb")) {
           navigate(direction, active.closest(".console-gallery-row"), view);
