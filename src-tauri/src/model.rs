@@ -224,6 +224,17 @@ impl Game {
         }
     }
 
+    /// Un juego marcado como Linux puede seguir usando un prefijo (Steam,
+    /// Heroic, Hydra, ejecutable añadido a mano...). No se limita a `needs_wine`.
+    pub fn may_use_prefix(&self) -> bool {
+        self.needs_wine()
+            || self.app_id.is_some()
+            || matches!(
+                self.source,
+                Source::Steam | Source::Epic | Source::Heroic | Source::Hydra
+            )
+    }
+
     /// Un juego de Windows es lanzable en Linux mediante Proton.
     pub fn compatible(&self) -> bool {
         if self.blocked {
