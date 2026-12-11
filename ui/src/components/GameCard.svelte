@@ -1,6 +1,7 @@
 <script>
   import { mediaUrl, glowOf } from "../lib/tauri";
   import { t } from "../lib/i18n";
+  import PlatformIcon from "./PlatformIcon.svelte";
 
   export let game;
   export let mediaBase;
@@ -39,7 +40,16 @@
       <span style="opacity:.5;">{game.title.slice(0,2).toUpperCase()}</span>
     </div>
   {/if}
-  <div class="title">{game.title}</div>
+  <div class="title">
+    <span class="title-name">{game.title}</span>
+    <span
+      class="title-platform"
+      title={game.platform === "linux" ? "Linux" : "Windows"}
+      aria-label={game.platform === "linux" ? "Linux" : "Windows"}
+    >
+      <PlatformIcon platform={game.platform} size={12} />
+    </span>
+  </div>
   {#if game.favorite}
     <span style="position:absolute;top:8px;left:8px;color:#ffd166;">★</span>
   {/if}
