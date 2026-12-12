@@ -212,14 +212,6 @@
       </div>
 
       <div class="console-status">
-        <button
-          class="console-exit"
-          data-tauri-drag-region="false"
-          onclick={onConsole}
-          aria-label={$t("titlebar.consoleOn")}
-        >
-          <Icon name="tv" size={18} />
-        </button>
         <div
           class="console-status-item"
           class:low={gamepadLow}
