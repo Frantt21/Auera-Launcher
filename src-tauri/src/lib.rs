@@ -14,6 +14,7 @@ pub mod prefix;
 pub mod prefs;
 pub mod scan;
 pub mod shortcut;
+pub mod steam_config;
 pub mod vdf;
 
 mod commands;
@@ -37,11 +38,22 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .register_uri_scheme_protocol("auera", |_ctx, request| media::respond(&request))
         .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
             service::start_background(app.handle().clone());
+
+            if config::Config::load().gamepad_priority && !steam_config::steam_running() {
+                if let Err(error) = steam_config::set_guide_focus(false) {
+                    app.state::<service::Service>()
+                        .log(format!("No se pudo aplicar la prioridad del mando: {error}"));
+                }
+            }
 
             // El launcher se oculta al lanzar un juego y se recupera desde la
             // bandeja del sistema mientras el juego está en primer plano.
@@ -126,6 +138,9 @@ pub fn run() {
             commands::warm_media,
             commands::set_config,
             commands::set_prefs,
+            commands::autostart_enabled,
+            commands::set_autostart,
+            commands::set_gamepad_priority,
             commands::set_backdrop_view,
             commands::update_game,
             commands::remove_game,

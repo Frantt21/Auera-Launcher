@@ -1,4 +1,5 @@
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::accent::Rgb;
 use crate::config::Config;
@@ -256,6 +257,27 @@ pub fn set_config(state: State<Service>, cfg: Config) {
 pub fn set_prefs(state: State<Service>, prefs: Prefs) {
     prefs.save();
     *state.prefs.lock().unwrap() = prefs;
+}
+
+#[tauri::command]
+pub fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_gamepad_priority(enabled: bool) -> Result<usize, String> {
+    crate::steam_config::set_guide_focus(!enabled)
 }
 
 /// Guarda el encuadre del fondo (desplazamiento normalizado y zoom).
