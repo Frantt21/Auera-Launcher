@@ -10,9 +10,7 @@
 
   export let game;
   export let mediaBase = "";
-  export let running = null;
   export let linux = false;
-  export let onToast = () => {};
   export let gallery = false;
   export let onGalleryClose = () => {};
 
@@ -35,7 +33,6 @@
   let shotsTimer = 0;
   let thumbUrls = {};
   let thumbWarm = 0;
-  let stopping = false;
   let lightboxOpen = false;
   let galleryIndex = 0;
   let gallerySrc = null;
@@ -101,7 +98,6 @@
     if (isNativeLinux) return $t("detail.tierNative");
     return "—";
   })();
-  $: isRunning = running?.id === game.id;
 
   // La galería solo se carga cuando se abre; así navegar por las tarjetas no
   // dispara descargas ni decodifica capturas del juego enfocado.
@@ -183,17 +179,6 @@
     showGallery(galleryIndex);
   }
 
-  async function stopGame() {
-    if (stopping) return;
-    stopping = true;
-    try {
-      await invoke("stop_game");
-    } catch (e) {
-      onToast(String(e));
-    } finally {
-      stopping = false;
-    }
-  }
 </script>
 
 <div class="console-side">
@@ -217,20 +202,6 @@
           {/if}
         </div>
 
-        {#if isRunning && !running.launching}
-          <div class="console-actions">
-            <button
-              class="ghost console-stop"
-              aria-label={$t("detail.closeGame")}
-              title={$t("detail.closeGameTitle", { values: { name: game.title } })}
-              disabled={stopping}
-              onclick={stopGame}
-            >
-              <Icon name="stop" size={16} />
-              {$t("detail.closeGame")}
-            </button>
-          </div>
-        {/if}
       </div>
     </div>
   {/key}

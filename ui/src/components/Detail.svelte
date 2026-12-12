@@ -23,7 +23,6 @@
   const LOGO_WIDTH = 512;
 
   let busy = false;
-  let stopping = false;
 
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];
@@ -159,13 +158,6 @@
     finally { busy = false; onChanged(); }
   }
 
-  async function stopGame() {
-    if (stopping) return;
-    stopping = true;
-    try { await invoke("stop_game"); }
-    catch (e) { onToast(String(e)); }
-    finally { stopping = false; }
-  }
 </script>
 
 <div class="detail">
@@ -186,17 +178,6 @@
       >
         {isRunning ? (running.launching ? $t("detail.launching") : $t("detail.inGame")) : $t("detail.play")}
       </button>
-      {#if isRunning && !running.launching}
-        <button
-          class="detail-stop"
-          aria-label={$t("detail.closeGame")}
-          title={$t("detail.closeGameTitle", { values: { name: game.title } })}
-          disabled={stopping}
-          onclick={stopGame}
-        >
-          <Icon name="stop" size={18} />
-        </button>
-      {/if}
       <button class="detail-options" onclick={openOptions} aria-label={$t("detail.options")}>
         <Icon name="settings" size={20} />
       </button>
