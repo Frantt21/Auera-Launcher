@@ -106,6 +106,8 @@
   let keyboardOpen = false;
   let keyboardValue = "";
   let keyboardTarget = null;
+  let consoleSearchOpen = false;
+  let consoleSearchInput = null;
   let consoleBlackout = false;
   let consoleSplash = false;
   let consoleSplashTimer = 0;
@@ -148,9 +150,10 @@
   $: visibleGames = sortGames(folderGames, prefs);
   $: consoleGames = sortGames(games, { ...prefs, source: null, platform: null, favorites_only: false });
   $: consoleVisibleGames = consoleTab === "favorites" ? consoleGames.filter((g) => g.favorite) : consoleGames;
-  $: displayedGames = cfg?.console_mode ? consoleVisibleGames : visibleGames;
+  $: consoleMatches = consoleVisibleGames.filter((g) => g.title.toLowerCase().includes(query.trim().toLowerCase()));
+  $: displayedGames = cfg?.console_mode ? consoleMatches : visibleGames;
   $: consoleGame = cfg?.console_mode
-    ? consoleVisibleGames.find((g) => g.id === consoleId) ?? consoleVisibleGames[0] ?? null
+    ? consoleMatches.find((g) => g.id === consoleId) ?? consoleMatches[0] ?? null
     : null;
 
   // El resumen de consola espera a que la navegación se detenga: al mantener
@@ -158,7 +161,7 @@
   $: queueConsoleInfo(cfg?.console_mode, view, consoleId);
 
   $: consoleInfoGame = cfg?.console_mode
-    ? consoleGames.find((g) => g.id === consoleInfoId) ?? consoleGame
+    ? consoleMatches.find((g) => g.id === consoleInfoId) ?? consoleGame
     : null;
   $: if (cfg?.console_mode && focusTarget?.dataset?.gameId) {
     consoleId = focusTarget.dataset.gameId;
@@ -175,6 +178,7 @@
     closeConsoleGallery(false);
   }
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
+  $: if (!cfg?.console_mode && consoleSearchOpen) consoleSearchOpen = false;
   $: if (!consoleOptionsOpen && consoleOptions) {
     focusCard(consoleOptions.id);
     consoleOptions = null;
@@ -214,6 +218,7 @@
     pendingDelete,
     detailOptions,
     adjusting,
+    consoleSearch: consoleSearchOpen,
   });
 
   function clamp(value, min, max) {
@@ -597,13 +602,12 @@
       hoverTarget = null;
     };
     const onFocusIn = (e) => {
-      // Los campos de texto no son "acciones" del mando, pero en consola
-      // deben abrir el teclado virtual al recibir el foco.
+      // Los campos de texto no son "acciones" del mando: el teclado se abre
+      // al pulsar sobre ellos o al confirmar, no solo al recibir el foco.
       if (isTextField(e.target)) {
         if (cfg?.console_mode) {
           focusTarget = e.target;
           navLog("focus-in", "", e.target);
-          openVirtualKeyboard(e.target);
         }
         return;
       }
@@ -668,6 +672,41 @@
     keyboardTarget = null;
   }
 
+  function closeKeyboard() {
+    const forSearch = keyboardTarget === consoleSearchInput;
+    closeVirtualKeyboard();
+    if (forSearch && consoleSearchOpen) {
+      tick().then(() => {
+        if (consoleSearchInput?.isConnected) focusElement(consoleSearchInput);
+      });
+    }
+  }
+
+  async function openConsoleSearch() {
+    if (!cfg?.console_mode || view !== "library") return;
+    consoleSearchOpen = true;
+    await tick();
+    const input = consoleSearchInput;
+    if (!input) return;
+    focusElement(input);
+    openVirtualKeyboard(input);
+  }
+
+  function resetConsoleSearch() {
+    if (keyboardTarget === consoleSearchInput) closeVirtualKeyboard();
+    consoleSearchOpen = false;
+    query = "";
+  }
+
+  async function closeConsoleSearch() {
+    if (!consoleSearchOpen) return;
+    resetConsoleSearch();
+    await tick();
+    const tab = document.querySelector(".console-tabs .console-tab.active")
+      ?? document.querySelector(".console-tab");
+    if (tab) focusElement(tab);
+  }
+
   function typeVirtualKeyboard(value) {
     playSound("type");
     keyboardValue = value;
@@ -717,6 +756,7 @@
     if (!(el instanceof Element)) return null;
     if (el.closest(".gallery")) return "lightbox";
     if (el.closest(".console-gallery")) return "gallery";
+    if (el.closest(".console-search")) return "search";
     if (el.closest(".console-topbar")) return "topbar";
     if (el.closest(".card-grid")) return "cards";
     if (el.closest(".console-side")) return "info";
@@ -947,8 +987,15 @@
       return true;
     }
 
+    if (zone === "search") {
+      if (direction === "down") focusFirstConsoleCard();
+      return true;
+    }
+
     if (zone === "topbar") {
-      if (direction === "left" || direction === "right") {
+      if (direction === "up") {
+        openConsoleSearch();
+      } else if (direction === "left" || direction === "right") {
         const bar = active.closest(".console-topbar");
         if (bar) navigate(direction, bar, view);
       } else if (direction === "down") {
@@ -1092,6 +1139,7 @@
       || context.detailOptions
       || lastVisible(".context-menu")
       || lastVisible(".modal-backdrop")
+      || context.consoleSearch
     ) {
       return translate("common.close");
     }
@@ -1198,6 +1246,10 @@
           break;
         }
         playSound("confirm");
+        if (isTextField(active)) {
+          openVirtualKeyboard(active);
+          break;
+        }
         active.click();
         refocusSoon();
         break;
@@ -1218,6 +1270,10 @@
         if (modal) {
           modal.click();
           refocusSoon();
+          break;
+        }
+        if (consoleSearchOpen) {
+          closeConsoleSearch();
           break;
         }
         const menu = lastVisible(".context-menu");
@@ -1249,6 +1305,7 @@
         pendingDelete = null;
         const openingSettings = view !== "settings";
         playSound(openingSettings ? "confirm" : "back");
+        if (openingSettings) resetConsoleSearch();
         view = openingSettings ? "settings" : "library";
         showBackdrop(null);
         if (openingSettings && cfg?.console_mode) focusSettingsCategorySoon();
@@ -1472,6 +1529,7 @@
   }
 
   async function enterConsole() {
+    resetConsoleSearch();
     consoleBlackout = true;
     consoleSplash = false;
     clearTimeout(consoleSplashTimer);
@@ -1511,6 +1569,7 @@
       enterConsole();
       return;
     }
+    resetConsoleSearch();
     consoleBlackout = false;
     consoleSplash = false;
     consoleGalleryOpen = false;
@@ -1578,6 +1637,7 @@
 
   function selectConsoleTab(tab) {
     consoleGalleryOpen = false;
+    resetConsoleSearch();
     if (tab === "settings") {
       view = "settings";
       showBackdrop(null);
@@ -1662,6 +1722,24 @@
     onCreateFolder={() => (folderModal = { name: "", gameId: null })}
     onDeleteFolder={(folder) => { if (folder) pendingFolderDelete = folder; }}
   />
+  {#if cfg?.console_mode && consoleSearchOpen && view === "library"}
+    <div class="console-search" data-tauri-drag-region="false">
+      <Icon name="search" size={18} />
+      <input
+        bind:this={consoleSearchInput}
+        bind:value={query}
+        type="text"
+        placeholder={$t("titlebar.searchPlaceholder")}
+        aria-label={$t("titlebar.search")}
+        onkeydown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            closeConsoleSearch();
+          }
+        }}
+      />
+    </div>
+  {/if}
   <Rail
     {view}
     onNavigate={(v) => { view = v; if (v !== "detail") showBackdrop(null); }}
@@ -1945,7 +2023,7 @@
   {/if}
 
   {#if cfg?.console_mode && keyboardOpen}
-    <VirtualKeyboard value={keyboardValue} onInput={typeVirtualKeyboard} onClose={closeVirtualKeyboard} />
+    <VirtualKeyboard value={keyboardValue} onInput={typeVirtualKeyboard} onClose={closeKeyboard} />
   {/if}
 
   {#if cfg?.console_mode && consoleOptions}
