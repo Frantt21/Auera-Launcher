@@ -1,5 +1,6 @@
 <script>
   import Icon from "./Icon.svelte";
+  import { focusElement } from "../lib/gamepad";
 
   export let value;
   export let options = [];
@@ -32,8 +33,12 @@
   }
 
   function close() {
+    const fromMenu = toggle?.isConnected
+      && document.activeElement instanceof Element
+      && Boolean(document.activeElement.closest(".dropdown-menu"));
     open = false;
     sub = null;
+    if (fromMenu) focusElement(toggle);
   }
 
   function run(extra) {

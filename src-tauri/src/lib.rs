@@ -20,6 +20,8 @@ mod commands;
 mod media;
 mod service;
 
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
 /// `auera --play <id>` abre el juego directamente: es lo que ejecutan los
@@ -40,6 +42,37 @@ pub fn run() {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
             service::start_background(app.handle().clone());
+
+            // El launcher se oculta al lanzar un juego y se recupera desde la
+            // bandeja del sistema mientras el juego está en primer plano.
+            let show = MenuItem::with_id(app, "auera-show", "Mostrar", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "auera-quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("auera-tray")
+                .tooltip("Auera")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    if event.id() == "auera-show" {
+                        service::show_main_window(app);
+                    } else if event.id() == "auera-quit" {
+                        app.exit(0);
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        service::show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray = tray.icon(icon);
+            }
+            app.manage(tray.build(app)?);
 
             if let Some(id) = play_id {
                 let handle = app.handle().clone();

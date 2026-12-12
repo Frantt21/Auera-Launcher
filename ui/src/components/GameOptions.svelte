@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { mediaUrl, warmMedia } from "../lib/tauri";
-  import Icon from "./Icon.svelte";
+  import Dropdown from "./Dropdown.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -47,6 +47,15 @@
   $: artList = artAssets.filter((asset) => asset.slot === artTab);
   $: artLabel = (artSlots.find((slot) => slot.key === artTab)?.label ?? "").toLowerCase();
   $: protonNames = [...new Set([...(game.proton ? [game.proton] : []), ...protons.map((proton) => proton.name)])];
+  $: protonOptions = [
+    { value: "", label: $t("common.automatic") },
+    ...protonNames.map((name) => ({ value: name, label: name })),
+  ];
+  $: platformOptions = [
+    { value: "", label: $t("common.automatic") },
+    { value: "windows", label: "Windows" },
+    { value: "linux", label: "Linux" },
+  ];
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
 
   $: if (opened !== lastOpen) {
@@ -238,31 +247,17 @@
 
             <section class="side-section">
               <h4>{$t("detail.compatLayer")}</h4>
-              <label class="side-select">
-                <select value={game.proton ?? ""} onchange={(e) => setProton(e.currentTarget.value)}>
-                  <option value="">{$t("common.automatic")}</option>
-                  {#each protonNames as name (name)}
-                    <option value={name}>{name}</option>
-                  {/each}
-                </select>
-                <Icon name="chevron" size={12} />
-              </label>
+              <Dropdown value={game.proton ?? ""} options={protonOptions} onChange={setProton} />
               <p class="side-hint">{$t("detail.protonHint")}</p>
             </section>
 
             <section class="side-section">
               <h4>{$t("detail.platform")}</h4>
-              <label class="side-select">
-                <select
-                  value={game.platform_locked ? game.platform : ""}
-                  onchange={(e) => setPlatform(e.currentTarget.value)}
-                >
-                  <option value="">{$t("common.automatic")}</option>
-                  <option value="windows">Windows</option>
-                  <option value="linux">Linux</option>
-                </select>
-                <Icon name="chevron" size={12} />
-              </label>
+              <Dropdown
+                value={game.platform_locked ? game.platform : ""}
+                options={platformOptions}
+                onChange={setPlatform}
+              />
               <p class="side-hint">{$t("detail.platformHint")}</p>
             </section>
           {:else if tab === "files"}

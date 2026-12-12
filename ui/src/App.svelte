@@ -693,6 +693,9 @@
     if (el.closest(".console-topbar")) return "topbar";
     if (el.closest(".card-grid")) return "cards";
     if (el.closest(".console-side")) return "info";
+    if (el.closest(".options-modal .side-nav")) return "options-nav";
+    if (el.closest(".options-modal .side-pane")) return "options-content";
+    if (el.closest(".options-modal .side-footer")) return "options-footer";
     if (el.closest(".settings-nav")) return "settings-nav";
     if (el.closest(".settings-pane")) return "settings-content";
     return null;
@@ -721,8 +724,8 @@
     return true;
   }
 
-  // Agrupa los controles de Ajustes por filas visuales para que abajo/arriba
-  // recorran siempre el siguiente campo, sin depender de la geometría espacial.
+  // Agrupa los controles por filas visuales para que abajo/arriba recorran
+  // siempre el siguiente campo, sin depender de la geometría espacial.
   function settingsRows(pane) {
     const entries = focusables(pane).map((el) => ({ el, rect: el.getBoundingClientRect() }));
     entries.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
@@ -760,9 +763,7 @@
     return best;
   }
 
-  function navigateSettingsContent(direction, active) {
-    const pane = active.closest(".settings-pane");
-    if (!pane) return false;
+  function navigateRows(pane, direction, active) {
     const rows = settingsRows(pane);
     if (!rows.length) return false;
     const activeRect = active.getBoundingClientRect();
@@ -788,6 +789,42 @@
       return true;
     }
     return false;
+  }
+
+  function navigateSettingsContent(direction, active) {
+    const pane = active.closest(".settings-pane");
+    return pane ? navigateRows(pane, direction, active) : false;
+  }
+
+  function focusOptionsTab() {
+    const tab = document.querySelector(".options-modal .side-nav button.active")
+      ?? document.querySelector(".options-modal .side-nav button");
+    if (!tab) return false;
+    focusElement(tab);
+    return true;
+  }
+
+  function focusOptionsContent() {
+    const pane = document.querySelector(".options-modal .side-pane");
+    const first = pane ? focusables(pane)[0] : null;
+    if (!first) return false;
+    focusElement(first);
+    return true;
+  }
+
+  function focusOptionsContentEnd() {
+    const pane = document.querySelector(".options-modal .side-pane");
+    const items = pane ? focusables(pane) : [];
+    if (!items.length) return false;
+    focusElement(items[items.length - 1]);
+    return true;
+  }
+
+  function focusOptionsFooter() {
+    const button = document.querySelector(".options-modal .side-footer button");
+    if (!button) return false;
+    focusElement(button);
+    return true;
   }
 
   function stepSettingsTab(step) {
@@ -891,6 +928,31 @@
         if (view === "settings") focusSettingsCategory();
         else focusNearest(".card-grid .game-card", active);
       }
+      return true;
+    }
+
+    if (zone === "options-nav") {
+      const nav = active.closest(".side-nav");
+      if (!nav) return false;
+      if (direction === "right") focusOptionsContent();
+      else if (direction === "up" || direction === "down") navigate(direction, nav, view);
+      return true;
+    }
+
+    if (zone === "options-content") {
+      const pane = active.closest(".side-pane");
+      if (direction === "down" && pane) {
+        const rows = settingsRows(pane);
+        const rowIndex = rows.findIndex((row) => row.items.some((item) => item.el === active));
+        if (rowIndex === rows.length - 1 && focusOptionsFooter()) return true;
+      }
+      const moved = pane ? navigateRows(pane, direction, active) : false;
+      if (!moved && (direction === "left" || direction === "up")) focusOptionsTab();
+      return true;
+    }
+
+    if (zone === "options-footer") {
+      if (direction === "up") focusOptionsContentEnd();
       return true;
     }
 
@@ -1069,6 +1131,8 @@
   let lastNav = { nav: null, at: 0 };
 
   function handleGamepad(nav) {
+    // El mando pertenece al juego mientras el launcher no tiene el foco.
+    if (!document.hasFocus()) return;
     const now = performance.now();
     const action = ["confirm", "back", "menu", "context", "previous_section", "next_section"].includes(nav);
     const gap = action ? 220 : 80;
@@ -1110,14 +1174,14 @@
           refocusSoon();
           break;
         }
-        const modal = lastVisible(".modal-backdrop");
-        if (modal) {
-          modal.click();
+        if (lastVisible(".dropdown-menu")) {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
           refocusSoon();
           break;
         }
-        if (lastVisible(".dropdown-menu")) {
-          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        const modal = lastVisible(".modal-backdrop");
+        if (modal) {
+          modal.click();
           refocusSoon();
           break;
         }
@@ -1261,6 +1325,17 @@
     selectedId = game.id;
     view = "detail";
     detailOptions = true;
+  }
+
+  async function stopContextGame() {
+    const id = contextMenu.game.id;
+    contextMenu = null;
+    try {
+      await invoke("stop_game");
+    } catch (e) {
+      pushToast(String(e));
+    }
+    if (cfg?.console_mode) focusCard(id);
   }
 
   async function refreshBackdrop() {
@@ -1549,9 +1624,7 @@
           <ConsoleInfo
             game={consoleInfoGame}
             {mediaBase}
-            {running}
             linux={os === "linux"}
-            onToast={pushToast}
             gallery={consoleGalleryOpen}
             onGalleryClose={() => closeConsoleGallery(true)}
           />
@@ -1657,6 +1730,15 @@
           </div>
         {/if}
         <button onclick={openSettings}>{$t("context.settings")}</button>
+        {#if running?.id === contextMenu.game.id && !running.launching}
+          <button
+            class="danger"
+            title={$t("detail.closeGameTitle", { values: { name: contextMenu.game.title } })}
+            onclick={stopContextGame}
+          >
+            {$t("detail.closeGame")}
+          </button>
+        {/if}
         <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
         <button onclick={refreshBackdrop}>{$t("context.refreshHover")}</button>
         <button onclick={() => (contextMenu = { ...contextMenu, mode: "folders" })}>{$t("folders.addTo")}</button>

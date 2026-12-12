@@ -173,6 +173,7 @@ impl Service {
                 pids.dedup();
                 if pids.is_empty() {
                     self.clear_running();
+                    show_main_window(&self.app);
                     return Ok(());
                 }
                 signal_pids(&pids, "-TERM");
@@ -520,6 +521,7 @@ impl Service {
             }
         }
         self.emit_running();
+        hide_main_window(&self.app);
 
         if external {
             let app = self.app.clone();
@@ -555,6 +557,7 @@ impl Service {
                     if running_is(&app, &id_owned) {
                         service.clear_running();
                         service.log(format!("No se detectó el proceso de {}", game_for_thread.title));
+                        show_main_window(&app);
                     }
                     return;
                 }
@@ -659,6 +662,7 @@ fn finish_session(app: &AppHandle, id: &str, started: Instant) {
         lib.save();
     }
     service.clear_running();
+    show_main_window(app);
     service.log(format!("Sesión finalizada (+{minutes} min)"));
     service.emit_library();
 }
@@ -754,6 +758,22 @@ fn game_processes(game: &Game) -> Vec<u32> {
 #[cfg(not(unix))]
 fn game_processes(_game: &Game) -> Vec<u32> {
     Vec::new()
+}
+
+// --- ventana principal ---
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn hide_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
 }
 
 // --- funciones libres que lanzan trabajo en segundo plano ---
