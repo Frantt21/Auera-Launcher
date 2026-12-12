@@ -681,10 +681,6 @@ button.danger2 {
     z-index: 10;
 }
 
-.content.library-view {
-    top: 36px;
-}
-
 /* Al cambiar el alto del contenido durante un cruce, compensa la pantalla que
    sigue visible para que no se desplace mientras se desvanece. */
 .shell:not(.console) .content:not(.library-view) .library-screen {

@@ -1,5 +1,6 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
+  import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
@@ -46,6 +47,16 @@
   let manualPlatform = "";
   let manualBusy = false;
   let manualError = "";
+  let autostart = false;
+  let autostartBusy = false;
+
+  onMount(async () => {
+    try {
+      autostart = await invoke("autostart_enabled");
+    } catch {
+      autostart = false;
+    }
+  });
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
@@ -186,6 +197,40 @@
   async function setProton(value) {
     patchCfg({ default_proton: value });
     await save();
+  }
+
+  async function toggleAutostart() {
+    if (autostartBusy) return;
+    const next = autostart;
+    autostartBusy = true;
+    try {
+      await invoke("set_autostart", { enabled: next });
+      autostart = await invoke("autostart_enabled");
+      onToast($t(next ? "settings.autostartOn" : "settings.autostartOff"));
+    } catch (error) {
+      autostart = !next;
+      onToast(typeof error === "string" ? error : $t("settings.autostartError"));
+    } finally {
+      autostartBusy = false;
+    }
+  }
+
+  async function toggleGamepadPriority() {
+    const next = cfg.gamepad_priority;
+    try {
+      await invoke("set_gamepad_priority", { enabled: next });
+      await save();
+      onToast($t(next ? "settings.gamepadPriorityOn" : "settings.gamepadPriorityOff"));
+    } catch (error) {
+      patchCfg({ gamepad_priority: !next });
+      onToast(
+        error === "steam_running"
+          ? $t("settings.gamepadPrioritySteamOpen")
+          : typeof error === "string"
+            ? error
+            : $t("settings.gamepadPriorityError"),
+      );
+    }
   }
 
   async function toggleLauncher(key) {
@@ -357,6 +402,20 @@
           </label>
           <p class="side-hint">{$t("settings.consoleModeHint")}</p>
         </section>
+
+        <section class="side-section">
+          <h4>{$t("settings.startup")}</h4>
+          <label class="check-row">
+            <input
+              type="checkbox"
+              bind:checked={autostart}
+              onchange={toggleAutostart}
+              disabled={autostartBusy}
+            />
+            {$t("settings.autostart")}
+          </label>
+          <p class="side-hint">{$t("settings.autostartHint")}</p>
+        </section>
       {:else if tab === "library"}
         <section class="side-section">
           <h4>{$t("settings.launchers")}</h4>
@@ -444,6 +503,15 @@
             {$t("settings.gamepad")}
           </label>
           <p class="side-hint">{$t("settings.gamepadHint")}</p>
+          <label class="check-row" style="margin-top:14px;">
+            <input
+              type="checkbox"
+              bind:checked={cfg.gamepad_priority}
+              onchange={toggleGamepadPriority}
+            />
+            {$t("settings.gamepadPriority")}
+          </label>
+          <p class="side-hint">{$t("settings.gamepadPriorityHint")}</p>
           {#if cfg.gamepad_enabled}
             <p class="side-hint">
               {gamepadInfo?.name
