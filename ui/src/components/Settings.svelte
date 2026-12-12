@@ -512,6 +512,11 @@
             {$t("settings.gamepadPriority")}
           </label>
           <p class="side-hint">{$t("settings.gamepadPriorityHint")}</p>
+          <label class="check-row" style="margin-top:14px;">
+            <input type="checkbox" bind:checked={cfg.nav_sounds} onchange={save} />
+            {$t("settings.navSounds")}
+          </label>
+          <p class="side-hint">{$t("settings.navSoundsHint")}</p>
           {#if cfg.gamepad_enabled}
             <p class="side-hint">
               {gamepadInfo?.name

@@ -2,9 +2,12 @@
   import { onMount, tick } from "svelte";
   import Icon from "./Icon.svelte";
   import { focusElement } from "../lib/gamepad";
+  import { buttonGlyph } from "../lib/gamepad-labels";
   import { t } from "../lib/i18n";
 
   export let value = "";
+  export let caret = 0;
+  export let family = "generic";
   export let onInput = () => {};
   export let onClose = () => {};
 
@@ -16,17 +19,47 @@
   ];
 
   let panel = null;
+  let text = value;
+  let cursor = Math.max(0, Math.min(caret, value.length));
+  let shift = false;
 
-  function press(key) {
-    onInput(`${value}${key}`);
+  function emit() {
+    onInput(text, cursor);
   }
 
-  function backspace() {
-    onInput(value.slice(0, -1));
+  function displayKey(key) {
+    return shift && /^[a-zñ]$/.test(key) ? key.toUpperCase() : key;
+  }
+
+  function press(key) {
+    const char = displayKey(key);
+    text = `${text.slice(0, cursor)}${char}${text.slice(cursor)}`;
+    cursor += char.length;
+    emit();
+  }
+
+  export function deleteChar() {
+    if (cursor <= 0) return;
+    text = `${text.slice(0, cursor - 1)}${text.slice(cursor)}`;
+    cursor -= 1;
+    emit();
+  }
+
+  export function moveCursor(delta) {
+    const next = Math.max(0, Math.min(text.length, cursor + delta));
+    if (next === cursor) return;
+    cursor = next;
+    emit();
+  }
+
+  export function toggleShift() {
+    shift = !shift;
   }
 
   function clear() {
-    onInput("");
+    text = "";
+    cursor = 0;
+    emit();
   }
 
   onMount(async () => {
@@ -50,9 +83,23 @@
     bind:this={panel}
   >
     <div class="virtual-keyboard-head">
-      <div class="virtual-keyboard-value" class:empty={!value}>
-        {value || $t("keyboard.empty")}
+      <div class="virtual-keyboard-value" class:empty={!text}>
+        {#if text}
+          <span class="virtual-keyboard-text">{text.slice(0, cursor)}<span class="virtual-keyboard-caret" aria-hidden="true"></span>{text.slice(cursor)}</span>
+        {:else}
+          <span class="virtual-keyboard-caret" aria-hidden="true"></span>
+          <span>{$t("keyboard.empty")}</span>
+        {/if}
       </div>
+      <button
+        class="virtual-keyboard-shift"
+        class:active={shift}
+        aria-pressed={shift}
+        data-gamepad-label={$t("keyboard.shift")}
+        onclick={toggleShift}
+      >
+        {$t("keyboard.shift")}
+      </button>
       <button class="ghost" onclick={onClose} data-gamepad-label={$t("common.close")}>
         {$t("common.close")}
       </button>
@@ -65,9 +112,9 @@
             <button
               class="virtual-keyboard-key"
               onclick={() => press(key)}
-              data-gamepad-label={key.toUpperCase()}
+              data-gamepad-label={displayKey(key).toUpperCase()}
             >
-              {key}
+              {displayKey(key)}
             </button>
           {/each}
         </div>
@@ -84,7 +131,7 @@
           class="virtual-keyboard-key"
           aria-label={$t("keyboard.backspace")}
           data-gamepad-label={$t("keyboard.backspace")}
-          onclick={backspace}
+          onclick={deleteChar}
         >
           <Icon name="back" size={18} />
         </button>
@@ -96,6 +143,21 @@
           {$t("keyboard.clear")}
         </button>
       </div>
+    </div>
+
+    <div class="virtual-keyboard-actions">
+      <span>
+        <kbd>{buttonGlyph("left_trigger", family)}</kbd>/<kbd>{buttonGlyph("right_trigger", family)}</kbd>
+        {$t("keyboard.cursor")}
+      </span>
+      <span>
+        <kbd>{buttonGlyph("west", family)}</kbd>
+        {$t("keyboard.deleteChar")}
+      </span>
+      <span>
+        <kbd>{buttonGlyph("left_trigger2", family)}</kbd>
+        {$t("keyboard.shift")}
+      </span>
     </div>
   </div>
 </div>
