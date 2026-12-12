@@ -18,6 +18,7 @@ pub enum Nav {
     Context,
     PreviousSection,
     NextSection,
+    Home,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -377,6 +378,8 @@ fn map_button(button: Button, bindings: &Bindings) -> Option<Nav> {
         // Los gatillos traseros acompañan a los bumpers al cambiar de sección.
         Button::LeftTrigger2 => Some(Nav::PreviousSection),
         Button::RightTrigger2 => Some(Nav::NextSection),
+        // Home/Guide queda para el sistema salvo que el usuario lo reasigne.
+        Button::Mode => Some(Nav::Home),
         _ => None,
     }
 }
@@ -418,6 +421,12 @@ mod tests {
         let bindings = resolve_bindings(&effective_bindings(&GamepadBindings::default(), ControllerFamily::Xbox));
         assert_eq!(map_button(Button::LeftTrigger2, &bindings), Some(Nav::PreviousSection));
         assert_eq!(map_button(Button::RightTrigger2, &bindings), Some(Nav::NextSection));
+    }
+
+    #[test]
+    fn unbound_mode_button_maps_to_home() {
+        let bindings = resolve_bindings(&effective_bindings(&GamepadBindings::default(), ControllerFamily::Xbox));
+        assert_eq!(map_button(Button::Mode, &bindings), Some(Nav::Home));
     }
 
     #[test]

@@ -12,6 +12,14 @@
   "app": {
     "initError": "No se pudo iniciar la interfaz"
   },
+  "systemMenu": {
+    "title": "Sistema",
+    "exitConsole": "Salir del modo consola",
+    "quit": "Salir de Auera",
+    "suspend": "Suspender",
+    "reboot": "Reiniciar",
+    "shutdown": "Apagar"
+  },
   "gamepad": {
     "open": "Abrir",
     "select": "Seleccionar",

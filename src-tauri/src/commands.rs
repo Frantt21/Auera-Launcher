@@ -280,6 +280,77 @@ pub fn set_gamepad_priority(enabled: bool) -> Result<usize, String> {
     crate::steam_config::set_guide_focus(!enabled)
 }
 
+#[tauri::command]
+pub fn show_launcher(app: AppHandle) {
+    service::show_main_window(&app);
+}
+
+#[tauri::command]
+pub fn quit_launcher(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn system_power(action: String) -> Result<(), String> {
+    power_action(&action)
+}
+
+fn spawn_detached(program: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut child = std::process::Command::new(program).args(args).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn power_action(action: &str) -> Result<(), String> {
+    let native = match action {
+        "shutdown" => "poweroff",
+        "reboot" => "reboot",
+        "suspend" => "suspend",
+        _ => return Err("Acción de energía no válida".into()),
+    };
+    for program in ["systemctl", "loginctl"] {
+        match spawn_detached(program, &[native]) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("No se pudo ejecutar {program}: {error}")),
+        }
+    }
+    Err("No se encontró systemctl ni loginctl".into())
+}
+
+#[cfg(target_os = "windows")]
+fn power_action(action: &str) -> Result<(), String> {
+    let result = match action {
+        "shutdown" => spawn_detached("shutdown", &["/s", "/t", "0"]),
+        "reboot" => spawn_detached("shutdown", &["/r", "/t", "0"]),
+        "suspend" => spawn_detached(
+            "rundll32.exe",
+            &["powrprof.dll,SetSuspendState", "0,1,0"],
+        ),
+        _ => return Err("Acción de energía no válida".into()),
+    };
+    result.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn power_action(action: &str) -> Result<(), String> {
+    let script = match action {
+        "shutdown" => "tell application \"System Events\" to shut down",
+        "reboot" => "tell application \"System Events\" to restart",
+        "suspend" => "tell application \"System Events\" to sleep",
+        _ => return Err("Acción de energía no válida".into()),
+    };
+    spawn_detached("osascript", &["-e", script]).map_err(|error| error.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn power_action(_action: &str) -> Result<(), String> {
+    Err("Acciones de energía no compatibles en este sistema".into())
+}
+
 /// Guarda el encuadre del fondo (desplazamiento normalizado y zoom).
 #[tauri::command]
 pub fn set_backdrop_view(state: State<Service>, id: String, x: f32, y: f32, zoom: f32) {
