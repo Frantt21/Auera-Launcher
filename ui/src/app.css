@@ -1750,7 +1750,7 @@ button.danger2 {
 .virtual-keyboard {
     width: min(820px, 94vw);
     padding: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
     background: rgba(18, 18, 22, 0.92);
     box-shadow: 0 18px 54px rgba(0, 0, 0, 0.55);
 }
@@ -2295,6 +2295,48 @@ button.danger2 {
     font-weight: 700;
 }
 
+.console-search {
+    position: absolute;
+    top: 32px;
+    left: 50%;
+    z-index: 60;
+    width: min(420px, 34vw);
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+}
+
+.console-search > svg {
+    flex: 0 0 auto;
+    color: var(--muted);
+}
+
+.console-search input {
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    outline: none;
+}
+
+.console-search input::placeholder {
+    color: var(--muted);
+}
+
 .console-status {
     display: flex;
     align-items: center;
@@ -2337,24 +2379,6 @@ button.danger2 {
     font-weight: 600;
     text-align: right;
     font-variant-numeric: tabular-nums;
-}
-
-.console-exit {
-    width: 32px;
-    height: 32px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: none;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text);
-    cursor: pointer;
-}
-
-.console-exit:hover {
-    background: rgba(255, 0, 0, 0.14);
-    color: var(--text);
 }
 
 .shell.console .window-cluster,
@@ -2914,15 +2938,9 @@ button.danger2 {
     font-weight: 700;
 }
 
-.shell.console button.gp-focus:not(.console-tab):not(.console-exit):not(.console-shot-arrow):not(.shots-dot):not(.shots-open),
-.shell.console button.gp-focus:not(.console-tab):not(.console-exit):not(.console-shot-arrow):not(.shots-dot):not(.shots-open):focus {
+.shell.console button.gp-focus:not(.console-tab):not(.console-shot-arrow):not(.shots-dot):not(.shots-open),
+.shell.console button.gp-focus:not(.console-tab):not(.console-shot-arrow):not(.shots-dot):not(.shots-open):focus {
     background-color: rgba(255, 255, 255, 0.14);
-    color: var(--text);
-}
-
-.shell.console .console-exit.gp-focus,
-.shell.console .console-exit.gp-focus:focus {
-    background: rgba(255, 0, 0, 0.14);
     color: var(--text);
 }
 
