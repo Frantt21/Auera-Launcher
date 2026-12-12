@@ -387,12 +387,12 @@
       <div class="settings-card">
       {#if tab === "general"}
         <section class="side-section">
-          <h4>{$t("settings.language")}</h4>
+          <h4><Icon name="languages" size={16} />{$t("settings.language")}</h4>
           <Dropdown value={cfg.lang} options={langOptions} onChange={setLang} />
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.window")}</h4>
+          <h4><Icon name="monitor" size={16} />{$t("settings.window")}</h4>
           <p class="side-hint">
             {$t("settings.windowHint", { values: { w: Math.round(cfg.window_size[0]), h: Math.round(cfg.window_size[1]) } })}
           </p>
@@ -404,7 +404,7 @@
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.startup")}</h4>
+          <h4><Icon name="rocket" size={16} />{$t("settings.startup")}</h4>
           <label class="check-row">
             <input
               type="checkbox"
@@ -418,7 +418,7 @@
         </section>
       {:else if tab === "library"}
         <section class="side-section">
-          <h4>{$t("settings.launchers")}</h4>
+          <h4><Icon name="layers" size={16} />{$t("settings.launchers")}</h4>
           <p class="side-hint">{$t("settings.launchersHint")}</p>
           <div class="launcher-grid">
             {#each launchers as launcher (launcher.key)}
@@ -448,7 +448,7 @@
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.manualGame")}</h4>
+          <h4><Icon name="package" size={16} />{$t("settings.manualGame")}</h4>
           <p class="side-hint">{$t("settings.manualGameHint")}</p>
           <div class="side-row" style="margin-top:10px;">
             <button type="button" class="ghost btn-with-icon" onclick={openManualModal}>
@@ -459,7 +459,7 @@
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.watchedFolders")}</h4>
+          <h4><Icon name="folder" size={16} />{$t("settings.watchedFolders")}</h4>
           <p class="side-hint">{$t(cfg.scan_desktop ? "settings.watchedFoldersHint" : "settings.watchedFoldersOff")}</p>
           <div class="folder-add">
             <input
@@ -497,7 +497,7 @@
         </section>
       {:else if tab === "controls"}
         <section class="side-section">
-          <h4>{$t("settings.input")}</h4>
+          <h4><Icon name="gamepad" size={16} />{$t("settings.input")}</h4>
           <label class="check-row">
             <input type="checkbox" bind:checked={cfg.gamepad_enabled} onchange={save} />
             {$t("settings.gamepad")}
@@ -543,7 +543,7 @@
         </section>
       {:else if tab === "appearance"}
         <section class="side-section">
-          <h4>{$t("settings.animatedBackground")}</h4>
+          <h4><Icon name="sparkles" size={16} />{$t("settings.animatedBackground")}</h4>
           <label class="check-row">
             <input type="checkbox" bind:checked={cfg.light_rays} onchange={save} />
             {$t("settings.enableAnimatedBackground")}
@@ -590,7 +590,7 @@
         </section>
       {:else if tab === "integrations"}
         <section class="side-section">
-          <h4>SteamGridDB</h4>
+          <h4><Icon name="image" size={16} />SteamGridDB</h4>
           <input
             class="settings-input"
             bind:value={cfg.steamgrid_key}
@@ -609,7 +609,7 @@
         </section>
 
         <section class="side-section">
-          <h4>ProtonDB</h4>
+          <h4><Icon name="gauge" size={16} />ProtonDB</h4>
           <label class="check-row">
             <input type="checkbox" bind:checked={cfg.protondb_enabled} onchange={save} />
             {$t("settings.checkCompat")}
@@ -622,7 +622,7 @@
         </section>
       {:else if tab === "compat"}
         <section class="side-section">
-          <h4>{$t("settings.prefixes")}</h4>
+          <h4><Icon name="folder" size={16} />{$t("settings.prefixes")}</h4>
           <p class="side-path" class:empty={!cfg.prefix_root}>
             {cfg.prefix_root ?? (dataDir ? `${dataDir}/prefixes` : $t("settings.defaultPrefix"))}
           </p>
@@ -636,7 +636,7 @@
         </section>
 
         <section class="side-section">
-          <h4>{$t("settings.compatLayer")}</h4>
+          <h4><Icon name="wine" size={16} />{$t("settings.compatLayer")}</h4>
           <Dropdown value={cfg.default_proton} options={protonOptions} onChange={setProton} />
           <p class="side-hint">
             {$t("settings.defaultProtonHint")}
@@ -644,7 +644,7 @@
         </section>
 
         <section class="side-section">
-          <h4>Wine</h4>
+          <h4><Icon name="wine" size={16} />Wine</h4>
           <label class="settings-field">
             <span>WINEDEBUG</span>
             <input class="settings-input" bind:value={cfg.wine_debug} onchange={save} placeholder="-all" />
@@ -662,7 +662,7 @@
         </section>
 
         <section class="side-section">
-          <h4>MangoHud</h4>
+          <h4><Icon name="gauge" size={16} />MangoHud</h4>
           <label class="check-row">
             <input type="checkbox" bind:checked={cfg.mangohud} onchange={save} />
             {$t("settings.enableMangoHud")}
@@ -680,7 +680,7 @@
         </section>
 
         <section class="side-section">
-          <h4>GameMode</h4>
+          <h4><Icon name="zap" size={16} />GameMode</h4>
           <label class="check-row">
             <input type="checkbox" bind:checked={cfg.gamemode} onchange={save} />
             {$t("settings.enableGameMode")}
@@ -689,7 +689,7 @@
         </section>
       {:else}
         <section class="side-section">
-          <h4>{$t("settings.log")}</h4>
+          <h4><Icon name="scroll-text" size={16} />{$t("settings.log")}</h4>
           {#if log.length}
             <div class="settings-log scroll">
               {#each log as line}<div>{line}</div>{/each}
