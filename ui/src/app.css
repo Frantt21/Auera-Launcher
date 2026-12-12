@@ -920,13 +920,9 @@ button.danger2 {
     color: var(--text);
 }
 
-.side-section h4::before {
-    content: "";
-    width: 3px;
-    height: 14px;
+.side-section h4 svg {
     flex: 0 0 auto;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--accent) 72%, transparent);
+    color: color-mix(in srgb, var(--accent) 78%, var(--text));
 }
 
 .side-path {
@@ -2460,9 +2456,9 @@ button.danger2 {
     font-size: 18px;
 }
 
-.shell.console .side-section h4::before {
-    width: 4px;
-    height: 18px;
+.shell.console .side-section h4 svg {
+    width: 20px;
+    height: 20px;
 }
 
 .shell.console .side-hint {

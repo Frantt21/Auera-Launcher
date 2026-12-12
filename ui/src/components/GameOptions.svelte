@@ -5,6 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import Dropdown from "./Dropdown.svelte";
+  import Icon from "./Icon.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -236,7 +237,7 @@
         <div class="side-pane">
           {#if tab === "compat"}
             <section class="side-section">
-              <h4>{$t("detail.winePrefix")}</h4>
+              <h4><Icon name="folder" size={16} />{$t("detail.winePrefix")}</h4>
               <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? $t("common.notDetected")}</p>
               <div class="side-row">
                 <button class="ghost" onclick={pickPrefix}>{$t("detail.choose")}</button>
@@ -246,13 +247,13 @@
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.compatLayer")}</h4>
+              <h4><Icon name="wine" size={16} />{$t("detail.compatLayer")}</h4>
               <Dropdown value={game.proton ?? ""} options={protonOptions} onChange={setProton} />
               <p class="side-hint">{$t("detail.protonHint")}</p>
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.platform")}</h4>
+              <h4><Icon name="monitor" size={16} />{$t("detail.platform")}</h4>
               <Dropdown
                 value={game.platform_locked ? game.platform : ""}
                 options={platformOptions}
@@ -262,13 +263,13 @@
             </section>
           {:else if tab === "files"}
             <section class="side-section">
-              <h4>{$t("detail.executable")}</h4>
+              <h4><Icon name="file-terminal" size={16} />{$t("detail.executable")}</h4>
               <p class="side-path" class:empty={!game.executable}>{game.executable ?? $t("common.notDetected")}</p>
               <button class="ghost" onclick={pickExecutable}>{$t("detail.pickExecutable")}</button>
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.installFolder")}</h4>
+              <h4><Icon name="hard-drive" size={16} />{$t("detail.installFolder")}</h4>
               <p class="side-path">{game.install_dir}</p>
               <div class="side-row">
                 <button class="ghost" onclick={openFolder}>{$t("detail.openFolder")}</button>
@@ -277,13 +278,13 @@
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.size")}</h4>
+              <h4><Icon name="hard-drive" size={16} />{$t("detail.size")}</h4>
               <p class="side-path">{size}</p>
               <button class="ghost" onclick={recalcSize}>{$t("detail.recalcSize")}</button>
             </section>
           {:else}
             <section class="side-section">
-              <h4>{$t("detail.currentArt")}</h4>
+              <h4><Icon name="image" size={16} />{$t("detail.currentArt")}</h4>
               <p class="side-hint">{$t("detail.artHint")}</p>
               <div class="art-previews">
                 {#each artSlots as slot}
@@ -305,13 +306,13 @@
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.searchArt")}</h4>
+              <h4><Icon name="search" size={16} />{$t("detail.searchArt")}</h4>
               <p class="side-hint">{$t("detail.searchArtHint")}</p>
               <button class="ghost" onclick={() => openArt()}>{$t("detail.searchArtButton")}</button>
             </section>
 
             <section class="side-section">
-              <h4>{$t("detail.background")}</h4>
+              <h4><Icon name="wallpaper" size={16} />{$t("detail.background")}</h4>
               <p class="side-hint">{$t("detail.backgroundHint")}</p>
               <button
                 class="ghost"

@@ -26,6 +26,7 @@
   import appIcon from "./assets/app-icon.png";
   import { mediaUrl, rgbToHex } from "./lib/tauri";
   import { navLog, navLogNow } from "./lib/navlog";
+  import { playSound } from "./lib/sound";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
 
@@ -580,7 +581,8 @@
   });
 
   onMount(() => {
-    const onPointerDown = () => {
+    const onPointerDown = (e) => {
+      if (cfg?.console_mode && isTextField(e.target)) openVirtualKeyboard(e.target);
       clearFocus();
       focusTarget = null;
     };
@@ -595,11 +597,20 @@
       hoverTarget = null;
     };
     const onFocusIn = (e) => {
+      // Los campos de texto no son "acciones" del mando, pero en consola
+      // deben abrir el teclado virtual al recibir el foco.
+      if (isTextField(e.target)) {
+        if (cfg?.console_mode) {
+          focusTarget = e.target;
+          navLog("focus-in", "", e.target);
+          openVirtualKeyboard(e.target);
+        }
+        return;
+      }
       const target = gamepadActionTarget(e.target);
       if (!target?.classList.contains("gp-focus")) return;
       focusTarget = target;
       navLog("focus-in", "", target);
-      if (cfg?.console_mode && isTextField(target)) openVirtualKeyboard(target);
     };
     const onFocusOut = (e) => {
       if (!focusTarget) return;
@@ -658,6 +669,7 @@
   }
 
   function typeVirtualKeyboard(value) {
+    playSound("type");
     keyboardValue = value;
     if (keyboardTarget?.isConnected) {
       keyboardTarget.value = value;
@@ -1160,6 +1172,7 @@
     lastNav = { nav, at: now };
 
     navLog("nav", nav, document.activeElement);
+    const before = document.activeElement;
     const navStarted = performance.now();
     const scope = gamepadScope();
     if (!scope) {
@@ -1184,11 +1197,13 @@
           focusInitial(scope, view);
           break;
         }
+        playSound("confirm");
         active.click();
         refocusSoon();
         break;
       }
       case "back": {
+        playSound("back");
         if (document.querySelector(".gallery")) {
           document.querySelector(".gallery-backdrop")?.click();
           refocusSoon();
@@ -1233,6 +1248,7 @@
         contextMenu = null;
         pendingDelete = null;
         const openingSettings = view !== "settings";
+        playSound(openingSettings ? "confirm" : "back");
         view = openingSettings ? "settings" : "library";
         showBackdrop(null);
         if (openingSettings && cfg?.console_mode) focusSettingsCategorySoon();
@@ -1242,6 +1258,7 @@
       case "context": {
         const active = currentFocus(scope);
         if (!active?.matches("[data-gamepad-context='true']")) break;
+        playSound("confirm");
         const rect = active.getBoundingClientRect();
         active.dispatchEvent(new MouseEvent("contextmenu", {
           bubbles: true,
@@ -1270,6 +1287,12 @@
         if (first) focusElement(first);
         break;
       }
+    }
+    if (
+      document.activeElement !== before
+      && ["up", "down", "left", "right", "previous_section", "next_section"].includes(nav)
+    ) {
+      playSound("move");
     }
     navLog("nav:done", `${nav} ${(performance.now() - navStarted).toFixed(1)}ms`, document.activeElement);
     navLogNow();
