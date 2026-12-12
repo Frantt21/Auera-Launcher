@@ -1,7 +1,8 @@
-import moveSrc from "../../../assets/sound_effect/tap_01.wav";
-import confirmSrc from "../../../assets/sound_effect/button.wav";
-import backSrc from "../../../assets/sound_effect/transition_down.wav";
-import typeSrc from "../../../assets/sound_effect/type_01.wav";
+import moveSrc from "../../../assets/sound_effect/select.wav?no-inline";
+import confirmSrc from "../../../assets/sound_effect/button.wav?no-inline";
+import backSrc from "../../../assets/sound_effect/transition_down.wav?no-inline";
+import typeSrc from "../../../assets/sound_effect/type_01.wav?no-inline";
+import { navLog } from "./navlog";
 
 const SOURCES = {
   move: { src: moveSrc, volume: 0.22 },
@@ -11,8 +12,14 @@ const SOURCES = {
 };
 
 const cache = new Map();
+let enabled = true;
+
+export function setSoundEnabled(value) {
+  enabled = Boolean(value);
+}
 
 export function playSound(name) {
+  if (!enabled) return;
   const entry = SOURCES[name];
   if (!entry) return;
   let audio = cache.get(name);
@@ -22,11 +29,14 @@ export function playSound(name) {
     cache.set(name, audio);
   }
   try {
-    if (!audio.paused) audio.currentTime = 0;
+    audio.pause();
+    audio.currentTime = 0;
     audio.volume = entry.volume;
     const played = audio.play();
-    if (played?.catch) played.catch(() => {});
-  } catch {
-    // El navegador puede bloquear el audio; la navegación debe seguir igual.
+    if (played?.catch) {
+      played.catch((error) => navLog("sound:error", `${name} ${error?.name ?? error}`));
+    }
+  } catch (error) {
+    navLog("sound:error", `${name} ${error?.message ?? error}`);
   }
 }

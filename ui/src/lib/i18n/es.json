@@ -193,6 +193,8 @@
     "gamepadPriorityOff": "Prioridad del mando desactivada.",
     "gamepadPrioritySteamOpen": "Cierra Steam por completo y vuelve a intentarlo.",
     "gamepadPriorityError": "No se pudo cambiar la configuración de Steam.",
+    "navSounds": "Sonidos de navegación",
+    "navSoundsHint": "Reproduce un sonido al moverse por menús, confirmar, volver y escribir en el teclado virtual.",
     "startup": "Inicio",
     "autostart": "Iniciar Auera al encender el equipo",
     "autostartHint": "Abre el launcher automáticamente al iniciar sesión.",
@@ -296,6 +298,9 @@
     "space": "Espacio",
     "backspace": "Borrar",
     "clear": "Limpiar",
+    "shift": "Mayús",
+    "cursor": "Mover cursor",
+    "deleteChar": "Borrar carácter",
     "open": "Abrir teclado"
   }
 }
