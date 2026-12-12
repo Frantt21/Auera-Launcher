@@ -26,7 +26,7 @@
   import appIcon from "./assets/app-icon.png";
   import { mediaUrl, rgbToHex } from "./lib/tauri";
   import { navLog, navLogNow } from "./lib/navlog";
-  import { playSound } from "./lib/sound";
+  import { playSound, setSoundEnabled } from "./lib/sound";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
 
@@ -105,7 +105,9 @@
   let detailOptions = false;
   let keyboardOpen = false;
   let keyboardValue = "";
+  let keyboardCaret = 0;
   let keyboardTarget = null;
+  let keyboardPanel = null;
   let consoleSearchOpen = false;
   let consoleSearchInput = null;
   let consoleBlackout = false;
@@ -142,6 +144,7 @@
 
   $: queueAccents(games.filter((g) => !accentMap[g.id]));
   $: if (cfg) applyConsoleMode(cfg.console_mode);
+  $: setSoundEnabled(cfg?.nav_sounds ?? true);
   $: selectedGame = games.find((g) => g.id === selectedId) ?? null;
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
   $: folderGames = activeFolder
@@ -664,6 +667,9 @@
   function openVirtualKeyboard(target) {
     keyboardTarget = target;
     keyboardValue = target.value ?? "";
+    keyboardCaret = typeof target.selectionStart === "number"
+      ? Math.min(target.selectionStart, keyboardValue.length)
+      : keyboardValue.length;
     keyboardOpen = true;
   }
 
@@ -672,13 +678,17 @@
     keyboardTarget = null;
   }
 
-  function closeKeyboard() {
+  async function closeKeyboard() {
     const forSearch = keyboardTarget === consoleSearchInput;
+    const hasQuery = Boolean((consoleSearchInput?.value ?? "").trim());
     closeVirtualKeyboard();
     if (forSearch && consoleSearchOpen) {
-      tick().then(() => {
-        if (consoleSearchInput?.isConnected) focusElement(consoleSearchInput);
-      });
+      if (!hasQuery) {
+        await closeConsoleSearch();
+        return;
+      }
+      await tick();
+      if (consoleSearchInput?.isConnected) focusElement(consoleSearchInput);
     }
   }
 
@@ -707,11 +717,17 @@
     if (tab) focusElement(tab);
   }
 
-  function typeVirtualKeyboard(value) {
-    playSound("type");
+  function typeVirtualKeyboard(value, caret = value.length) {
+    if (value !== keyboardValue) playSound("type");
     keyboardValue = value;
+    keyboardCaret = caret;
     if (keyboardTarget?.isConnected) {
       keyboardTarget.value = value;
+      try {
+        keyboardTarget.setSelectionRange(caret, caret);
+      } catch {
+        // Algunos tipos de input (número) no permiten selección de texto.
+      }
       keyboardTarget.dispatchEvent(new Event("input", { bubbles: true }));
     }
   }
@@ -1214,10 +1230,33 @@
     // El resto del mando pertenece al juego mientras el launcher no tiene el foco.
     if (!document.hasFocus()) return;
     const now = performance.now();
-    const action = ["confirm", "back", "menu", "context", "previous_section", "next_section"].includes(nav);
+    const action = ["confirm", "back", "menu", "context", "previous_section", "next_section", "delete", "shift"].includes(nav);
     const gap = action ? 220 : 80;
     if (nav === lastNav.nav && now - lastNav.at < gap) return;
     lastNav = { nav, at: now };
+
+    // Dentro del teclado virtual, L1/R1 mueven el cursor, cuadrado borra y
+    // L2 activa mayúsculas. El resto del mando sigue navegando las teclas.
+    if (keyboardOpen) {
+      if (nav === "previous_section") {
+        keyboardPanel?.moveCursor(-1);
+        playSound("move");
+        return;
+      }
+      if (nav === "next_section") {
+        keyboardPanel?.moveCursor(1);
+        playSound("move");
+        return;
+      }
+      if (nav === "delete") {
+        keyboardPanel?.deleteChar();
+        return;
+      }
+      if (nav === "shift") {
+        keyboardPanel?.toggleShift();
+        return;
+      }
+    }
 
     navLog("nav", nav, document.activeElement);
     const before = document.activeElement;
@@ -1326,7 +1365,8 @@
         refocusSoon();
         break;
       }
-      case "previous_section": {
+      case "previous_section":
+      case "shift": {
         if (cfg?.console_mode && view === "settings" && scope === document.querySelector(".shell") && stepSettingsTab(-1)) break;
         if (stepConsoleCard(-1)) break;
         if (scope !== document.querySelector(".shell")) break;
@@ -1347,7 +1387,7 @@
     }
     if (
       document.activeElement !== before
-      && ["up", "down", "left", "right", "previous_section", "next_section"].includes(nav)
+      && ["up", "down", "left", "right", "previous_section", "next_section", "shift"].includes(nav)
     ) {
       playSound("move");
     }
@@ -2023,7 +2063,14 @@
   {/if}
 
   {#if cfg?.console_mode && keyboardOpen}
-    <VirtualKeyboard value={keyboardValue} onInput={typeVirtualKeyboard} onClose={closeKeyboard} />
+    <VirtualKeyboard
+      bind:this={keyboardPanel}
+      value={keyboardValue}
+      caret={keyboardCaret}
+      family={gamepadInfo?.family ?? "generic"}
+      onInput={typeVirtualKeyboard}
+      onClose={closeKeyboard}
+    />
   {/if}
 
   {#if cfg?.console_mode && consoleOptions}

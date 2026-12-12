@@ -1778,6 +1778,50 @@ button.danger2 {
 
 .virtual-keyboard-value.empty { color: var(--muted); }
 
+.virtual-keyboard-text {
+    min-width: 0;
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.virtual-keyboard-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1.35em;
+    margin: 0 -1px;
+    border-radius: 1px;
+    background: var(--accent);
+    vertical-align: middle;
+    animation: virtual-caret-blink 1s steps(1) infinite;
+}
+
+@keyframes virtual-caret-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+}
+
+.virtual-keyboard-shift {
+    flex: 0 0 auto;
+    height: 40px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.virtual-keyboard-shift.active {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
 .virtual-keyboard-grid {
     display: flex;
     flex-direction: column;
@@ -1811,6 +1855,36 @@ button.danger2 {
 
 .virtual-keyboard-key:hover { background: rgba(255, 255, 255, 0.16); }
 .virtual-keyboard-key.wide { flex: 3 1 0; font-size: 13px; }
+
+.virtual-keyboard-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 10px;
+    padding: 0 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.virtual-keyboard-actions span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.virtual-keyboard-actions kbd {
+    min-width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    font: inherit;
+    font-weight: 700;
+}
 
 .console-blackout {
     position: fixed;

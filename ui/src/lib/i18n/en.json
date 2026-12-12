@@ -193,6 +193,8 @@
     "gamepadPriorityOff": "Gamepad priority disabled.",
     "gamepadPrioritySteamOpen": "Close Steam completely and try again.",
     "gamepadPriorityError": "Could not change the Steam configuration.",
+    "navSounds": "Navigation sounds",
+    "navSoundsHint": "Plays a sound when moving through menus, confirming, going back and typing on the virtual keyboard.",
     "startup": "Startup",
     "autostart": "Start Auera when the computer starts",
     "autostartHint": "Open the launcher automatically when you sign in.",
@@ -296,6 +298,9 @@
     "space": "Space",
     "backspace": "Backspace",
     "clear": "Clear",
+    "shift": "Shift",
+    "cursor": "Move cursor",
+    "deleteChar": "Delete character",
     "open": "Open keyboard"
   }
 }

@@ -18,6 +18,8 @@ pub enum Nav {
     Context,
     PreviousSection,
     NextSection,
+    Delete,
+    Shift,
     Home,
 }
 
@@ -375,8 +377,11 @@ fn map_button(button: Button, bindings: &Bindings) -> Option<Nav> {
         _ if Some(button) == bindings.context => Some(Nav::Context),
         _ if Some(button) == bindings.previous_section => Some(Nav::PreviousSection),
         _ if Some(button) == bindings.next_section => Some(Nav::NextSection),
-        // Los gatillos traseros acompañan a los bumpers al cambiar de sección.
-        Button::LeftTrigger2 => Some(Nav::PreviousSection),
+        // Acciones extra del teclado virtual. Si el usuario las reasigna,
+        // los bindings anteriores tienen prioridad.
+        Button::West => Some(Nav::Delete),
+        Button::LeftTrigger2 => Some(Nav::Shift),
+        // R2 acompaña a R1 al cambiar de sección.
         Button::RightTrigger2 => Some(Nav::NextSection),
         // Home/Guide queda para el sistema salvo que el usuario lo reasigne.
         Button::Mode => Some(Nav::Home),
@@ -417,9 +422,10 @@ mod tests {
     }
 
     #[test]
-    fn rear_triggers_alias_sections() {
+    fn rear_buttons_map_keyboard_actions() {
         let bindings = resolve_bindings(&effective_bindings(&GamepadBindings::default(), ControllerFamily::Xbox));
-        assert_eq!(map_button(Button::LeftTrigger2, &bindings), Some(Nav::PreviousSection));
+        assert_eq!(map_button(Button::West, &bindings), Some(Nav::Delete));
+        assert_eq!(map_button(Button::LeftTrigger2, &bindings), Some(Nav::Shift));
         assert_eq!(map_button(Button::RightTrigger2, &bindings), Some(Nav::NextSection));
     }
 
