@@ -2529,8 +2529,16 @@ button.danger2 {
 }
 
 .shell.console .launcher-grid {
-    grid-template-columns: repeat(auto-fill, 210px);
+    display: flex;
+    flex-wrap: nowrap;
     gap: 16px;
+}
+
+.shell.console .launcher-grid > .launcher-card {
+    flex: 1 1 0;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 168 / 246;
 }
 
 .shell.console .gamepad-bindings {
