@@ -12,6 +12,14 @@
   "app": {
     "initError": "Could not start the interface"
   },
+  "systemMenu": {
+    "title": "System",
+    "exitConsole": "Exit console mode",
+    "quit": "Exit Auera",
+    "suspend": "Suspend",
+    "reboot": "Restart",
+    "shutdown": "Shut down"
+  },
   "gamepad": {
     "open": "Open",
     "select": "Select",

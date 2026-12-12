@@ -10,7 +10,7 @@ use crate::accent::{self, Rgb};
 use crate::api;
 use crate::backdrop;
 use crate::config::Config;
-use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo};
+use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
 use crate::model::{Game, Platform, Source, Tier, unix_now};
@@ -1671,6 +1671,15 @@ pub fn start_gamepad(app: AppHandle) {
             }
             if enabled {
                 for nav in navs {
+                    if nav == Nav::Home {
+                        let focused = app
+                            .get_webview_window("main")
+                            .and_then(|window| window.is_focused().ok())
+                            .unwrap_or(false);
+                        if !focused {
+                            show_main_window(&app);
+                        }
+                    }
                     let _ = app.emit("gamepad", nav);
                 }
             }

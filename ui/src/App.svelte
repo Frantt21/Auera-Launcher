@@ -34,6 +34,7 @@
   // Espera algo más que el repeat del D-pad (180 ms) para no actualizar
   // fondo ni resumen entre pasos mientras se mantiene pulsado.
   const CONSOLE_SETTLE_DELAY = 220;
+  const HOME_DOUBLE_MS = 520;
   const appWindow = getCurrentWindow();
 
   function mixHex(a, b, amount) {
@@ -121,6 +122,8 @@
   let consoleGalleryGameId = null;
   let consoleOptions = null;
   let consoleOptionsOpen = false;
+  let systemMenuOpen = false;
+  let lastHomeAt = 0;
   let folderModal = null;
   let pendingFolderDelete = null;
 
@@ -166,6 +169,7 @@
     navLog("console-game", consoleId ?? "");
   }
   $: if (!cfg?.console_mode || view !== "library") consoleGalleryOpen = false;
+  $: if (!cfg?.console_mode) systemMenuOpen = false;
   $: if (consoleGalleryOpen && consoleGame?.id !== consoleGalleryGameId) {
     closeConsoleGallery(false);
   }
@@ -562,7 +566,10 @@
         return;
       }
 
-      if (!disposed) setTimeout(warmBackdrops, 1200);
+      if (!disposed) {
+        if (cfg?.console_mode) focusFirstConsoleCard();
+        setTimeout(warmBackdrops, 1200);
+      }
     })();
 
     return () => {
@@ -684,6 +691,14 @@
   function consoleCards() {
     const grid = document.querySelector(".card-grid");
     return grid ? [...grid.querySelectorAll(".game-card")].filter(isVisible) : [];
+  }
+
+  async function focusFirstConsoleCard() {
+    await tick();
+    const first = consoleCards()[0];
+    if (!first) return;
+    consoleId = first.dataset.gameId ?? null;
+    focusElement(first);
   }
 
   function consoleZone(el) {
@@ -1131,7 +1146,12 @@
   let lastNav = { nav: null, at: 0 };
 
   function handleGamepad(nav) {
-    // El mando pertenece al juego mientras el launcher no tiene el foco.
+    // Home/Guide funciona incluso con el launcher en segundo plano.
+    if (nav === "home") {
+      handleHomeButton();
+      return;
+    }
+    // El resto del mando pertenece al juego mientras el launcher no tiene el foco.
     if (!document.hasFocus()) return;
     const now = performance.now();
     const action = ["confirm", "back", "menu", "context", "previous_section", "next_section"].includes(nav);
@@ -1447,6 +1467,7 @@
 
     try {
       await applyCfg({ ...cfg, console_mode: true });
+      await focusFirstConsoleCard();
       await applyConsoleMode(true);
     } finally {
       // El splash ya es opaco de fondo: se puede retirar el negro debajo.
@@ -1475,6 +1496,63 @@
     applyCfg({ ...cfg, console_mode: false });
   }
 
+  async function openSystemMenu() {
+    if (!cfg?.console_mode || systemMenuOpen) return;
+    systemMenuOpen = true;
+    await tick();
+    const first = document.querySelector(".system-menu-actions button");
+    if (first) focusElement(first);
+  }
+
+  function closeSystemMenu() {
+    if (!systemMenuOpen) return;
+    systemMenuOpen = false;
+    refocusSoon();
+  }
+
+  function handleHomeButton() {
+    const now = performance.now();
+    const double = now - lastHomeAt <= HOME_DOUBLE_MS;
+    lastHomeAt = now;
+    const focused = document.hasFocus();
+    navLog("home", `focus=${focused} double=${double} console=${Boolean(cfg?.console_mode)}`);
+
+    if (!focused) {
+      invoke("show_launcher").catch(() => {});
+      if (double && !cfg?.console_mode) enterConsole();
+      return;
+    }
+
+    if (cfg?.console_mode) {
+      // El segundo toque de un doble pulsado no cierra el menú recién abierto.
+      if (double) return;
+      if (systemMenuOpen) closeSystemMenu();
+      else openSystemMenu();
+      return;
+    }
+
+    if (double) enterConsole();
+  }
+
+  function exitConsoleFromMenu() {
+    systemMenuOpen = false;
+    toggleConsole();
+  }
+
+  function quitLauncher() {
+    systemMenuOpen = false;
+    invoke("quit_launcher").catch((error) => pushToast(String(error)));
+  }
+
+  async function systemPower(action) {
+    systemMenuOpen = false;
+    try {
+      await invoke("system_power", { action });
+    } catch (error) {
+      pushToast(String(error));
+    }
+  }
+
   function selectConsoleTab(tab) {
     consoleGalleryOpen = false;
     if (tab === "settings") {
@@ -1497,6 +1575,7 @@
 <svelte:window
   onkeydown={(e) => {
     if (adjusting && e.key === "Escape") cancelAdjust();
+    if (systemMenuOpen && e.key === "Escape") closeSystemMenu();
     if (e.key === "F11") {
       e.preventDefault();
       toggleConsole();
@@ -1748,6 +1827,49 @@
         <button onclick={() => { folderModal = { name: "", gameId: null }; contextMenu = null; }}>{$t("folders.new")}</button>
         <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>{$t("common.delete")}</button>
       {/if}
+    </div>
+  {/if}
+
+  {#if systemMenuOpen}
+    <div
+      class="modal-backdrop"
+      role="presentation"
+      onclick={(e) => { if (e.target === e.currentTarget) closeSystemMenu(); }}
+      onkeydown={(e) => { if (e.key === "Escape") closeSystemMenu(); }}
+      data-gamepad-action="back"
+      data-gamepad-label={$t("common.close")}
+    >
+      <div
+        class="modal glass system-menu"
+        role="dialog"
+        aria-modal="true"
+        aria-label={$t("systemMenu.title")}
+        tabindex="-1"
+      >
+        <h3>{$t("systemMenu.title")}</h3>
+        <div class="system-menu-actions">
+          <button type="button" onclick={exitConsoleFromMenu}>
+            <Icon name="tv" size={30} />
+            <span>{$t("systemMenu.exitConsole")}</span>
+          </button>
+          <button type="button" onclick={quitLauncher}>
+            <Icon name="logout" size={30} />
+            <span>{$t("systemMenu.quit")}</span>
+          </button>
+          <button type="button" onclick={() => systemPower("suspend")}>
+            <Icon name="suspend" size={30} />
+            <span>{$t("systemMenu.suspend")}</span>
+          </button>
+          <button type="button" onclick={() => systemPower("reboot")}>
+            <Icon name="restart" size={30} />
+            <span>{$t("systemMenu.reboot")}</span>
+          </button>
+          <button type="button" class="danger" onclick={() => systemPower("shutdown")}>
+            <Icon name="power" size={30} />
+            <span>{$t("systemMenu.shutdown")}</span>
+          </button>
+        </div>
+      </div>
     </div>
   {/if}
 
