@@ -9,6 +9,7 @@
   import heroicPanel from "../assets/launchers/heroic-games.png";
   import hydraPanel from "../assets/launchers/hydra-launcher.png";
   import desktopPanel from "../assets/launchers/desktop.png";
+  import minecraftPanel from "../../../assets/minecraft.png";
   import { t } from "../lib/i18n";
   import { GAMEPAD_BUTTON_KEYS, buttonGlyph } from "../lib/gamepad-labels";
 
@@ -238,6 +239,18 @@
     await save();
   }
 
+  async function toggleMinecraft() {
+    const next = !cfg.minecraft_enabled;
+    patchCfg({ minecraft_enabled: next });
+    try {
+      await save();
+      onToast($t(next ? "settings.minecraftIntegrationOn" : "settings.minecraftIntegrationOff"));
+    } catch (error) {
+      patchCfg({ minecraft_enabled: !next });
+      onToast(String(error));
+    }
+  }
+
   async function setBackgroundEffect(value) {
     patchCfg({ background_effect: value });
     await save();
@@ -439,6 +452,22 @@
                 <span class="launcher-check" aria-hidden="true"><Icon name="check" size={13} /></span>
               </button>
             {/each}
+            <button
+              type="button"
+              class="game-card launcher-card"
+              class:active={cfg.minecraft_enabled}
+              style="--glow:#70c88c;"
+              aria-pressed={cfg.minecraft_enabled}
+              title={$t(cfg.minecraft_enabled ? "settings.launcherDisable" : "settings.launcherEnable", {
+                values: { name: $t("settings.minecraftIntegration") },
+              })}
+              onclick={toggleMinecraft}
+            >
+              <span class="launcher-panel">
+                <img class="launcher-image" src={minecraftPanel} alt="" loading="lazy" draggable="false" />
+              </span>
+              <span class="launcher-check" aria-hidden="true"><Icon name="check" size={13} /></span>
+            </button>
           </div>
           <div class="side-row" style="margin-top:12px;">
             <button class="primary" disabled={busy.scanning} onclick={onScan}>
