@@ -58,7 +58,18 @@
     "fabric": "Fabric",
     "quilt": "Quilt",
     "forge": "Forge",
-    "neoforge": "NeoForge"
+    "neoforge": "NeoForge",
+    "tabGeneral": "General",
+    "client": "Client",
+    "gameVersion": "Minecraft version",
+    "chooseGameVersion": "Choose a version…",
+    "noLoaderVersions": "No {client} versions for Minecraft {version}",
+    "showAllVersions": "Show all versions ({count})",
+    "hideVersions": "Show only the version in use",
+    "confirmRemove": "Confirm removal",
+    "repair": "Repair installation",
+    "repairing": "Repairing…",
+    "repairDone": "Repair completed"
   },
   "app": {
     "initError": "Could not start the interface"
@@ -188,7 +199,10 @@
     "goToShot": "Go to screenshot {index}",
     "shotAlt": "Screenshot {current} of {total} from {name}",
     "openShot": "View screenshot {index} full size",
-    "galleryLabel": "Screenshots of {name}"
+    "galleryLabel": "Screenshots of {name}",
+    "launchFailed": "Launch failed",
+    "retry": "Retry",
+    "manageVersions": "Manage versions"
   },
   "background": {
     "noBackground": "This game has no background",

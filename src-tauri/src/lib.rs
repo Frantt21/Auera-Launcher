@@ -139,6 +139,7 @@ pub fn run() {
             commands::minecraft_refresh,
             commands::minecraft_catalog,
             commands::minecraft_install,
+            commands::minecraft_repair,
             commands::minecraft_remove_version,
             commands::minecraft_logs,
             commands::minecraft_read_log,

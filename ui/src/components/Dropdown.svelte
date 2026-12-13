@@ -1,4 +1,5 @@
 <script>
+  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
   import { focusElement } from "../lib/gamepad";
 
@@ -8,13 +9,18 @@
   export let prefix = "";
   // Acciones sueltas bajo el separador, como marcar solo favoritos.
   export let extras = [];
+  export let searchable = false;
+  export let searchPlaceholder = "";
 
   const MENU_WIDTH = 170;
+  const MAX_VISIBLE = 200;
 
   let open = false;
   let toggle;
   let anchor = { top: 0, left: 0 };
   let sub = null;
+  let query = "";
+  let searchInput;
 
   $: current =
     options.find((opt) => opt.value === value)?.label ??
@@ -23,13 +29,25 @@
       .find((entry) => entry.value === value)?.label ??
     "";
 
+  $: visibleOptions = (() => {
+    if (!searchable) return options;
+    const needle = query.trim().toLowerCase();
+    const list = needle
+      ? options.filter((opt) => !opt.divider
+          && `${opt.label ?? ""} ${opt.value ?? ""}`.toLowerCase().includes(needle))
+      : options;
+    return list.slice(0, MAX_VISIBLE);
+  })();
+
   // El menú va en coordenadas de ventana para que el scroll de la lista no lo recorte.
   function show() {
     const rect = toggle.getBoundingClientRect();
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 12));
     anchor = { top: rect.bottom + 6, left };
     sub = null;
+    query = "";
     open = true;
+    if (searchable) tick().then(() => searchInput?.focus());
   }
 
   function close() {
@@ -112,7 +130,23 @@
   {#if open}
     <div use:portal class="dropdown-scrim" onclick={close}></div>
     <div use:portal class="dropdown-menu glass" style={`top:${anchor.top}px;left:${anchor.left}px;`}>
-      {#each options as opt, index (opt.value ?? `divider-${index}`)}
+      {#if searchable}
+        <input
+          bind:this={searchInput}
+          class="dropdown-search"
+          bind:value={query}
+          placeholder={searchPlaceholder}
+          spellcheck="false"
+          onkeydown={(event) => {
+            if (event.key === "Enter" && visibleOptions.length) {
+              event.preventDefault();
+              const first = visibleOptions.find((option) => !option.divider);
+              if (first) choose(first.value);
+            }
+          }}
+        />
+      {/if}
+      {#each visibleOptions as opt, index (opt.value ?? `divider-${index}`)}
         {#if opt.divider}
           <div class="dropdown-divider"></div>
         {:else}

@@ -25,10 +25,13 @@
   const LOGO_WIDTH = 512;
 
   let busy = false;
+  let repairBusy = false;
+  let launchError = null;
   let mc = minecraft;
   let mcLoading = false;
   let versionMenuOpen = false;
   let optionsTab = null;
+  $: if (!optionsOpen) optionsTab = null;
 
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];
@@ -83,7 +86,7 @@
   }
 
   function openOptions(tab = null) {
-    optionsTab = tab ?? (isMinecraft ? "versions" : null);
+    optionsTab = tab ?? (isMinecraft ? "general" : null);
     optionsOpen = true;
   }
 
@@ -110,6 +113,7 @@
       mc = await invoke("minecraft_set_version", { version: id });
       onMinecraftChanged(mc);
       versionMenuOpen = false;
+      launchError = null;
     } catch (e) {
       onToast(String(e));
     }
@@ -209,6 +213,7 @@
       return;
     }
     busy = true;
+    launchError = null;
     try {
       await invoke("play", { id: game.id });
       if (isMinecraft) {
@@ -216,8 +221,29 @@
         onMinecraftChanged(mc);
       }
     }
-    catch (e) { onToast(String(e)); }
+    catch (e) {
+      launchError = String(e);
+      onToast(launchError);
+    }
     finally { busy = false; onChanged(); }
+  }
+
+  async function repairMinecraft() {
+    if (!selectedVersion) {
+      onToast($t("minecraft.noVersions"));
+      return;
+    }
+    repairBusy = true;
+    try {
+      mc = await invoke("minecraft_repair");
+      onMinecraftChanged(mc);
+      launchError = null;
+      onToast($t("minecraft.repairDone"));
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      repairBusy = false;
+    }
   }
 
 </script>
@@ -235,7 +261,7 @@
           class="detail-play"
           class:in-game={isRunning}
           style={`--glow:${glow};--glow-ink:${glowInk};`}
-          disabled={busy || game.blocked || Boolean(running) || (isMinecraft && mc && !selectedVersion)}
+          disabled={busy || repairBusy || game.blocked || Boolean(running) || (isMinecraft && mc && !selectedVersion)}
           title={otherRunning ? $t("detail.inGameTitle", { values: { name: otherRunning.title } }) : undefined}
           onclick={play}
         >
@@ -245,7 +271,7 @@
           <button
             class="detail-play-arrow"
             style={`--glow:${glow};--glow-ink:${glowInk};`}
-            disabled={busy || Boolean(running)}
+            disabled={busy || repairBusy || Boolean(running)}
             aria-label={$t("minecraft.chooseVersion")}
             aria-expanded={versionMenuOpen}
             onclick={() => (versionMenuOpen = !versionMenuOpen)}
@@ -279,6 +305,26 @@
     </div>
     {#if isMinecraft && selectedVersion}
       <div class="detail-version">{$t("minecraft.currentVersion")}: <b>{selectedVersion}</b></div>
+    {/if}
+    {#if launchError}
+      <div class="launch-error">
+        <Icon name="info" size={18} />
+        <div>
+          <strong>{$t("detail.launchFailed")}</strong>
+          <p>{launchError}</p>
+          <div class="side-row">
+            <button class="ghost" onclick={play} disabled={busy || repairBusy}>{$t("detail.retry")}</button>
+            {#if isMinecraft}
+              <button class="ghost" onclick={repairMinecraft} disabled={repairBusy || !selectedVersion}>
+                {repairBusy ? $t("minecraft.repairing") : $t("minecraft.repair")}
+              </button>
+              <button class="ghost" onclick={() => openOptions("versions")}>{$t("detail.manageVersions")}</button>
+            {:else}
+              <button class="ghost" onclick={() => openOptions()}>{$t("detail.options")}</button>
+            {/if}
+          </div>
+        </div>
+      </div>
     {/if}
     {#if otherRunning}
       <div class="detail-running-hint"><i class="running-dot"></i>{otherRunning.launching ? $t("detail.launchingTitle", { values: { name: otherRunning.title } }) : $t("detail.inGameTitle", { values: { name: otherRunning.title } })}</div>

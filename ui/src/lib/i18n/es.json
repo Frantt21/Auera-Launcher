@@ -58,7 +58,18 @@
     "fabric": "Fabric",
     "quilt": "Quilt",
     "forge": "Forge",
-    "neoforge": "NeoForge"
+    "neoforge": "NeoForge",
+    "tabGeneral": "General",
+    "client": "Cliente",
+    "gameVersion": "Versión de Minecraft",
+    "chooseGameVersion": "Elige una versión…",
+    "noLoaderVersions": "No hay versiones de {client} para Minecraft {version}",
+    "showAllVersions": "Mostrar todas las versiones ({count})",
+    "hideVersions": "Mostrar solo la versión en uso",
+    "confirmRemove": "Confirmar eliminación",
+    "repair": "Reparar instalación",
+    "repairing": "Reparando…",
+    "repairDone": "Reparación completada"
   },
   "app": {
     "initError": "No se pudo iniciar la interfaz"
@@ -188,7 +199,10 @@
     "goToShot": "Ir a la captura {index}",
     "shotAlt": "Captura {current} de {total} de {name}",
     "openShot": "Ver la captura {index} en grande",
-    "galleryLabel": "Capturas de {name}"
+    "galleryLabel": "Capturas de {name}",
+    "launchFailed": "Error al lanzar",
+    "retry": "Reintentar",
+    "manageVersions": "Gestionar versiones"
   },
   "background": {
     "noBackground": "Este juego no tiene fondo",

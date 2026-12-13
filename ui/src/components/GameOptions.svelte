@@ -68,8 +68,10 @@
   $: if (opened !== lastOpen) {
     lastOpen = opened;
     if (opened) {
-      const requested = startTab === "logs" || startTab === "versions" || startTab === "art" ? startTab : null;
-      tab = isMinecraft ? (requested ?? "versions") : "compat";
+      const requested = startTab === "general" || startTab === "logs" || startTab === "versions" || startTab === "art"
+        ? startTab
+        : null;
+      tab = isMinecraft ? (requested ?? "general") : "compat";
     }
   }
 
@@ -239,6 +241,7 @@
       <div class="side-layout">
         <nav class="side-nav">
           {#if isMinecraft}
+            <button class:active={tab === "general"} onclick={() => openTab("general")}>{$t("minecraft.tabGeneral")}</button>
             <button class:active={tab === "versions"} onclick={() => openTab("versions")}>{$t("minecraft.tabVersions")}</button>
             <button class:active={tab === "logs"} onclick={() => openTab("logs")}>{$t("minecraft.tabLogs")}</button>
             <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
@@ -250,7 +253,7 @@
         </nav>
 
         <div class="side-pane">
-          {#if isMinecraft && (tab === "versions" || tab === "logs")}
+          {#if isMinecraft && (tab === "general" || tab === "versions" || tab === "logs")}
             <MinecraftPanel
               mode={tab}
               status={minecraft}
