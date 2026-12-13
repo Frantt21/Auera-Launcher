@@ -13,6 +13,7 @@ pub enum Sort {
     Recent,
     Playtime,
     Size,
+    Manual,
 }
 
 /// Estado de la biblioteca (filtros y orden) que sobrevive al cierre.
@@ -23,6 +24,8 @@ pub struct Prefs {
     pub source: Option<Source>,
     pub platform: Option<Platform>,
     pub favorites_only: bool,
+    pub library_order: Vec<String>,
+    pub rail_order: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -32,6 +35,8 @@ impl Default for Prefs {
             source: None,
             platform: None,
             favorites_only: false,
+            library_order: Vec::new(),
+            rail_order: Vec::new(),
         }
     }
 }
@@ -53,5 +58,21 @@ impl Prefs {
         if let Ok(raw) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(Self::path(), raw);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_orden_manual_se_guarda_en_las_preferencias() {
+        let prefs: Prefs = serde_json::from_str(
+            r#"{"sort":"manual","library_order":["steam:1","epic:2"],"rail_order":["epic:2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(prefs.sort, Sort::Manual);
+        assert_eq!(prefs.library_order, ["steam:1", "epic:2"]);
+        assert_eq!(prefs.rail_order, ["epic:2"]);
     }
 }

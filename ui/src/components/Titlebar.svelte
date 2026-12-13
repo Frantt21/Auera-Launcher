@@ -7,7 +7,7 @@
 
   export let query = "";
   export let onQuery = () => {};
-  export let prefs = { sort: "recent", source: null, platform: null, favorites_only: false };
+  export let prefs = { sort: "recent", source: null, platform: null, favorites_only: false, library_order: [], rail_order: [] };
   export let onPrefsChange = () => {};
   export let back = false;
   export let onBack = () => {};
@@ -74,6 +74,7 @@
     { value: "name", label: $t("titlebar.sortName") },
     { value: "playtime", label: $t("titlebar.sortPlaytime") },
     { value: "size", label: $t("titlebar.sortSize") },
+    { value: "manual", label: $t("titlebar.sortManual") },
   ];
 
   $: sources = [
