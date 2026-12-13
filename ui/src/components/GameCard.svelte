@@ -13,6 +13,10 @@
   export let onHover = () => {};
   export let onContext = () => {};
   export let actionLabel = null;
+  export let dragging = false;
+  export let dropTarget = false;
+  export let dropAfter = false;
+  export let onPointerDown = () => {};
 
   $: coverUrl = game.art.cover ? mediaUrl(mediaBase, game.art.cover, 336) : null;
   $: glow = /^#[0-9a-f]{6}$/i.test(accent) ? glowOf(accent) : accent;
@@ -22,12 +26,16 @@
 <div
   class="game-card"
   class:in-game={inGame}
+  class:dragging
+  class:drop-target={dropTarget}
+  class:drop-after={dropAfter}
   style={`--glow:${glow};`}
   role="button"
   tabindex="0"
   data-game-id={game.id}
   data-gamepad-label={actionLabel ?? $t("gamepad.open")}
   data-gamepad-context="true"
+  onpointerdown={(event) => onPointerDown(event)}
   onclick={() => onClick(game)}
   onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(game); } }}
   onmouseenter={() => onHover(game)}
@@ -41,6 +49,7 @@
       alt={game.title}
       loading="lazy"
       decoding="async"
+      draggable="false"
       onload={() => navLog("cover:load", game.id)}
       onerror={() => navLog("cover:error", game.id)}
     />
