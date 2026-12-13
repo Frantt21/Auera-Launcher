@@ -26,6 +26,7 @@
   import appIcon from "./assets/app-icon.png";
   import { mediaUrl, rgbToHex } from "./lib/tauri";
   import { navLog, navLogNow } from "./lib/navlog";
+  import { moveRelative, orderByIds } from "./lib/order";
   import { playSound, setSoundEnabled } from "./lib/sound";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
@@ -56,7 +57,7 @@
   }
 
   let cfg = null;
-  let prefs = { sort: "recent", source: null, platform: null, favorites_only: false };
+  let prefs = { sort: "recent", source: null, platform: null, favorites_only: false, library_order: [], rail_order: [] };
   let games = [];
   let protons = [];
   let mediaBase = "";
@@ -188,7 +189,11 @@
     consoleOptions = null;
   }
   $: if (activeFolder && !folders.some((folder) => folder.id === activeFolder)) activeFolder = null;
-  $: favoriteGames = visibleGames.filter((g) => g.favorite);
+  $: favoritePool = games.filter((g) => g.favorite);
+  $: favoriteGames = orderByIds(
+    visibleGames.filter((g) => g.favorite),
+    prefs.rail_order ?? []
+  );
   $: if (view === "detail" && selectedGame) loadSelected(selectedGame.id);
   $: layer0 = adjusting && bgActive === 0 ? adjustView : bgViews[0];
   $: layer1 = adjusting && bgActive === 1 ? adjustView : bgViews[1];
@@ -264,6 +269,7 @@
     }
     if (p.platform) out = out.filter((g) => g.platform === p.platform);
     if (p.favorites_only) out = out.filter((g) => g.favorite);
+    if (p.sort === "manual") return orderByIds(out, p.library_order ?? []);
     out.sort((a, b) => {
       switch (p.sort) {
         case "name": return a.title.localeCompare(b.title);
@@ -1558,6 +1564,47 @@
     prefs = p;
     await invoke("set_prefs", { prefs: p });
   }
+
+  function reorderLibrary(dragId, targetId, after) {
+    const manual = prefs.sort === "manual" && (prefs.library_order?.length ?? 0) > 0;
+    let base;
+    if (manual) {
+      base = orderByIds(games, prefs.library_order).map((g) => g.id);
+    } else {
+      const visibleIds = new Set(visibleGames.map((g) => g.id));
+      const sortedAll = sortGames(games, {
+        ...prefs,
+        source: null,
+        platform: null,
+        favorites_only: false,
+      });
+      base = [
+        ...visibleGames.map((g) => g.id),
+        ...sortedAll.filter((g) => !visibleIds.has(g.id)).map((g) => g.id),
+      ];
+    }
+    const next = moveRelative(base, dragId, targetId, after);
+    if (next === base) return;
+    applyPrefs({ ...prefs, sort: "manual", library_order: next });
+  }
+
+  function reorderRail(dragId, targetId, after) {
+    const saved = (prefs.rail_order?.length ?? 0) > 0;
+    let base;
+    if (saved) {
+      base = orderByIds(favoritePool, prefs.rail_order).map((g) => g.id);
+    } else {
+      const shown = favoriteGames.map((g) => g.id);
+      const shownIds = new Set(shown);
+      base = [
+        ...shown,
+        ...favoritePool.filter((g) => !shownIds.has(g.id)).map((g) => g.id),
+      ];
+    }
+    const next = moveRelative(base, dragId, targetId, after);
+    if (next === base) return;
+    applyPrefs({ ...prefs, rail_order: next });
+  }
   async function applyCfg(c) {
     cfg = c;
     locale.set(c.lang);
@@ -1789,6 +1836,7 @@
     favorites={favoriteGames}
     {mediaBase}
     running={runningGame}
+    onReorder={reorderRail}
     onOpen={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
     onHover={hoverRail}
     onContext={openContext}
@@ -1841,6 +1889,7 @@
             {folders}
             {activeFolder}
             console={Boolean(cfg?.console_mode)}
+            onReorder={reorderLibrary}
           />
         </div>
         {#if cfg?.console_mode && consoleInfoGame}
