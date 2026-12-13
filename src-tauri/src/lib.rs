@@ -9,6 +9,7 @@ pub mod gamepad;
 pub mod i18n;
 pub mod launch;
 pub mod library;
+pub mod minecraft;
 pub mod model;
 pub mod prefix;
 pub mod prefs;
@@ -132,6 +133,15 @@ pub fn run() {
             commands::add_manual_game,
             commands::play,
             commands::stop_game,
+            commands::minecraft_status,
+            commands::minecraft_set_settings,
+            commands::minecraft_set_version,
+            commands::minecraft_refresh,
+            commands::minecraft_catalog,
+            commands::minecraft_install,
+            commands::minecraft_remove_version,
+            commands::minecraft_logs,
+            commands::minecraft_read_log,
             commands::accent,
             commands::backdrop,
             commands::refresh_backdrop,

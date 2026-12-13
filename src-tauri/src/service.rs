@@ -85,6 +85,7 @@ impl Service {
                 }
             }
         }
+        crate::minecraft::game_entry(&mut library);
         Self {
             app,
             cfg: Mutex::new(cfg),
@@ -407,6 +408,10 @@ impl Service {
         }
         self.emit_running();
 
+        if game.source == Source::Minecraft {
+            return self.play_minecraft(&game);
+        }
+
         if cfg!(unix) && game.needs_wine() && game.proton.is_none() {
             if let Some(prefix) = game.prefix.clone() {
                 let compat = prefix::compat_dir(&prefix::expand(&prefix.to_string_lossy()));
@@ -633,6 +638,60 @@ impl Service {
                         Err(_) => break,
                     }
                     std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+            finish_session(&app, &id_owned, started);
+        });
+        Ok(())
+    }
+
+    fn play_minecraft(&self, game: &Game) -> Result<(), String> {
+        let mut settings = crate::minecraft::MinecraftSettings::load();
+        let status = crate::minecraft::status();
+        let version = status
+            .selected
+            .clone()
+            .ok_or("No hay versiones de Minecraft instaladas")?;
+        settings.version = Some(version.clone());
+        settings.save();
+        let launch = match crate::minecraft::prepare(&settings, &version) {
+            Ok(launch) => launch,
+            Err(error) => {
+                self.clear_running();
+                return Err(format!("Minecraft: {error}"));
+            }
+        };
+        let log_path = launch.log_path.clone();
+        let mut child = match crate::minecraft::spawn(&launch) {
+            Ok(child) => child,
+            Err(error) => {
+                self.clear_running();
+                return Err(format!("Minecraft: {error}"));
+            }
+        };
+        let pid = child.id();
+        if let Some(running) = self.running.lock().unwrap().as_mut() {
+            running.launching = false;
+            running.pid = Some(pid);
+        }
+        self.emit_running();
+        self.log(format!(
+            "Lanzando Minecraft {version} (offline) · {}",
+            log_path.display()
+        ));
+        hide_main_window(&self.app);
+        let app = self.app.clone();
+        let id_owned = game.id.clone();
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            let status = child.wait();
+            if let Ok(status) = &status {
+                if !status.success() {
+                    let service = app.state::<Service>();
+                    service.log(format!(
+                        "Minecraft terminó con error ({status}). Revisa {}",
+                        log_path.display()
+                    ));
                 }
             }
             finish_session(&app, &id_owned, started);
