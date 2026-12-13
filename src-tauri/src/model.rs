@@ -43,6 +43,7 @@ pub enum Source {
     Hydra,
     Desktop,
     Manual,
+    Minecraft,
 }
 
 impl Source {
@@ -54,16 +55,18 @@ impl Source {
             Self::Hydra => "Hydra",
             Self::Desktop => "Desktop",
             Self::Manual => "Manual",
+            Self::Minecraft => "Minecraft",
         }
     }
 
-    pub const ALL: [Source; 6] = [
+    pub const ALL: [Source; 7] = [
         Source::Steam,
         Source::Epic,
         Source::Heroic,
         Source::Hydra,
         Source::Desktop,
         Source::Manual,
+        Source::Minecraft,
     ];
 }
 

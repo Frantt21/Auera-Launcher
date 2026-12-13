@@ -4,6 +4,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::accent::Rgb;
 use crate::config::Config;
 use crate::folders::Folder;
+use crate::minecraft::{self, CatalogEntry, InstallRequest, LogEntry, MinecraftSettings, MinecraftStatus};
 use crate::model::Game;
 use crate::prefix::Proton;
 use crate::prefs::Prefs;
@@ -23,6 +24,7 @@ pub struct Bootstrap {
     pub log: Vec<String>,
     pub accents: std::collections::HashMap<String, Rgb>,
     pub os: String,
+    pub minecraft: MinecraftStatus,
 }
 
 #[derive(serde::Serialize)]
@@ -86,6 +88,7 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         log: state.log.lock().unwrap().clone(),
         accents: state.accent_map(),
         os: std::env::consts::OS.to_string(),
+        minecraft: minecraft::status(),
     }
 }
 
@@ -241,6 +244,126 @@ pub async fn refresh_backdrop(app: AppHandle, id: String) -> Option<String> {
     .await
     .ok()
     .flatten()
+}
+
+#[tauri::command]
+pub fn minecraft_status() -> MinecraftStatus {
+    minecraft::status()
+}
+
+#[tauri::command]
+pub fn minecraft_set_settings(
+    state: State<Service>,
+    settings: MinecraftSettings,
+) -> Result<MinecraftStatus, String> {
+    settings.save();
+    {
+        let mut library = state.library.lock().unwrap();
+        minecraft::game_entry(&mut library);
+    }
+    state.emit_library();
+    Ok(minecraft::status())
+}
+
+#[tauri::command]
+pub fn minecraft_set_version(
+    state: State<Service>,
+    version: Option<String>,
+) -> Result<MinecraftStatus, String> {
+    let mut settings = MinecraftSettings::load();
+    settings.version = version.filter(|id| !id.trim().is_empty());
+    settings.save();
+    let status = minecraft::status();
+    if let Some(selected) = status.selected.clone() {
+        let mut settings = MinecraftSettings::load();
+        if settings.version.is_none() {
+            settings.version = Some(selected);
+            settings.save();
+        }
+    }
+    state.emit_library();
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn minecraft_refresh(state: State<Service>) -> MinecraftStatus {
+    {
+        let mut library = state.library.lock().unwrap();
+        minecraft::game_entry(&mut library);
+    }
+    state.emit_library();
+    minecraft::status()
+}
+
+#[tauri::command]
+pub async fn minecraft_catalog(
+    kind: String,
+    game_version: Option<String>,
+) -> Result<Vec<CatalogEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        minecraft::catalog(&kind, game_version.as_deref().unwrap_or_default())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn minecraft_install(
+    app: AppHandle,
+    request: InstallRequest,
+) -> Result<MinecraftStatus, String> {
+    let app2 = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || minecraft::install(&app2, &request))
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = result {
+        return Err(error);
+    }
+    let service = app.state::<Service>();
+    {
+        let mut library = service.library.lock().unwrap();
+        minecraft::game_entry(&mut library);
+    }
+    service.emit_library();
+    let status = minecraft::status();
+    if status.settings.version.is_none() {
+        if let Some(selected) = status.selected.clone() {
+            let mut settings = MinecraftSettings::load();
+            settings.version = Some(selected);
+            settings.save();
+        }
+    }
+    Ok(minecraft::status())
+}
+
+#[tauri::command]
+pub fn minecraft_remove_version(
+    state: State<Service>,
+    version: String,
+) -> Result<MinecraftStatus, String> {
+    let settings = MinecraftSettings::load();
+    minecraft::remove_version(&settings.root(), &version)?;
+    let mut settings = MinecraftSettings::load();
+    if settings.version.as_deref() == Some(version.as_str()) {
+        settings.version = None;
+        settings.save();
+    }
+    {
+        let mut library = state.library.lock().unwrap();
+        minecraft::game_entry(&mut library);
+    }
+    state.emit_library();
+    Ok(minecraft::status())
+}
+
+#[tauri::command]
+pub fn minecraft_logs() -> Vec<LogEntry> {
+    minecraft::logs(&minecraft::MinecraftSettings::load().root())
+}
+
+#[tauri::command]
+pub fn minecraft_read_log(path: String) -> Result<String, String> {
+    minecraft::read_log(&minecraft::MinecraftSettings::load().root(), &path)
 }
 
 #[tauri::command]

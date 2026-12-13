@@ -17,12 +17,18 @@
   export let protons = [];
   export let running = null;
   export let linux = false;
+  export let minecraft = null;
+  export let onMinecraftChanged = () => {};
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
 
   const LOGO_WIDTH = 512;
 
   let busy = false;
+  let mc = minecraft;
+  let mcLoading = false;
+  let versionMenuOpen = false;
+  let optionsTab = null;
 
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];
@@ -76,8 +82,47 @@
     logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
   }
 
-  function openOptions() {
+  function openOptions(tab = null) {
+    optionsTab = tab ?? (isMinecraft ? "versions" : null);
     optionsOpen = true;
+  }
+
+  function closeVersionMenu(event) {
+    if (!versionMenuOpen) return;
+    if (event.target instanceof Element && event.target.closest(".detail-play-group, .mc-version-menu")) return;
+    versionMenuOpen = false;
+  }
+
+  async function loadMinecraft() {
+    mcLoading = true;
+    try {
+      mc = await invoke("minecraft_status");
+      onMinecraftChanged(mc);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      mcLoading = false;
+    }
+  }
+
+  async function selectVersion(id) {
+    try {
+      mc = await invoke("minecraft_set_version", { version: id });
+      onMinecraftChanged(mc);
+      versionMenuOpen = false;
+    } catch (e) {
+      onToast(String(e));
+    }
+  }
+
+  async function manageVersions() {
+    versionMenuOpen = false;
+    openOptions("versions");
+  }
+
+  function applyMinecraft(status) {
+    mc = status;
+    onMinecraftChanged(status);
   }
 
   // Mismo color que el halo de las tarjetas, para que el botón no herede acentos apagados.
@@ -108,6 +153,13 @@
   })();
   $: isRunning = running?.id === game.id;
   $: otherRunning = running && !isRunning ? running : null;
+  $: isMinecraft = game.source === "minecraft";
+  $: selectedVersion = mc?.selected ?? mc?.settings?.version ?? null;
+  $: if (isMinecraft && !mc && !mcLoading) loadMinecraft();
+  $: if (!isMinecraft) {
+    versionMenuOpen = false;
+    mc = null;
+  }
 
   // Sin ancho pedido no se redimensiona: el webview escala el archivo ya
   // descargado y el protocolo solo lo lee.
@@ -152,8 +204,18 @@
   }
 
   async function play() {
+    if (isMinecraft && mc && !selectedVersion) {
+      onToast($t("minecraft.noVersions"));
+      return;
+    }
     busy = true;
-    try { await invoke("play", { id: game.id }); }
+    try {
+      await invoke("play", { id: game.id });
+      if (isMinecraft) {
+        mc = await invoke("minecraft_status");
+        onMinecraftChanged(mc);
+      }
+    }
     catch (e) { onToast(String(e)); }
     finally { busy = false; onChanged(); }
   }
@@ -168,20 +230,56 @@
       <h1 class="detail-title">{game.title}</h1>
     {/if}
     <div class="detail-actions">
-      <button
-        class="detail-play"
-        class:in-game={isRunning}
-        style={`--glow:${glow};--glow-ink:${glowInk};`}
-        disabled={busy || game.blocked || Boolean(running)}
-        title={otherRunning ? $t("detail.inGameTitle", { values: { name: otherRunning.title } }) : undefined}
-        onclick={play}
-      >
-        {isRunning ? (running.launching ? $t("detail.launching") : $t("detail.inGame")) : $t("detail.play")}
-      </button>
-      <button class="detail-options" onclick={openOptions} aria-label={$t("detail.options")}>
+      <div class="detail-play-group" class:split={isMinecraft}>
+        <button
+          class="detail-play"
+          class:in-game={isRunning}
+          style={`--glow:${glow};--glow-ink:${glowInk};`}
+          disabled={busy || game.blocked || Boolean(running) || (isMinecraft && mc && !selectedVersion)}
+          title={otherRunning ? $t("detail.inGameTitle", { values: { name: otherRunning.title } }) : undefined}
+          onclick={play}
+        >
+          {isRunning ? (running.launching ? $t("detail.launching") : $t("detail.inGame")) : $t("detail.play")}
+        </button>
+        {#if isMinecraft}
+          <button
+            class="detail-play-arrow"
+            style={`--glow:${glow};--glow-ink:${glowInk};`}
+            disabled={busy || Boolean(running)}
+            aria-label={$t("minecraft.chooseVersion")}
+            aria-expanded={versionMenuOpen}
+            onclick={() => (versionMenuOpen = !versionMenuOpen)}
+          >
+            <Icon name="chevron" size={16} />
+          </button>
+        {/if}
+      </div>
+      <button class="detail-options" onclick={() => openOptions()} aria-label={$t("detail.options")}>
         <Icon name="settings" size={20} />
       </button>
+      {#if versionMenuOpen && isMinecraft}
+        <div class="mc-version-menu glass" role="menu">
+          <div class="mc-version-menu-head">{$t("minecraft.version")}</div>
+          {#each mc?.versions ?? [] as version (version.id)}
+            <button
+              class="mc-version-menu-item"
+              class:active={version.id === selectedVersion}
+              role="menuitem"
+              onclick={() => selectVersion(version.id)}
+            >
+              <span>{version.id}</span>
+              <em>{version.loader}</em>
+            </button>
+          {:else}
+            <p class="mc-version-menu-empty">{$t("minecraft.noVersions")}</p>
+          {/each}
+          <button class="mc-version-menu-manage" onclick={manageVersions}>{$t("minecraft.manage")}</button>
+        </div>
+      {/if}
     </div>
+    {#if isMinecraft && selectedVersion}
+      <div class="detail-version">{$t("minecraft.currentVersion")}: <b>{selectedVersion}</b></div>
+    {/if}
     {#if otherRunning}
       <div class="detail-running-hint"><i class="running-dot"></i>{otherRunning.launching ? $t("detail.launchingTitle", { values: { name: otherRunning.title } }) : $t("detail.inGameTitle", { values: { name: otherRunning.title } })}</div>
     {/if}
@@ -273,11 +371,17 @@
 {/if}
 
 
+<svelte:window onclick={closeVersionMenu} />
+
 <GameOptions
   bind:opened={optionsOpen}
   {game}
   {mediaBase}
   {protons}
+  startTab={optionsTab}
+  minecraft={mc}
+  onMinecraftChanged={applyMinecraft}
+  {onToast}
   {onChanged}
   {onAdjustBackground}
 />
