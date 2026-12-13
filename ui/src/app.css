@@ -107,6 +107,38 @@ button.danger2 {
     border-radius: var(--radius);
 }
 
+button.primary,
+button.ghost,
+button.danger,
+button.danger2 {
+    transition: background 0.12s ease, color 0.12s ease, filter 0.12s ease, opacity 0.12s ease;
+}
+
+button.primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+button.ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.17);
+}
+
+button.danger:hover:not(:disabled),
+button.danger2:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 84%, #000000);
+}
+
+button.ghost.mc-remove:hover:not(:disabled),
+button.ghost.mc-remove:focus-visible,
+button.ghost.mc-remove.confirming {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
 .dropdown {
     display: inline-flex;
 }
@@ -196,6 +228,14 @@ button.danger2 {
 
 .dropdown-menu button.dropdown-option {
     justify-content: space-between;
+}
+
+.dropdown-menu button.dropdown-extra.danger {
+    color: var(--danger);
+}
+
+.dropdown-menu button.dropdown-extra.danger:hover {
+    background: color-mix(in srgb, var(--danger) 22%, transparent);
 }
 
 .dropdown-sub {
@@ -1729,6 +1769,11 @@ button.danger2 {
     background: rgba(255, 255, 255, 0.08);
 }
 
+.icon-btn.danger-icon:hover {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 .settings-log {
     max-height: 280px;
     font-size: 11px;
@@ -2791,6 +2836,14 @@ button.danger2 {
     font-size: 15px;
 }
 
+.shell.console .options-modal .side-section button.mc-icon {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+}
+
 .shell.console .options-modal .dropdown-toggle {
     min-height: 46px;
     border-radius: 12px;
@@ -3196,6 +3249,12 @@ button.danger2 {
     color: var(--text);
 }
 
+.shell.console .options-modal .side-section button.mc-icon.mc-remove.gp-focus,
+.shell.console .options-modal .side-section button.mc-icon.mc-remove.gp-focus:focus {
+    color: var(--danger);
+    background-color: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 .shell.console .context-menu button.danger.gp-focus,
 .shell.console .context-menu button.danger.gp-focus:focus {
     background: color-mix(in srgb, var(--danger) 22%, transparent);
@@ -3229,6 +3288,12 @@ button.danger2 {
 .dropdown-menu button.gp-focus:focus {
     background: rgba(255, 255, 255, 0.14);
     color: var(--text);
+}
+
+.dropdown-menu button.dropdown-extra.danger.gp-focus,
+.dropdown-menu button.dropdown-extra.danger.gp-focus:focus {
+    background: color-mix(in srgb, var(--danger) 22%, transparent);
+    color: var(--danger);
 }
 
 .shell.console .console-shot-arrow.gp-focus,

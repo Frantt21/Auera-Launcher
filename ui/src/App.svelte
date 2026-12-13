@@ -2084,6 +2084,9 @@
       bind:opened={consoleOptionsOpen}
       {mediaBase}
       {protons}
+      {minecraft}
+      onMinecraftChanged={(status) => { minecraft = status; }}
+      onToast={pushToast}
       onChanged={onChanged}
       onAdjustBackground={startAdjust}
     />
