@@ -2248,9 +2248,18 @@ button:disabled {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: color-mix(in srgb, var(--ok) 20%, var(--surface-high));
-    color: var(--ok);
-    cursor: not-allowed;
+    background: color-mix(in srgb, var(--danger) 16%, var(--surface-high));
+    color: var(--danger);
+    cursor: pointer;
+}
+
+.detail-play.in-game:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 28%, var(--surface-high));
+}
+
+.detail-play.in-game:disabled {
+    opacity: 0.55;
+    cursor: default;
 }
 
 .detail-running-hint {
