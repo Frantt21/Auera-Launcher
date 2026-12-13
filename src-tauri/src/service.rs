@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::accent::{self, Rgb};
 use crate::api;
 use crate::backdrop;
-use crate::config::Config;
+use crate::config::{Config, LaunchBehavior};
 use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
@@ -539,7 +539,7 @@ impl Service {
             }
         }
         self.emit_running();
-        hide_main_window(&self.app);
+        self.apply_launch_behavior();
 
         if external {
             let app = self.app.clone();
@@ -658,6 +658,15 @@ impl Service {
         Ok(())
     }
 
+    fn apply_launch_behavior(&self) {
+        let behavior = self.cfg.lock().unwrap().launch_behavior;
+        match behavior {
+            LaunchBehavior::Tray => hide_main_window(&self.app),
+            LaunchBehavior::Minimize => minimize_main_window(&self.app),
+            LaunchBehavior::Nothing => {}
+        }
+    }
+
     fn play_minecraft(&self, game: &Game) -> Result<(), String> {
         let mut settings = crate::minecraft::MinecraftSettings::load();
         let status = crate::minecraft::status();
@@ -696,7 +705,7 @@ impl Service {
             "Lanzando Minecraft {version} (offline) · {}",
             log_path.display()
         ));
-        hide_main_window(&self.app);
+        self.apply_launch_behavior();
         let app = self.app.clone();
         let id_owned = game.id.clone();
         let started = Instant::now();
@@ -849,6 +858,12 @@ pub fn show_main_window(app: &AppHandle) {
 fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
+    }
+}
+
+fn minimize_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.minimize();
     }
 }
 

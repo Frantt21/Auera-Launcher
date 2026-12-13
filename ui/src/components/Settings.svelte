@@ -67,6 +67,11 @@
     { value: "es", label: $t("settings.langEs") },
     { value: "en", label: $t("settings.langEn") },
   ];
+  $: launchBehaviorOptions = [
+    { value: "tray", label: $t("settings.launchBehaviorTray") },
+    { value: "minimize", label: $t("settings.launchBehaviorMinimize") },
+    { value: "nothing", label: $t("settings.launchBehaviorNothing") },
+  ];
   $: protonOptions = [
     { value: "", label: $t("common.automatic") },
     ...protonNames.map((name) => ({ value: name, label: name })),
@@ -197,6 +202,11 @@
 
   async function setProton(value) {
     patchCfg({ default_proton: value });
+    await save();
+  }
+
+  async function setLaunchBehavior(value) {
+    patchCfg({ launch_behavior: value });
     await save();
   }
 
@@ -414,6 +424,12 @@
             {$t("settings.consoleMode")}
           </label>
           <p class="side-hint">{$t("settings.consoleModeHint")}</p>
+        </section>
+
+        <section class="side-section">
+          <h4><Icon name="play" size={16} />{$t("settings.launchBehavior")}</h4>
+          <p class="side-hint">{$t("settings.launchBehaviorHint")}</p>
+          <Dropdown value={cfg.launch_behavior} options={launchBehaviorOptions} onChange={setLaunchBehavior} />
         </section>
 
         <section class="side-section">
