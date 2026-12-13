@@ -285,9 +285,6 @@
               : undefined}
           onclick={isRunning ? stop : play}
         >
-          {#if isRunning}
-            <Icon name="power" size={16} />
-          {/if}
           {isRunning
             ? running.launching
               ? $t("detail.launching")
