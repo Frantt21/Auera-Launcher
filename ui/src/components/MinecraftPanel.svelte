@@ -403,7 +403,7 @@
                 <button class="ghost mc-mini" onclick={() => useVersion(version.id)}>{$t("minecraft.use")}</button>
               {/if}
               <button
-                class="ghost mc-mini mc-icon"
+                class="ghost mc-mini mc-icon mc-remove"
                 class:confirming={removeId === version.id}
                 aria-label={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
                 title={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
@@ -548,14 +548,20 @@
   .mc-icon {
     width: 28px;
     height: 28px;
+    min-width: 28px;
+    flex: 0 0 auto;
     padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition: background 0.12s ease, color 0.12s ease;
   }
 
-  .mc-icon.confirming {
-    color: var(--accent);
+  .mc-remove:hover,
+  .mc-remove:focus-visible,
+  .mc-remove.confirming {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
   }
 
   .mc-toggle-list {
