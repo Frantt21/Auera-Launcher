@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +17,8 @@ use crate::model::{Game, Platform, Source};
 pub const GAME_ID: &str = "minecraft";
 
 const VERSION_MANIFEST: &str = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
+const JAVA_RUNTIME_MANIFEST: &str =
+    "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 const ASSET_BASE: &str = "https://resources.download.minecraft.net";
 const LIBRARY_BASE: &str = "https://libraries.minecraft.net/";
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
@@ -97,9 +99,14 @@ impl MinecraftSettings {
         which(if cfg!(windows) { "java.exe" } else { "java" })
     }
 
-    pub fn java_for(&self, root: &Path, component: Option<&str>) -> Option<PathBuf> {
+    pub fn java_for(
+        &self,
+        root: &Path,
+        component: Option<&str>,
+        major: Option<u32>,
+    ) -> Option<PathBuf> {
         self.explicit_java()
-            .or_else(|| runtime_java(root, component))
+            .or_else(|| runtime_java(root, component, major))
             .or_else(|| self.system_java())
     }
 }
@@ -157,7 +164,7 @@ pub struct LogEntry {
 }
 
 
-fn runtime_java(root: &Path, component: Option<&str>) -> Option<PathBuf> {
+fn runtime_java(root: &Path, component: Option<&str>, major: Option<u32>) -> Option<PathBuf> {
     let base = root.join("runtime");
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     let os_dirs: Vec<String> = if cfg!(windows) {
@@ -170,33 +177,156 @@ fn runtime_java(root: &Path, component: Option<&str>) -> Option<PathBuf> {
     } else if cfg!(target_os = "macos") {
         vec!["mac-os-arm64".into(), "mac-os".into(), "macos".into()]
     } else {
-        vec!["linux".into(), "linux-x64".into()]
+        vec!["linux".into(), "linux-x64".into(), "linux-i386".into()]
     };
-    let components: Vec<String> = if let Some(component) = component.filter(|value| !value.is_empty()) {
-        vec![component.to_string()]
-    } else {
-        fs::read_dir(&base)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.path().is_dir())
-            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-            .collect()
-    };
-    for component in components {
-        for os_dir in &os_dirs {
-            let candidates = [
-                base.join(&component).join(os_dir).join(&component).join("bin").join(exe),
-                base.join(&component).join(os_dir).join("bin").join(exe),
-                base.join(&component).join("bin").join(exe),
-            ];
-            if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
-                return Some(path);
-            }
+    let requested_component = component.filter(|value| !value.is_empty());
+    if let Some(component) = requested_component {
+        if let Some(path) = runtime_java_path(&base, component, &os_dirs, exe) {
+            return Some(path);
+        }
+    }
+    let candidates: Vec<(PathBuf, Option<u32>)> = fs::read_dir(&base)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter_map(|component| {
+            let path = runtime_java_path(&base, &component, &os_dirs, exe)?;
+            let major = java_major_of(&path);
+            Some((path, major))
+        })
+        .collect();
+    if let Some(major) = major {
+        if let Some((path, _)) = candidates
+            .iter()
+            .find(|(_, candidate)| *candidate == Some(major))
+        {
+            return Some(path.clone());
+        }
+    }
+    if requested_component.is_some() {
+        return None;
+    }
+    candidates.into_iter().next().map(|(path, _)| path)
+}
+
+fn runtime_java_path(
+    base: &Path,
+    component: &str,
+    os_dirs: &[String],
+    exe: &str,
+) -> Option<PathBuf> {
+    for os_dir in os_dirs {
+        let candidates = [
+            base.join(component).join(os_dir).join(component).join("bin").join(exe),
+            base.join(component).join(os_dir).join("bin").join(exe),
+            base.join(component).join("bin").join(exe),
+        ];
+        if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
+            return Some(path);
         }
     }
     None
+}
+
+fn java_major_of(java: &Path) -> Option<u32> {
+    let release = java.parent()?.parent()?.join("release");
+    let text = fs::read_to_string(release).ok()?;
+    let line = text.lines().find(|line| line.starts_with("JAVA_VERSION="))?;
+    let version = line.trim_start_matches("JAVA_VERSION=").trim_matches('"');
+    let mut parts = version.split('.');
+    let first = parts.next()?;
+    if first == "1" {
+        parts.next()?.parse().ok()
+    } else {
+        first.parse().ok()
+    }
+}
+
+fn runtime_platform() -> Result<&'static str, String> {
+    if cfg!(target_os = "windows") {
+        return match std::env::consts::ARCH {
+            "x86_64" => Ok("windows-x64"),
+            "x86" => Ok("windows-x86"),
+            "aarch64" => Ok("windows-arm64"),
+            arch => Err(format!("Mojang no ofrece Java para Windows {arch}")),
+        };
+    }
+    if cfg!(target_os = "macos") {
+        return match std::env::consts::ARCH {
+            "aarch64" => Ok("mac-os-arm64"),
+            "x86_64" => Ok("mac-os"),
+            arch => Err(format!("Mojang no ofrece Java para macOS {arch}")),
+        };
+    }
+    if cfg!(target_os = "linux") {
+        return match std::env::consts::ARCH {
+            "x86_64" => Ok("linux"),
+            "x86" => Ok("linux-i386"),
+            arch => Err(format!("Mojang no ofrece Java para Linux {arch}")),
+        };
+    }
+    Err("Mojang no ofrece Java para este sistema".into())
+}
+
+fn runtime_version_major(name: &str) -> Option<u32> {
+    let digits: String = name
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+fn runtime_preference(name: &str) -> usize {
+    match name {
+        "jre-legacy" => 0,
+        "java-runtime-gamma" => 1,
+        "java-runtime-delta" => 2,
+        "java-runtime-epsilon" => 3,
+        "java-runtime-beta" => 4,
+        "java-runtime-alpha" => 5,
+        _ => 10,
+    }
+}
+
+fn pick_runtime_component(
+    components: &HashMap<String, Vec<JavaRuntimeEntry>>,
+    preferred: Option<&str>,
+    major: Option<u32>,
+) -> Result<String, String> {
+    if let Some(preferred) = preferred {
+        if components
+            .get(preferred)
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            return Ok(preferred.to_string());
+        }
+    }
+    if let Some(major) = major {
+        let mut best: Option<(usize, &String)> = None;
+        for (name, entries) in components {
+            if entries.is_empty()
+                || !entries
+                    .iter()
+                    .any(|entry| runtime_version_major(&entry.version.name) == Some(major))
+            {
+                continue;
+            }
+            let score = runtime_preference(name);
+            if best.is_none_or(|(best_score, _)| score < best_score) {
+                best = Some((score, name));
+            }
+        }
+        if let Some((_, name)) = best {
+            return Ok(name.clone());
+        }
+        return Err(format!(
+            "No hay un runtime oficial de Java {major} para esta plataforma"
+        ));
+    }
+    Err("No se pudo determinar qué versión de Java instalar".into())
 }
 
 pub fn status() -> MinecraftStatus {
@@ -208,21 +338,16 @@ pub fn status() -> MinecraftStatus {
         .clone()
         .filter(|id| versions.iter().any(|v| &v.id == id))
         .or_else(|| versions.first().map(|v| v.id.clone()));
-    let component = selected
+    let (component, major) = selected
         .as_deref()
         .and_then(|id| load_chain(&root, id).ok())
-        .and_then(|chain| {
-            chain.iter().find_map(|json| {
-                json.java_version
-                    .as_ref()
-                    .and_then(|java| java.component.clone())
-            })
-        });
+        .map(|chain| java_requirements(&chain))
+        .unwrap_or((None, None));
     MinecraftStatus {
         root: root.to_string_lossy().to_string(),
         root_exists: root.is_dir(),
         java: settings
-            .java_for(&root, component.as_deref())
+            .java_for(&root, component.as_deref(), major)
             .map(|path| path.to_string_lossy().to_string()),
         settings,
         versions,
@@ -387,6 +512,30 @@ fn installed_versions(root: &Path) -> Vec<InstalledVersion> {
             .then_with(|| b.id.cmp(&a.id))
     });
     out
+}
+
+fn java_requirements(chain: &[VersionJson]) -> (Option<String>, Option<u32>) {
+    let component = chain.iter().find_map(|json| {
+        json.java_version
+            .as_ref()
+            .and_then(|java| java.component.clone())
+    });
+    let mut major = chain.iter().find_map(|json| {
+        json.java_version
+            .as_ref()
+            .and_then(|java| java.major_version)
+    });
+    if major.is_none() && requires_legacy_java(chain) {
+        major = Some(8);
+    }
+    (component, major)
+}
+
+fn requires_legacy_java(chain: &[VersionJson]) -> bool {
+    chain
+        .iter()
+        .flat_map(|json| &json.libraries)
+        .any(|lib| lib.name.starts_with("org.lwjgl.lwjgl:"))
 }
 
 fn infer_loader(id: &str, json: &VersionJson) -> String {
@@ -750,8 +899,7 @@ fn resolve_version(root: &Path, id: &str) -> Result<ResolvedVersion, String> {
     let mut main_class = None;
     let mut kind = None;
     let mut asset_index = None;
-    let mut java_major = None;
-    let mut java_component = None;
+    let (java_component, java_major) = java_requirements(&chain);
     let mut client_jar = None;
 
     for json in &chain {
@@ -763,12 +911,6 @@ fn resolve_version(root: &Path, id: &str) -> Result<ResolvedVersion, String> {
         }
         if asset_index.is_none() {
             asset_index = json.asset_index.as_ref().map(|index| index.id.clone());
-        }
-        if java_major.is_none() {
-            java_major = json.java_version.as_ref().and_then(|java| java.major_version);
-        }
-        if java_component.is_none() {
-            java_component = json.java_version.as_ref().and_then(|java| java.component.clone());
         }
         if client_jar.is_none() {
             let jar = root
@@ -907,13 +1049,8 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
         )
     })?;
     let java = settings
-        .java_for(&root, resolved.java_component.as_deref())
+        .java_for(&root, resolved.java_component.as_deref(), resolved.java_major)
         .ok_or("No se encontró Java. Instala un JRE/JDK o indica su ruta en los ajustes de Minecraft.")?;
-    if let Some(major) = resolved.java_major {
-        // Solo se avisa; el usuario puede lanzar con una versión distinta.
-        let _ = major;
-    }
-
     let natives = root
         .join("versions")
         .join(version_id)
@@ -1244,6 +1381,48 @@ struct Manifest {
     versions: Vec<ManifestVersion>,
 }
 
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeEntry {
+    manifest: JavaRuntimeManifestRef,
+    version: JavaRuntimeVersion,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeManifestRef {
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeVersion {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeManifest {
+    files: HashMap<String, JavaRuntimeFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeFile {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    downloads: JavaRuntimeDownloads,
+    target: Option<String>,
+    #[serde(default)]
+    executable: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct JavaRuntimeDownloads {
+    raw: Option<JavaRuntimeDownload>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaRuntimeDownload {
+    url: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct ManifestVersion {
     id: String,
@@ -1448,6 +1627,173 @@ pub fn repair(app: &AppHandle) -> Result<(), String> {
     download_version_chain(app, &root, &version)?;
     emit_progress(app, "done", 1, 1, format!("{version} reparada"));
     Ok(())
+}
+
+fn is_official_runtime(name: &str) -> bool {
+    name == "jre-legacy" || name.starts_with("java-runtime-")
+}
+
+pub fn ensure_java(
+    app: &AppHandle,
+    settings: &MinecraftSettings,
+    version_id: &str,
+) -> Result<Option<PathBuf>, String> {
+    if settings.explicit_java().is_some() {
+        return Ok(None);
+    }
+    let root = settings.root();
+    let chain = load_chain(&root, version_id)?;
+    let (component, major) = java_requirements(&chain);
+    if component.is_none() && major.is_none() {
+        return Ok(None);
+    }
+    if let Some(java) = runtime_java(&root, component.as_deref(), major) {
+        return Ok(Some(java));
+    }
+    if major.is_none() && !component.as_deref().is_some_and(is_official_runtime) {
+        return Ok(None);
+    }
+    let platform = runtime_platform()?;
+    let index: HashMap<String, HashMap<String, Vec<JavaRuntimeEntry>>> =
+        fetch_json(JAVA_RUNTIME_MANIFEST)?;
+    let components = index
+        .get(platform)
+        .ok_or_else(|| format!("No hay runtimes de Java para {platform}"))?;
+    let component = pick_runtime_component(components, component.as_deref(), major)?;
+    let entry = components
+        .get(&component)
+        .and_then(|entries| entries.first())
+        .ok_or_else(|| format!("No hay un runtime oficial disponible para {component}"))?;
+    install_runtime(app, &root, &component, platform, entry)?;
+    runtime_java(&root, Some(&component), major)
+        .map(Some)
+        .ok_or_else(|| format!("Java se instaló pero no se encontró el ejecutable de {component}"))
+}
+
+fn install_runtime(
+    app: &AppHandle,
+    root: &Path,
+    component: &str,
+    platform: &str,
+    entry: &JavaRuntimeEntry,
+) -> Result<(), String> {
+    if component.contains('/') || component.contains('\\') || component.contains("..") {
+        return Err(format!("Nombre de runtime inválido: {component}"));
+    }
+    let manifest: JavaRuntimeManifest = fetch_json(&entry.manifest.url)?;
+    let destination = root
+        .join("runtime")
+        .join(component)
+        .join(platform)
+        .join(component);
+    if destination.exists() {
+        fs::remove_dir_all(&destination)
+            .map_err(|e| format!("No se pudo limpiar {}: {e}", destination.display()))?;
+    }
+    ensure_dir(&destination)?;
+    let total = manifest
+        .files
+        .values()
+        .filter(|file| file.kind == "file")
+        .count();
+    let mut current = 0;
+    for (key, file) in &manifest.files {
+        let path = runtime_path(&destination, key)?;
+        match file.kind.as_str() {
+            "directory" => ensure_dir(&path)?,
+            "file" => {
+                current += 1;
+                emit_progress(
+                    app,
+                    "java",
+                    current,
+                    total,
+                    format!("Java {} ({current}/{total})", entry.version.name),
+                );
+                let raw = file.downloads.raw.as_ref().ok_or_else(|| {
+                    format!("El archivo Java {key} no tiene una descarga disponible")
+                })?;
+                download(&raw.url, &path)?;
+                set_runtime_permissions(&path, file.executable)?;
+            }
+            "link" => {
+                let target = file
+                    .target
+                    .as_deref()
+                    .ok_or_else(|| format!("El enlace Java {key} no tiene destino"))?;
+                if Path::new(target).is_absolute() {
+                    return Err(format!("Enlace Java inválido: {target}"));
+                }
+                if let Some(parent) = path.parent() {
+                    ensure_dir(parent)?;
+                }
+                create_runtime_link(target, &path)?;
+            }
+            other => return Err(format!("Tipo de archivo Java no soportado: {other}")),
+        }
+    }
+    emit_progress(
+        app,
+        "java",
+        total,
+        total,
+        format!("Java {} instalado", entry.version.name),
+    );
+    Ok(())
+}
+
+fn runtime_path(root: &Path, key: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(key);
+    if relative.is_absolute()
+        || relative.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!("Ruta de Java inválida: {key}"));
+    }
+    Ok(root.join(relative))
+}
+
+fn set_runtime_permissions(path: &Path, executable: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if executable { 0o755 } else { 0o644 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("No se pudo ajustar {}: {e}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, executable);
+    }
+    Ok(())
+}
+
+fn create_runtime_link(target: &str, path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, path)
+            .map_err(|e| format!("No se pudo crear el enlace {}: {e}", path.display()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        let target_path = path.parent().unwrap_or_else(|| Path::new("")).join(target);
+        let result = if target_path.is_dir() {
+            symlink_dir(target, path)
+        } else {
+            symlink_file(target, path)
+        };
+        result.map_err(|e| format!("No se pudo crear el enlace {}: {e}", path.display()))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, path);
+        Err("Los enlaces de Java no están soportados en este sistema".into())
+    }
 }
 
 fn install_vanilla(app: &AppHandle, root: &Path, id: &str) -> Result<(), String> {
@@ -1734,7 +2080,7 @@ fn install_loader(
 fn install_installer(app: &AppHandle, root: &Path, request: &InstallRequest) -> Result<(), String> {
     let settings = MinecraftSettings::load();
     let java = settings
-        .java_for(root, None)
+        .java_for(root, None, None)
         .ok_or("No se encontró Java para ejecutar el instalador")?;
     let (url, name, loader, base_version) = if request.kind == "forge" {
         if request.game_version.trim().is_empty() {
@@ -1958,6 +2304,94 @@ mod tests {
         assert_eq!(
             replace_placeholders("--x ${unknown} --y", &vars),
             "--x  --y"
+        );
+    }
+
+    #[test]
+    fn infiere_java_8_para_lwjgl_antiguo() {
+        let chain = vec![VersionJson {
+            libraries: vec![LibraryJson {
+                name: "org.lwjgl.lwjgl:lwjgl:2.9.4".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        assert_eq!(java_requirements(&chain), (None, Some(8)));
+    }
+
+    #[test]
+    fn elige_runtime_por_version_de_java() {
+        let root = std::env::temp_dir().join(format!("auera-runtime-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let os_dir = if cfg!(windows) {
+            "windows-x64"
+        } else if cfg!(target_os = "macos") {
+            "mac-os"
+        } else {
+            "linux"
+        };
+        let exe = if cfg!(windows) { "java.exe" } else { "java" };
+        for (component, version) in [
+            ("jre-legacy", "1.8.0_202"),
+            ("java-runtime-epsilon", "25.0.5.1"),
+        ] {
+            let dir = root.join("runtime").join(component).join(os_dir).join(component);
+            fs::create_dir_all(dir.join("bin")).unwrap();
+            fs::write(dir.join("bin").join(exe), "").unwrap();
+            fs::write(dir.join("release"), format!("JAVA_VERSION=\"{version}\"\n")).unwrap();
+        }
+        let legacy = root
+            .join("runtime/jre-legacy")
+            .join(os_dir)
+            .join("jre-legacy/bin")
+            .join(exe);
+        let epsilon = root
+            .join("runtime/java-runtime-epsilon")
+            .join(os_dir)
+            .join("java-runtime-epsilon/bin")
+            .join(exe);
+        assert_eq!(runtime_java(&root, None, Some(8)), Some(legacy.clone()));
+        assert_eq!(runtime_java(&root, None, Some(25)), Some(epsilon.clone()));
+        assert_eq!(runtime_java(&root, Some("jre-legacy"), Some(25)), Some(legacy));
+        assert_eq!(runtime_java(&root, Some("missing"), Some(25)), Some(epsilon));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn elige_runtime_oficial_por_version() {
+        let entry = |name: &str| JavaRuntimeEntry {
+            manifest: JavaRuntimeManifestRef {
+                url: "https://example.invalid/manifest.json".into(),
+            },
+            version: JavaRuntimeVersion {
+                name: name.into(),
+            },
+        };
+        let components = HashMap::from([
+            ("java-runtime-alpha".to_string(), vec![entry("16.0.1")]),
+            ("java-runtime-beta".to_string(), vec![entry("17.0.1")]),
+            ("java-runtime-gamma".to_string(), vec![entry("17.0.8")]),
+            ("java-runtime-delta".to_string(), vec![entry("21.0.3")]),
+        ]);
+        assert_eq!(
+            pick_runtime_component(&components, None, Some(17)).unwrap(),
+            "java-runtime-gamma"
+        );
+        assert_eq!(
+            pick_runtime_component(&components, Some("java-runtime-beta"), Some(17)).unwrap(),
+            "java-runtime-beta"
+        );
+        assert!(pick_runtime_component(&components, None, Some(8)).is_err());
+    }
+
+    #[test]
+    fn rechaza_rutas_de_runtime_fuera_del_destino() {
+        let root = Path::new("/tmp/auera-runtime-test");
+        assert!(runtime_path(root, "../fuera").is_err());
+        assert!(runtime_path(root, "/etc/passwd").is_err());
+        assert_eq!(
+            runtime_path(root, "bin/java").unwrap(),
+            root.join("bin/java")
         );
     }
 
