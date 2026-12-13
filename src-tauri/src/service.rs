@@ -654,6 +654,10 @@ impl Service {
             .ok_or("No hay versiones de Minecraft instaladas")?;
         settings.version = Some(version.clone());
         settings.save();
+        if let Err(error) = crate::minecraft::ensure_java(&self.app, &settings, &version) {
+            self.clear_running();
+            return Err(format!("Minecraft: {error}"));
+        }
         let launch = match crate::minecraft::prepare(&settings, &version) {
             Ok(launch) => launch,
             Err(error) => {
