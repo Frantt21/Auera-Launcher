@@ -197,8 +197,13 @@ pub fn detect_prefix(app: AppHandle, id: String) {
 }
 
 #[tauri::command]
-pub fn play(state: State<Service>, id: String) -> Result<(), String> {
-    state.play(&id)
+pub async fn play(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        service.play(&id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
