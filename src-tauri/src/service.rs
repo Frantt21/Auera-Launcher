@@ -85,7 +85,9 @@ impl Service {
                 }
             }
         }
-        crate::minecraft::game_entry(&mut library);
+        if cfg.minecraft_enabled {
+            crate::minecraft::game_entry(&mut library);
+        }
         Self {
             app,
             cfg: Mutex::new(cfg),
@@ -261,7 +263,15 @@ impl Service {
     }
 
     pub fn games(&self) -> Vec<Game> {
-        self.library.lock().unwrap().games.clone()
+        let minecraft_enabled = self.cfg.lock().unwrap().minecraft_enabled;
+        self.library
+            .lock()
+            .unwrap()
+            .games
+            .iter()
+            .filter(|game| minecraft_enabled || game.source != Source::Minecraft)
+            .cloned()
+            .collect()
     }
 
     pub fn busy(&self) -> Busy {
@@ -390,6 +400,9 @@ impl Service {
 
     pub fn play(&self, id: &str) -> Result<(), String> {
         let mut game = self.library.lock().unwrap().get(id).cloned().ok_or("Juego no encontrado")?;
+        if game.source == Source::Minecraft && !self.cfg.lock().unwrap().minecraft_enabled {
+            return Err("La integración de Minecraft está desactivada".into());
+        }
         if !game.compatible() {
             return Err(format!("{} no se puede lanzar en este sistema", game.title));
         }

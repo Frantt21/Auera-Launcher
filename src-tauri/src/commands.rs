@@ -382,11 +382,25 @@ pub fn minecraft_read_log(path: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn set_config(state: State<Service>, cfg: Config) {
-    let prefix_root_changed = state.cfg.lock().unwrap().prefix_root != cfg.prefix_root;
+    let (prefix_root_changed, minecraft_changed, minecraft_enabled) = {
+        let current = state.cfg.lock().unwrap();
+        (
+            current.prefix_root != cfg.prefix_root,
+            current.minecraft_enabled != cfg.minecraft_enabled,
+            cfg.minecraft_enabled,
+        )
+    };
     cfg.save();
     *state.cfg.lock().unwrap() = cfg;
+    if minecraft_changed && minecraft_enabled {
+        let mut library = state.library.lock().unwrap();
+        minecraft::game_entry(&mut library);
+    }
     if prefix_root_changed {
         service::start_prefix_scan(state.app.clone());
+    }
+    if minecraft_changed {
+        state.emit_library();
     }
 }
 

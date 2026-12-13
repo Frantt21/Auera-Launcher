@@ -26,6 +26,7 @@
 
   let busy = false;
   let repairBusy = false;
+  let stopping = false;
   let launchError = null;
   let mc = minecraft;
   let mcLoading = false;
@@ -228,6 +229,19 @@
     finally { busy = false; onChanged(); }
   }
 
+  async function stop() {
+    if (stopping) return;
+    stopping = true;
+    try {
+      await invoke("stop_game");
+      onChanged();
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      stopping = false;
+    }
+  }
+
   async function repairMinecraft() {
     if (!selectedVersion) {
       onToast($t("minecraft.noVersions"));
@@ -256,18 +270,33 @@
       <h1 class="detail-title">{game.title}</h1>
     {/if}
     <div class="detail-actions">
-      <div class="detail-play-group" class:split={isMinecraft}>
+      <div class="detail-play-group" class:split={isMinecraft && !isRunning}>
         <button
           class="detail-play"
           class:in-game={isRunning}
           style={`--glow:${glow};--glow-ink:${glowInk};`}
-          disabled={busy || repairBusy || game.blocked || Boolean(running) || (isMinecraft && mc && !selectedVersion)}
-          title={otherRunning ? $t("detail.inGameTitle", { values: { name: otherRunning.title } }) : undefined}
-          onclick={play}
+          disabled={busy || repairBusy || game.blocked || (isRunning
+            ? stopping || running.launching
+            : Boolean(running) || (isMinecraft && mc && !selectedVersion))}
+          title={isRunning
+            ? $t("detail.closeGameTitle", { values: { name: game.title } })
+            : otherRunning
+              ? $t("detail.inGameTitle", { values: { name: otherRunning.title } })
+              : undefined}
+          onclick={isRunning ? stop : play}
         >
-          {isRunning ? (running.launching ? $t("detail.launching") : $t("detail.inGame")) : $t("detail.play")}
+          {#if isRunning}
+            <Icon name="power" size={16} />
+          {/if}
+          {isRunning
+            ? running.launching
+              ? $t("detail.launching")
+              : stopping
+                ? $t("detail.stopping")
+                : $t("detail.closeGame")
+            : $t("detail.play")}
         </button>
-        {#if isMinecraft}
+        {#if isMinecraft && !isRunning}
           <button
             class="detail-play-arrow"
             style={`--glow:${glow};--glow-ink:${glowInk};`}

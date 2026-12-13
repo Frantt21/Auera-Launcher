@@ -85,6 +85,7 @@ pub struct Config {
     pub scan_heroic: bool,
     pub scan_hydra: bool,
     pub scan_desktop: bool,
+    pub minecraft_enabled: bool,
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
     pub console_mode: bool,
@@ -119,6 +120,7 @@ impl Default for Config {
             scan_heroic: true,
             scan_hydra: true,
             scan_desktop: true,
+            minecraft_enabled: false,
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
             console_mode: false,
@@ -155,5 +157,16 @@ impl Config {
         if let Ok(raw) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(Self::path(), raw);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minecraft_desactivado_por_defecto() {
+        let cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(!cfg.minecraft_enabled);
     }
 }
