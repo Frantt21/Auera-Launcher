@@ -680,6 +680,9 @@ fn library_artifact(root: &Path, lib: &LibraryJson) -> Option<PathBuf> {
     if let Some(artifact) = &lib.downloads.artifact {
         return Some(artifact_path(root, artifact, &lib.name));
     }
+    if !lib.downloads.classifiers.is_empty() {
+        return None;
+    }
     maven_path(&lib.name).map(|path| root.join("libraries").join(path))
 }
 
@@ -898,7 +901,11 @@ pub struct Launch {
 
 pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch, String> {
     let root = settings.root();
-    let resolved = resolve_version(&root, version_id)?;
+    let resolved = resolve_version(&root, version_id).map_err(|error| {
+        format!(
+            "No se pudo cargar la versión {version_id}: {error}. Reinstálala desde Versiones."
+        )
+    })?;
     let java = settings
         .java_for(&root, resolved.java_component.as_deref())
         .ok_or("No se encontró Java. Instala un JRE/JDK o indica su ruta en los ajustes de Minecraft.")?;
@@ -943,8 +950,15 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
             .cloned()
             .collect::<Vec<_>>()
             .join(", ");
+        let extra = if missing.len() > 4 {
+            format!(" y {} más", missing.len() - 4)
+        } else {
+            String::new()
+        };
         return Err(format!(
-            "Faltan archivos de la versión: {preview}. Reinstálala desde Ajustes del juego."
+            "Faltan {} archivo(s) de la versión {}: {preview}{extra}. Usa Reparar o reinstálala desde Versiones.",
+            missing.len(),
+            resolved.id
         ));
     }
 
@@ -967,7 +981,7 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
         .join(format!("{asset_index}.json"));
     if !index_path.is_file() && asset_index != "legacy" {
         return Err(format!(
-            "Falta el índice de assets {asset_index}.json; reinstala la versión desde Ajustes."
+            "Falta el índice de assets {asset_index}.json de {version_id}. Usa Reparar o reinstala desde Versiones."
         ));
     }
 
@@ -1422,6 +1436,20 @@ pub fn install(app: &AppHandle, request: &InstallRequest) -> Result<(), String> 
     Ok(())
 }
 
+pub fn repair(app: &AppHandle) -> Result<(), String> {
+    let settings = MinecraftSettings::load();
+    let root = settings.root();
+    let status = status();
+    let version = status
+        .selected
+        .ok_or("No hay una versión de Minecraft instalada para reparar")?;
+    ensure_dir(&root)?;
+    emit_progress(app, "repair", 0, 1, format!("Reparando {version}"));
+    download_version_chain(app, &root, &version)?;
+    emit_progress(app, "done", 1, 1, format!("{version} reparada"));
+    Ok(())
+}
+
 fn install_vanilla(app: &AppHandle, root: &Path, id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Err("Indica la versión de Minecraft".into());
@@ -1590,9 +1618,11 @@ fn collect_library_downloads(root: &Path, chain: &[VersionJson]) -> Vec<(PathBuf
             }
             if let Some(artifact) = &lib.downloads.artifact {
                 out.push((artifact_path(root, artifact, &lib.name), artifact.url.clone()));
-            } else if let Some(path) = maven_path(&lib.name) {
-                let base = lib.url.clone().unwrap_or_else(|| LIBRARY_BASE.into());
-                out.push((root.join("libraries").join(path), format!("{base}{}", maven_relative(&lib.name))));
+            } else if lib.downloads.classifiers.is_empty() {
+                if let Some(path) = maven_path(&lib.name) {
+                    let base = lib.url.clone().unwrap_or_else(|| LIBRARY_BASE.into());
+                    out.push((root.join("libraries").join(path), format!("{base}{}", maven_relative(&lib.name))));
+                }
             }
             if let Some(classifier) = native_classifier(lib) {
                 let name = format!("{}:{}", lib.name, classifier);
@@ -1929,6 +1959,36 @@ mod tests {
             replace_placeholders("--x ${unknown} --y", &vars),
             "--x  --y"
         );
+    }
+
+    #[test]
+    fn nativos_antiguos_no_exigen_jar_principal() {
+        let lib = LibraryJson {
+            name: "net.java.jinput:jinput-platform:2.0.5".into(),
+            downloads: LibraryDownloads {
+                classifiers: HashMap::from([(
+                    "natives-linux".into(),
+                    Artifact {
+                        path: "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-linux.jar".into(),
+                        url: "https://example.invalid/natives.jar".into(),
+                        size: None,
+                    },
+                )]),
+                ..Default::default()
+            },
+            natives: HashMap::from([("linux".into(), "natives-linux".into())]),
+            ..Default::default()
+        };
+        let root = Path::new("/tmp/auera-lib-test");
+        assert!(library_artifact(root, &lib).is_none());
+        let chain = vec![VersionJson {
+            libraries: vec![lib],
+            ..Default::default()
+        }];
+        let downloads = collect_library_downloads(root, &chain);
+        assert!(downloads
+            .iter()
+            .all(|(_, url)| !url.ends_with("jinput-platform-2.0.5.jar")));
     }
 
     #[test]

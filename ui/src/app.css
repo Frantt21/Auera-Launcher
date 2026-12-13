@@ -153,6 +153,25 @@ button.danger2 {
     gap: 2px;
 }
 
+.dropdown-search {
+    position: sticky;
+    top: -6px;
+    z-index: 1;
+    margin-bottom: 4px;
+    padding: 7px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: rgba(18, 18, 22, 0.96);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+}
+
+.dropdown-search:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
 .dropdown-menu button {
     padding: 7px 10px;
     border: none;
@@ -746,6 +765,39 @@ button.danger2 {
     align-items: stretch;
 }
 
+.launch-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: min(560px, 100%);
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--text);
+}
+
+.launch-error > svg {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: var(--danger);
+}
+
+.launch-error strong {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 13px;
+}
+
+.launch-error p {
+    margin: 0 0 10px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    color: var(--muted);
+}
+
 .detail-play-group.split .detail-play {
     border-radius: 23px 0 0 23px;
     padding: 0 40px;
@@ -785,8 +837,7 @@ button.danger2 {
     max-height: 330px;
     overflow: auto;
     padding: 8px;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: var(--radius);
 }
 
 .mc-version-menu-head {
@@ -813,6 +864,7 @@ button.danger2 {
     font-size: 13px;
     text-align: left;
     cursor: pointer;
+    margin-top: 5px;
 }
 
 .mc-version-menu-item:hover {
@@ -841,7 +893,6 @@ button.danger2 {
     margin-top: 6px;
     padding: 8px 9px;
     border: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     background: transparent;
     color: var(--accent);
@@ -1074,6 +1125,7 @@ button.danger2 {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    margin-top: 5px;
 }
 
 .side-select {

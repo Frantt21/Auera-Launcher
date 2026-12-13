@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
   import { t } from "../lib/i18n";
 
-  export let mode = "versions";
+  export let mode = "general";
   export let status = null;
   export let onUpdated = () => {};
   export let onToast = () => {};
@@ -15,13 +15,18 @@
   let kind = "vanilla";
   let gameVersion = "";
   let loaderVersion = "";
-  let catalog = [];
-  let selectedCatalog = "";
-  let filter = "";
-  let catalogBusy = false;
+  let mcVersions = [];
+  let loaderOptions = [];
+  let versionsBusy = false;
+  let versionsError = "";
+  let loaderBusy = false;
+  let loaderError = "";
+  let showAllVersions = false;
+  let versionsLoaded = false;
   let installBusy = false;
   let progress = null;
   let removeId = null;
+  let loaderRequest = 0;
 
   let logs = [];
   let logsBusy = false;
@@ -38,13 +43,16 @@
 
   $: current = status?.selected ?? status?.settings?.version ?? null;
   $: installed = status?.versions ?? [];
-  $: filteredCatalog = filterCatalog(catalog, filter);
-  $: target = kind === "vanilla"
-    ? (selectedCatalog || gameVersion.trim())
-    : (selectedCatalog || loaderVersion.trim());
+  $: orderedVersions = [...installed].sort(
+    (a, b) => Number(b.id === current) - Number(a.id === current),
+  );
+  $: visibleVersions = showAllVersions ? orderedVersions : orderedVersions.slice(0, 1);
   $: canInstall = !installBusy
-    && Boolean(target)
-    && (kind === "vanilla" || kind === "neoforge" || Boolean(gameVersion.trim()));
+    && !versionsBusy
+    && !versionsError
+    && !loaderBusy
+    && Boolean(gameVersion)
+    && (kind === "vanilla" || Boolean(loaderVersion));
   $: kindOptions = [
     { value: "vanilla", label: $t("minecraft.vanilla") },
     { value: "fabric", label: $t("minecraft.fabric") },
@@ -52,6 +60,14 @@
     { value: "forge", label: $t("minecraft.forge") },
     { value: "neoforge", label: $t("minecraft.neoforge") },
   ];
+  $: mcVersionOptions = mcVersions.map((entry) => ({
+    value: entry.id,
+    label: entry.label || entry.id,
+  }));
+  $: loaderSelectOptions = loaderOptions.map((entry) => ({
+    value: entry.id,
+    label: entry.label || entry.id,
+  }));
   $: percent = progress?.total
     ? Math.min(100, Math.round((progress.current / progress.total) * 100))
     : null;
@@ -64,6 +80,11 @@
   $: if (mode === "logs" && status?.root && logRoot !== status.root) {
     logRoot = status.root;
     loadLogs();
+  }
+
+  $: if (mode === "versions" && !versionsLoaded) {
+    versionsLoaded = true;
+    loadMinecraftVersions();
   }
 
   onMount(() => {
@@ -90,12 +111,87 @@
     onUpdated(next);
   }
 
-  function filterCatalog(entries, query) {
-    const needle = query.trim().toLowerCase();
-    const list = needle
-      ? entries.filter((entry) => `${entry.label} ${entry.id} ${entry.game_version ?? ""}`.toLowerCase().includes(needle))
-      : entries;
-    return list.slice(0, 160);
+  function kindLabel(value) {
+    return kindOptions.find((option) => option.value === value)?.label ?? value;
+  }
+
+  function preferredGameVersion() {
+    const active = installed.find((version) => version.id === current);
+    const preferred = active?.parent ?? active?.id ?? "";
+    if (mcVersions.some((entry) => entry.id === preferred)) return preferred;
+    return (mcVersions.find((entry) => entry.label?.includes("release")) ?? mcVersions[0])?.id ?? "";
+  }
+
+  async function loadMinecraftVersions() {
+    versionsBusy = true;
+    versionsError = "";
+    try {
+      const entries = await invoke("minecraft_catalog", { kind: "vanilla", gameVersion: null });
+      mcVersions = entries ?? [];
+      if (!mcVersions.some((entry) => entry.id === gameVersion)) {
+        gameVersion = preferredGameVersion();
+      }
+      if (kind !== "vanilla" && gameVersion) await loadLoaderVersions();
+    } catch (e) {
+      versionsError = String(e);
+      onToast(versionsError);
+    } finally {
+      versionsBusy = false;
+    }
+  }
+
+  async function loadLoaderVersions() {
+    if (kind === "vanilla" || !gameVersion) {
+      loaderOptions = [];
+      loaderVersion = "";
+      loaderError = "";
+      loaderBusy = false;
+      return;
+    }
+    const request = ++loaderRequest;
+    loaderBusy = true;
+    loaderError = "";
+    loaderOptions = [];
+    loaderVersion = "";
+    try {
+      const entries = await invoke("minecraft_catalog", { kind, gameVersion });
+      if (request !== loaderRequest) return;
+      loaderOptions = entries ?? [];
+      loaderVersion = loaderOptions[0]?.id ?? "";
+      if (!loaderOptions.length) {
+        loaderError = $t("minecraft.noLoaderVersions", {
+          values: { client: kindLabel(kind), version: gameVersion },
+        });
+      }
+    } catch (e) {
+      if (request === loaderRequest) {
+        loaderError = String(e);
+        onToast(String(e));
+      }
+    } finally {
+      if (request === loaderRequest) loaderBusy = false;
+    }
+  }
+
+  function changeKind(value) {
+    kind = value;
+    loaderRequest += 1;
+    loaderBusy = false;
+    loaderOptions = [];
+    loaderVersion = "";
+    loaderError = "";
+    progress = null;
+    if (kind !== "vanilla" && gameVersion) loadLoaderVersions();
+  }
+
+  function changeGameVersion(value) {
+    gameVersion = value;
+    loaderRequest += 1;
+    loaderBusy = false;
+    loaderOptions = [];
+    loaderVersion = "";
+    loaderError = "";
+    if (kind !== "vanilla" && value) loadLoaderVersions();
   }
 
   async function useVersion(id) {
@@ -135,7 +231,7 @@
     try {
       const settings = {
         root: formRoot.trim() || null,
-        version: status?.settings?.version ?? current ?? null,
+        version: current ?? null,
         username: formUsername.trim() || status?.settings?.username || "Player",
         jvm_args: formJvm,
         game_args: formGame,
@@ -164,57 +260,27 @@
     saveSettings();
   }
 
-  function changeKind(value) {
-    kind = value;
-    catalog = [];
-    selectedCatalog = "";
-    filter = "";
-    progress = null;
-  }
-
-  async function loadCatalog() {
-    catalogBusy = true;
-    catalog = [];
-    selectedCatalog = "";
-    try {
-      const entries = await invoke("minecraft_catalog", {
-        kind,
-        gameVersion: kind === "vanilla" ? null : gameVersion.trim(),
-      });
-      catalog = entries ?? [];
-      if (kind !== "vanilla" && catalog.length) {
-        loaderVersion = catalog[0].id;
-        selectedCatalog = catalog[0].id;
-      }
-    } catch (e) {
-      onToast(String(e));
-    } finally {
-      catalogBusy = false;
-    }
-  }
-
-  function selectCatalog(entry) {
-    selectedCatalog = entry.id;
-    if (kind === "vanilla") gameVersion = entry.game_version ?? entry.id;
-    else {
-      loaderVersion = entry.id;
-      if (!gameVersion.trim() && entry.game_version) gameVersion = entry.game_version;
-    }
-  }
-
   async function install() {
     if (!canInstall) return;
     installBusy = true;
     progress = { stage: "start", current: 0, total: 1, message: $t("minecraft.installing") };
+    const name = kind === "vanilla"
+      ? gameVersion
+      : `${kindLabel(kind)} ${gameVersion} ${loaderVersion}`;
     try {
       const request = {
         kind,
-        game_version: kind === "vanilla" ? target : gameVersion.trim(),
-        loader_version: kind === "vanilla" ? "" : target,
+        game_version: gameVersion.trim(),
+        loader_version: kind === "vanilla" ? "" : loaderVersion,
       };
       const next = await invoke("minecraft_install", { request });
       applyStatus(next);
-      progress = { stage: "done", current: 1, total: 1, message: $t("minecraft.installDone", { values: { name: target } }) };
+      progress = {
+        stage: "done",
+        current: 1,
+        total: 1,
+        message: $t("minecraft.installDone", { values: { name } }),
+      };
       onToast(progress.message);
       if (mode === "logs") loadLogs();
     } catch (e) {
@@ -271,43 +337,10 @@
 </script>
 
 <div class="mc-panel">
-  {#if mode === "versions"}
-    <section class="side-section">
-      <div class="mc-section-head">
-        <h4><Icon name="package" size={16} />{$t("minecraft.installed")}</h4>
-        <button class="ghost mc-mini" onclick={refresh}>{$t("minecraft.refresh")}</button>
-      </div>
-      <div class="mc-installed">
-        {#each installed as version (version.id)}
-          <div class="mc-version" class:active={version.id === current}>
-            <div class="mc-version-main">
-              <strong>{version.id}</strong>
-              <span>{version.loader}{version.parent ? ` · ${version.parent}` : ""}</span>
-            </div>
-            <div class="mc-version-actions">
-              {#if version.id === current}
-                <span class="mc-pill">{$t("minecraft.inUse")}</span>
-              {:else}
-                <button class="ghost mc-mini" onclick={() => useVersion(version.id)}>{$t("minecraft.use")}</button>
-              {/if}
-              <button
-                class="ghost mc-mini danger"
-                onclick={() => removeVersion(version.id)}
-                title={$t("minecraft.remove")}
-              >
-                {removeId === version.id ? $t("minecraft.confirmShort") : $t("minecraft.remove")}
-              </button>
-            </div>
-          </div>
-        {:else}
-          <p class="side-hint">{$t("minecraft.noVersions")}</p>
-        {/each}
-      </div>
-    </section>
-
+  {#if mode === "general"}
     <section class="side-section">
       <h4><Icon name="hard-drive" size={16} />{$t("minecraft.root")}</h4>
-      <p class="side-path" class:empty={!status?.root}>{status?.root ?? "—"}</p>
+      <p style="display: none;" class="side-path" class:empty={!status?.root}>{status?.root ?? "—"}</p>
       <div class="mc-field">
         <input bind:value={formRoot} placeholder={status?.root ?? $t("minecraft.rootHint")} spellcheck="false" />
         <button class="ghost" onclick={pickRoot}>{$t("minecraft.browse")}</button>
@@ -332,7 +365,7 @@
           <button class="ghost" onclick={pickJava}>{$t("minecraft.browse")}</button>
         </div>
       </label>
-      <p class="side-hint">{$t("minecraft.usernameHint")}</p>
+
       <p class="side-hint">{$t("minecraft.javaHint")}</p>
     </section>
 
@@ -350,43 +383,91 @@
         <button class="ghost" onclick={saveSettings}>{$t("minecraft.save")}</button>
       </div>
     </section>
+  {:else if mode === "versions"}
+    <section class="side-section">
+      <div class="mc-section-head">
+        <h4><Icon name="package" size={16} />{$t("minecraft.installed")}</h4>
+        <button class="ghost mc-mini" onclick={refresh}>{$t("minecraft.refresh")}</button>
+      </div>
+      <div class="mc-installed">
+        {#each visibleVersions as version (version.id)}
+          <div class="mc-version" class:active={version.id === current}>
+            <div class="mc-version-main">
+              <strong>{version.id}</strong>
+              <span>{version.loader}{version.parent ? ` · ${version.parent}` : ""}</span>
+            </div>
+            <div class="mc-version-actions">
+              {#if version.id === current}
+                <span class="mc-pill">{$t("minecraft.inUse")}</span>
+              {:else}
+                <button class="ghost mc-mini" onclick={() => useVersion(version.id)}>{$t("minecraft.use")}</button>
+              {/if}
+              <button
+                class="ghost mc-mini mc-icon"
+                class:confirming={removeId === version.id}
+                aria-label={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
+                title={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
+                onclick={() => removeVersion(version.id)}
+              >
+                <Icon name={removeId === version.id ? "check" : "trash"} size={13} />
+              </button>
+            </div>
+          </div>
+        {:else}
+          <p class="side-hint">{$t("minecraft.noVersions")}</p>
+        {/each}
+      </div>
+      {#if installed.length > 1}
+        <button class="mc-toggle-list" onclick={() => (showAllVersions = !showAllVersions)}>
+          {showAllVersions
+            ? $t("minecraft.hideVersions")
+            : $t("minecraft.showAllVersions", { values: { count: installed.length } })}
+        </button>
+      {/if}
+    </section>
 
     <section class="side-section">
       <h4><Icon name="download" size={16} />{$t("minecraft.install")}</h4>
-      <div class="mc-install-grid">
+      <label class="mc-label">
+        <span>{$t("minecraft.client")}</span>
         <Dropdown value={kind} options={kindOptions} onChange={changeKind} />
-        <input
-          bind:value={gameVersion}
-          placeholder={$t("minecraft.gameVersionHint")}
-          spellcheck="false"
-          oninput={() => { selectedCatalog = ""; }}
-        />
-      </div>
-      <div class="side-row">
-        <button class="ghost" onclick={loadCatalog} disabled={catalogBusy || (kind !== "vanilla" && kind !== "neoforge" && !gameVersion.trim())}>
-          {$t("minecraft.searchVersions")}
-        </button>
-      </div>
-      {#if catalogBusy}
+      </label>
+      {#if versionsBusy}
         <p class="side-hint">{$t("minecraft.loading")}</p>
-      {:else if catalog.length}
-        <input class="mc-filter" bind:value={filter} placeholder={$t("minecraft.filter")} spellcheck="false" />
-        <div class="mc-catalog">
-          {#each filteredCatalog as entry (entry.id)}
-            <button class="mc-catalog-item" class:active={selectedCatalog === entry.id} onclick={() => selectCatalog(entry)}>
-              <span>{entry.label}</span>
-              {#if entry.game_version && kind !== "vanilla"}<em>{entry.game_version}</em>{/if}
-            </button>
-          {/each}
+      {:else if versionsError}
+        <p class="side-hint">{versionsError}</p>
+        <div class="side-row">
+          <button class="ghost mc-mini" onclick={loadMinecraftVersions}>{$t("minecraft.refresh")}</button>
         </div>
       {:else}
-        <p class="side-hint">{$t("minecraft.noCatalog")}</p>
-      {/if}
-      {#if kind !== "vanilla"}
         <label class="mc-label">
-          <span>{$t("minecraft.loaderVersion")}</span>
-          <input bind:value={loaderVersion} placeholder={$t("minecraft.loaderVersionHint")} spellcheck="false" oninput={() => { selectedCatalog = ""; }} />
+          <span>{$t("minecraft.gameVersion")}</span>
+          <Dropdown
+            value={gameVersion}
+            options={mcVersionOptions}
+            onChange={changeGameVersion}
+            searchable
+            searchPlaceholder={$t("minecraft.searchVersions")}
+          />
         </label>
+        {#if kind !== "vanilla"}
+          <label class="mc-label">
+            <span>{$t("minecraft.loaderVersion")}</span>
+            {#if loaderBusy}
+              <p class="side-hint">{$t("minecraft.loading")}</p>
+            {:else if loaderSelectOptions.length}
+              <Dropdown
+                value={loaderVersion}
+                options={loaderSelectOptions}
+                onChange={(value) => (loaderVersion = value)}
+                searchable
+                searchPlaceholder={$t("minecraft.searchVersions")}
+              />
+            {:else}
+              <p class="side-hint">{loaderError || $t("minecraft.noCatalog")}</p>
+            {/if}
+          </label>
+        {/if}
       {/if}
       <div class="side-row">
         <button class="ghost mc-install" onclick={install} disabled={!canInstall}>
@@ -464,10 +545,40 @@
     font-size: 12px;
   }
 
+  .mc-icon {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mc-icon.confirming {
+    color: var(--accent);
+  }
+
+  .mc-toggle-list {
+    align-self: flex-start;
+    margin-top: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .mc-toggle-list:hover {
+    text-decoration: underline;
+  }
+
   .mc-installed {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
   }
 
   .mc-version {
@@ -478,6 +589,7 @@
     padding: 8px 10px;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.22);
+    margin-top: 5px;
   }
 
   .mc-version.active {
@@ -544,7 +656,7 @@
   .mc-panel input {
     width: 100%;
     padding: 8px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: none;
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.35);
     color: var(--text);
@@ -555,62 +667,6 @@
   .mc-panel input:focus {
     outline: none;
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  }
-
-  .mc-install-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-
-  .mc-install-grid :global(.dropdown),
-  .mc-install-grid :global(.dropdown-toggle) {
-    width: 100%;
-  }
-
-  .mc-catalog {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    max-height: 190px;
-    overflow: auto;
-    margin: 6px 0 10px;
-    padding-right: 2px;
-  }
-
-  .mc-catalog-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 9px;
-    border: none;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .mc-catalog-item:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .mc-catalog-item.active {
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-
-  .mc-catalog-item em {
-    font-style: normal;
-    font-size: 11px;
-    color: var(--muted);
-  }
-
-  .mc-filter {
-    margin-bottom: 2px;
   }
 
   .mc-progress {
@@ -702,9 +758,5 @@
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
-  }
-
-  .danger {
-    color: var(--danger);
   }
 </style>
