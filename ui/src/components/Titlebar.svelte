@@ -114,6 +114,7 @@
         {
           label: $t("folders.delete"),
           icon: "close",
+          danger: true,
           onSelect: () => onDeleteFolder(folders.find((folder) => folder.id === activeFolder)),
         },
       ]

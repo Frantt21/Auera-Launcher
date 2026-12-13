@@ -480,7 +480,7 @@
                   <span class="watched-path">{folder}</span>
                   <button
                     type="button"
-                    class="icon-btn"
+                    class="icon-btn danger-icon"
                     title={$t("settings.removeFolder")}
                     aria-label={$t("settings.removeFolder")}
                     disabled={!cfg.scan_desktop}

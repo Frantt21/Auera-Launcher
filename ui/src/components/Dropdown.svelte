@@ -165,7 +165,7 @@
       {#if extras.length}
         <div class="dropdown-divider"></div>
         {#each extras as extra}
-          <button class="dropdown-extra" class:active={extra.active} onclick={() => run(extra)}>
+          <button class="dropdown-extra" class:active={extra.active} class:danger={extra.danger} onclick={() => run(extra)}>
             <Icon name={extra.icon ?? "check"} size={12} />
             <span>{extra.label}</span>
           </button>
