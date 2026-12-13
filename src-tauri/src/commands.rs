@@ -337,6 +337,15 @@ pub async fn minecraft_install(
 }
 
 #[tauri::command]
+pub async fn minecraft_repair(app: AppHandle) -> Result<MinecraftStatus, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || minecraft::repair(&app2))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(minecraft::status())
+}
+
+#[tauri::command]
 pub fn minecraft_remove_version(
     state: State<Service>,
     version: String,
