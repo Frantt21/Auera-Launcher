@@ -44,6 +44,12 @@ pub fn run() {
             None,
         ))
         .register_uri_scheme_protocol("auera", |_ctx, request| media::respond(&request))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);

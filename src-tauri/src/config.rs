@@ -44,6 +44,20 @@ impl Default for GamepadLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchBehavior {
+    Tray,
+    Minimize,
+    Nothing,
+}
+
+impl Default for LaunchBehavior {
+    fn default() -> Self {
+        Self::Tray
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GamepadBindings {
@@ -89,6 +103,7 @@ pub struct Config {
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
     pub console_mode: bool,
+    pub launch_behavior: LaunchBehavior,
     pub prefix_root: Option<PathBuf>,
     pub default_proton: String,
     pub wine_debug: String,
@@ -124,6 +139,7 @@ impl Default for Config {
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
             console_mode: false,
+            launch_behavior: LaunchBehavior::Tray,
             prefix_root: None,
             default_proton: String::new(),
             wine_debug: "-all".to_string(),
@@ -168,5 +184,12 @@ mod tests {
     fn minecraft_desactivado_por_defecto() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
         assert!(!cfg.minecraft_enabled);
+        assert_eq!(cfg.launch_behavior, LaunchBehavior::Tray);
+    }
+
+    #[test]
+    fn comportamiento_de_lanzamiento_se_deserializa() {
+        let cfg: Config = serde_json::from_str(r#"{"launch_behavior":"minimize"}"#).unwrap();
+        assert_eq!(cfg.launch_behavior, LaunchBehavior::Minimize);
     }
 }
