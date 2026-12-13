@@ -10,6 +10,7 @@
     ChevronLeft,
     ChevronRight,
     Circle,
+    Download,
     FileTerminal,
     Folder,
     Gamepad2,
@@ -39,6 +40,7 @@
     Square,
     Star,
     Tv,
+    User,
     Wallpaper,
     Wine,
     X,
@@ -91,6 +93,8 @@
     "file-terminal": FileTerminal,
     "hard-drive": HardDrive,
     wallpaper: Wallpaper,
+    user: User,
+    download: Download,
   };
 
   let Component = $derived(icons[name] ?? Circle);

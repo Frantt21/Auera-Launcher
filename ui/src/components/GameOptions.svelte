@@ -6,12 +6,17 @@
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
+  import MinecraftPanel from "./MinecraftPanel.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
   export let mediaBase = "";
   export let protons = [];
   export let opened = false;
+  export let startTab = null;
+  export let minecraft = null;
+  export let onMinecraftChanged = () => {};
+  export let onToast = () => {};
   export let onChanged = () => {};
   export let onAdjustBackground = () => {};
 
@@ -58,10 +63,14 @@
     { value: "linux", label: "Linux" },
   ];
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
+  $: isMinecraft = game.source === "minecraft";
 
   $: if (opened !== lastOpen) {
     lastOpen = opened;
-    if (opened) tab = "compat";
+    if (opened) {
+      const requested = startTab === "logs" || startTab === "versions" || startTab === "art" ? startTab : null;
+      tab = isMinecraft ? (requested ?? "versions") : "compat";
+    }
   }
 
   // Resultados de arte de Steam y SteamGridDB, por tandas.
@@ -229,13 +238,26 @@
       <h3 style="margin:0 0 14px;">{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
       <div class="side-layout">
         <nav class="side-nav">
-          <button class:active={tab === "compat"} onclick={() => openTab("compat")}>{$t("detail.tabCompat")}</button>
-          <button class:active={tab === "files"} onclick={() => openTab("files")}>{$t("detail.tabFiles")}</button>
-          <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
+          {#if isMinecraft}
+            <button class:active={tab === "versions"} onclick={() => openTab("versions")}>{$t("minecraft.tabVersions")}</button>
+            <button class:active={tab === "logs"} onclick={() => openTab("logs")}>{$t("minecraft.tabLogs")}</button>
+            <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
+          {:else}
+            <button class:active={tab === "compat"} onclick={() => openTab("compat")}>{$t("detail.tabCompat")}</button>
+            <button class:active={tab === "files"} onclick={() => openTab("files")}>{$t("detail.tabFiles")}</button>
+            <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
+          {/if}
         </nav>
 
         <div class="side-pane">
-          {#if tab === "compat"}
+          {#if isMinecraft && (tab === "versions" || tab === "logs")}
+            <MinecraftPanel
+              mode={tab}
+              status={minecraft}
+              onUpdated={onMinecraftChanged}
+              {onToast}
+            />
+          {:else if tab === "compat" && !isMinecraft}
             <section class="side-section">
               <h4><Icon name="folder" size={16} />{$t("detail.winePrefix")}</h4>
               <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? $t("common.notDetected")}</p>
@@ -261,7 +283,7 @@
               />
               <p class="side-hint">{$t("detail.platformHint")}</p>
             </section>
-          {:else if tab === "files"}
+          {:else if tab === "files" && !isMinecraft}
             <section class="side-section">
               <h4><Icon name="file-terminal" size={16} />{$t("detail.executable")}</h4>
               <p class="side-path" class:empty={!game.executable}>{game.executable ?? $t("common.notDetected")}</p>

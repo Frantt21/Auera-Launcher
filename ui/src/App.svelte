@@ -64,6 +64,7 @@
   let os = "";
   let busy = { scanning: false, art: false, tiers: false, prefix: false };
   let running = null;
+  let minecraft = null;
   let log = [];
   let toasts = [];
 
@@ -551,6 +552,7 @@
         os = b.os;
         busy = b.busy;
         running = b.running ?? null;
+        minecraft = b.minecraft ?? null;
         log = b.log;
         navLog("bootstrap", `games=${games.length} console=${Boolean(cfg?.console_mode)}`);
       } catch (e) {
@@ -1543,6 +1545,7 @@
   async function onChanged() {
     const b = await invoke("bootstrap");
     running = b.running ?? null;
+    minecraft = b.minecraft ?? null;
     applyLibrary(b.games);
   }
 
@@ -1860,8 +1863,10 @@
             accentRgb={selectedAccentRgb}
             {protons}
             {running}
+            {minecraft}
             linux={os === "linux"}
             onToast={pushToast}
+            onMinecraftChanged={(status) => { minecraft = status; }}
             onChanged={onChanged}
             onAdjustBackground={startAdjust}
             bind:optionsOpen={detailOptions}
