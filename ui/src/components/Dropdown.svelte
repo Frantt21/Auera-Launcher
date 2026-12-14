@@ -1,5 +1,6 @@
 <script>
   import { tick } from "svelte";
+  import { fade, fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { focusElement } from "../lib/gamepad";
 
@@ -135,18 +136,19 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="dropdown">
+<div class="dropdown" class:open>
   <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? close() : show())}>
     {#if prefix}<span class="dropdown-prefix">{prefix}</span>{/if}
     <span>{current}</span>
     <Icon name="chevron" size={12} />
   </button>
   {#if open}
-    <div use:portal class="dropdown-scrim" onclick={close}></div>
+    <div use:portal class="dropdown-scrim" onclick={close} transition:fade={{ duration: 110 }}></div>
     <div
       use:portal
       class="dropdown-menu glass"
       style={`top:${anchor.top}px;left:${anchor.left}px;${filters.length ? `width:${FILTER_MENU_WIDTH}px;` : ""}`}
+      transition:fly={{ y: -6, duration: 150 }}
     >
       {#if filters.length}
         <div class="dropdown-filters" role="group">
@@ -212,6 +214,7 @@
         class="dropdown-menu glass dropdown-sub"
         data-opener={sub.opener}
         style={`top:${sub.top}px;left:${sub.left}px;width:${MENU_WIDTH}px;`}
+        transition:fly={{ x: 4, duration: 120 }}
       >
         {#each sub.entries as entry, index (entry.value ?? `sub-${index}`)}
           {#if entry.divider}

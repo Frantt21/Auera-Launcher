@@ -34,6 +34,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 percent-encoding = "2"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2.4.1"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 
 [profile.release]

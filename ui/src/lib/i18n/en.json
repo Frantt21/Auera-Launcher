@@ -7,7 +7,8 @@
     "reset": "Reset",
     "search": "Search",
     "automatic": "Automatic",
-    "notDetected": "Not detected"
+    "notDetected": "Not detected",
+    "confirm": "Confirm"
   },
   "minecraft": {
     "tabVersions": "Versions",
@@ -74,7 +75,9 @@
     "confirmRemove": "Confirm removal",
     "repair": "Repair installation",
     "repairing": "Repairing…",
-    "repairDone": "Repair completed"
+    "repairDone": "Repair completed",
+    "removeTitle": "Delete version",
+    "removeBody": "Delete version {name}? Its installed files will be removed."
   },
   "app": {
     "initError": "Could not start the interface"
@@ -126,7 +129,8 @@
   },
   "rail": {
     "launchingTitle": "Starting: {name}",
-    "inGameTitle": "In game: {name}"
+    "inGameTitle": "In game: {name}",
+    "home": "Home"
   },
   "library": {
     "noMatches": "No games match the filters",
@@ -378,7 +382,28 @@
     "enableGameMode": "Launch games with GameMode",
     "gameModeHint": "Requires the GameMode package (gamemoderun) to be installed.",
     "log": "Log",
-    "noLog": "No activity yet."
+    "noLog": "No activity yet.",
+    "tabScreenshots": "Screenshots",
+    "screenshots": "Screenshots",
+    "screenshotsEnabled": "Enable F10 screenshots",
+    "screenshotsHint": "F10 captures the screen while a game launched by Auera is running. The shortcut only exists during that session.",
+    "screenshotHotkey": "Press F10 while in game",
+    "screenshotLoading": "Loading…",
+    "screenshotRefresh": "Refresh",
+    "screenshotOpenFolder": "Open folder",
+    "screenshotGallery": "Gallery",
+    "screenshotDelete": "Delete screenshot",
+    "screenshotEmpty": "No screenshots yet. Launch a game and press F10.",
+    "screenshotDeleted": "Screenshot deleted",
+    "screenshotDeleteTitle": "Delete screenshot",
+    "screenshotDeleteBody": "Delete the screenshot of {name}? This cannot be undone.",
+    "removeFolderTitle": "Remove folder",
+    "removeFolderBody": "Stop watching “{path}”? Games already in the library are not removed.",
+    "resetPrefixTitle": "Reset prefix folder",
+    "resetPrefixBody": "Auera will use its default prefix folder again. Existing prefixes are not deleted.",
+    "discardManualTitle": "Discard manual game",
+    "discardManualBody": "The form has unsaved data. Close it and discard the changes?",
+    "discardManualConfirm": "Discard"
   },
   "folders": {
     "all": "All",

@@ -116,6 +116,7 @@ pub struct Config {
     pub background_colors: String,
     pub bg_clear_on_leave: bool,
     pub background_fps: u32,
+    pub screenshots_enabled: bool,
 }
 
 impl Default for Config {
@@ -152,6 +153,7 @@ impl Default for Config {
             background_colors: "neutral".to_string(),
             bg_clear_on_leave: false,
             background_fps: 30,
+            screenshots_enabled: true,
         }
     }
 }
