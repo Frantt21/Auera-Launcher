@@ -11,8 +11,13 @@
   export let extras = [];
   export let searchable = false;
   export let searchPlaceholder = "";
+  export let filters = [];
+  export let activeFilter = null;
+  export let onFilterChange = () => {};
+  export let emptyLabel = "";
 
   const MENU_WIDTH = 170;
+  const FILTER_MENU_WIDTH = 220;
   const MAX_VISIBLE = 200;
 
   let open = false;
@@ -39,10 +44,12 @@
     return list.slice(0, MAX_VISIBLE);
   })();
 
+  $: menuWidth = filters.length ? FILTER_MENU_WIDTH : MENU_WIDTH;
+
   // El menú va en coordenadas de ventana para que el scroll de la lista no lo recorte.
   function show() {
     const rect = toggle.getBoundingClientRect();
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 12));
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12));
     anchor = { top: rect.bottom + 6, left };
     sub = null;
     query = "";
@@ -67,6 +74,13 @@
   function choose(next) {
     close();
     if (next !== value) onChange(next);
+  }
+
+  function changeFilter(next) {
+    if (next === activeFilter) return;
+    query = "";
+    onFilterChange(next);
+    if (searchable) tick().then(() => searchInput?.focus());
   }
 
   function openSub(opt, button) {
@@ -129,7 +143,24 @@
   </button>
   {#if open}
     <div use:portal class="dropdown-scrim" onclick={close}></div>
-    <div use:portal class="dropdown-menu glass" style={`top:${anchor.top}px;left:${anchor.left}px;`}>
+    <div
+      use:portal
+      class="dropdown-menu glass"
+      style={`top:${anchor.top}px;left:${anchor.left}px;${filters.length ? `width:${FILTER_MENU_WIDTH}px;` : ""}`}
+    >
+      {#if filters.length}
+        <div class="dropdown-filters" role="group">
+          {#each filters as entry (entry.value)}
+            <button
+              class:active={entry.value === activeFilter}
+              aria-pressed={entry.value === activeFilter}
+              onclick={() => changeFilter(entry.value)}
+            >
+              {entry.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if searchable}
         <input
           bind:this={searchInput}
@@ -162,6 +193,9 @@
           </button>
         {/if}
       {/each}
+      {#if !visibleOptions.length && emptyLabel}
+        <p class="dropdown-empty">{emptyLabel}</p>
+      {/if}
       {#if extras.length}
         <div class="dropdown-divider"></div>
         {#each extras as extra}
