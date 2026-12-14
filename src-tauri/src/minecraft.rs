@@ -121,7 +121,7 @@ pub struct MinecraftStatus {
     pub selected: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct InstalledVersion {
     pub id: String,
     pub kind: String,
@@ -131,7 +131,7 @@ pub struct InstalledVersion {
     pub has_jar: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CatalogEntry {
     pub id: String,
     pub label: String,
@@ -330,9 +330,18 @@ fn pick_runtime_component(
 }
 
 pub fn status() -> MinecraftStatus {
+    status_with_cache(None)
+}
+
+pub fn status_with_cache(cached: Option<Vec<InstalledVersion>>) -> MinecraftStatus {
     let settings = MinecraftSettings::load();
     let root = settings.root();
-    let versions = installed_versions(&root);
+    let root_exists = root.is_dir();
+    let versions = if root_exists {
+        installed_versions(&root)
+    } else {
+        cached.unwrap_or_default()
+    };
     let selected = settings
         .version
         .clone()
@@ -345,7 +354,7 @@ pub fn status() -> MinecraftStatus {
         .unwrap_or((None, None));
     MinecraftStatus {
         root: root.to_string_lossy().to_string(),
-        root_exists: root.is_dir(),
+        root_exists,
         java: settings
             .java_for(&root, component.as_deref(), major)
             .map(|path| path.to_string_lossy().to_string()),

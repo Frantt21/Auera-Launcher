@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
-use super::{detect_platform, home_dir};
+use super::{detect_platform, home_dir, parse_timestamp};
 use crate::model::{Game, Source};
 
 /// Juego instalado según la base de Hydra. Los prefijos se resuelven aparte,
@@ -268,32 +268,6 @@ fn to_game(entry: HydraGame) -> Game {
     game.last_played = entry.last_played;
     game
 }
-
-/// `2026-11-23T05:43:51.712Z` a segundos UNIX.
-fn parse_timestamp(raw: &str) -> Option<i64> {
-    let (date, time) = raw.split_once('T')?;
-    let mut parts = date.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-
-    let mut clock = time.split(':');
-    let hour: i64 = clock.next()?.parse().ok()?;
-    let minute: i64 = clock.next()?.parse().ok()?;
-    let second: f64 = clock.next()?.trim_end_matches('Z').parse().ok()?;
-
-    // Días desde 1970 con el algoritmo civil de Howard Hinnant.
-    let adjusted_year = year - i64::from(month <= 2);
-    let era = adjusted_year.div_euclid(400);
-    let year_of_era = adjusted_year - era * 400;
-    let shifted_month = (month + 9) % 12;
-    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-
-    Some(days * 86_400 + hour * 3_600 + minute * 60 + second as i64)
-}
-
 
 #[cfg(test)]
 mod tests {

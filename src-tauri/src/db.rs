@@ -7,12 +7,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::achievements::Achievements;
 use crate::config;
 use crate::folders::Folder;
+use crate::minecraft::{CatalogEntry, InstalledVersion};
 use crate::model::Game;
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -66,6 +68,26 @@ CREATE TABLE IF NOT EXISTS prefs (
 );
 
 INSERT OR IGNORE INTO prefs (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS achievement_sets (
+    app_id INTEGER PRIMARY KEY NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS minecraft_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    position INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS minecraft_catalog (
+    kind TEXT NOT NULL,
+    game_version TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, game_version)
+);
 "#;
 
 /// Consulta de biblioteca que llega desde la interfaz.
@@ -347,6 +369,120 @@ impl Database {
         let conn = self.lock()?;
         save_prefs_on(&conn, prefs).map_err(|error| error.to_string())
     }
+
+    pub fn load_achievements(&self, app_id: u32) -> Result<Option<Achievements>, String> {
+        let conn = self.lock()?;
+        let raw = conn
+            .query_row(
+                "SELECT payload FROM achievement_sets WHERE app_id = ?1",
+                [app_id as i64],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        raw.map(|payload| {
+            serde_json::from_str::<Achievements>(&payload).map_err(|error| error.to_string())
+        })
+        .transpose()
+    }
+
+    pub fn save_achievements(&self, achievements: &Achievements) -> Result<(), String> {
+        let payload = serde_json::to_string(achievements).map_err(|error| error.to_string())?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO achievement_sets (app_id, payload, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(app_id) DO UPDATE SET
+                payload = excluded.payload,
+                updated_at = excluded.updated_at",
+            params![achievements.app_id as i64, payload, crate::model::unix_now()],
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn load_minecraft_versions(&self) -> Result<Vec<InstalledVersion>, String> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT payload FROM minecraft_versions ORDER BY position")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut versions = Vec::new();
+        for row in rows {
+            let payload = row.map_err(|error| error.to_string())?;
+            let version = serde_json::from_str::<InstalledVersion>(&payload)
+                .map_err(|error| error.to_string())?;
+            versions.push(version);
+        }
+        Ok(versions)
+    }
+
+    pub fn save_minecraft_versions(&self, versions: &[InstalledVersion]) -> Result<(), String> {
+        let conn = self.lock()?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|error| error.to_string())?;
+        tx.execute("DELETE FROM minecraft_versions", [])
+            .map_err(|error| error.to_string())?;
+        for (position, version) in versions.iter().enumerate() {
+            let payload = serde_json::to_string(version).map_err(|error| error.to_string())?;
+            tx.execute(
+                "INSERT INTO minecraft_versions (id, position, payload)
+                 VALUES (?1, ?2, ?3)",
+                params![version.id, position as i64, payload],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        tx.commit().map_err(|error| error.to_string())
+    }
+
+    pub fn load_minecraft_catalog(
+        &self,
+        kind: &str,
+        game_version: &str,
+    ) -> Result<Option<Vec<CatalogEntry>>, String> {
+        let conn = self.lock()?;
+        let raw = conn
+            .query_row(
+                "SELECT payload FROM minecraft_catalog
+                 WHERE kind = ?1 AND game_version = ?2",
+                params![kind, game_version],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        raw.map(|payload| {
+            serde_json::from_str::<Vec<CatalogEntry>>(&payload).map_err(|error| error.to_string())
+        })
+        .transpose()
+    }
+
+    pub fn save_minecraft_catalog(
+        &self,
+        kind: &str,
+        game_version: &str,
+        entries: &[CatalogEntry],
+    ) -> Result<(), String> {
+        let payload = serde_json::to_string(entries).map_err(|error| error.to_string())?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO minecraft_catalog (kind, game_version, payload, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, game_version) DO UPDATE SET
+                payload = excluded.payload,
+                updated_at = excluded.updated_at",
+            params![
+                kind,
+                game_version,
+                payload,
+                crate::model::unix_now()
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(())
+    }
 }
 
 fn configure(conn: &Connection) -> Result<(), String> {
@@ -591,7 +727,9 @@ fn parse_list(raw: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::achievements::{Achievement, Achievements};
     use crate::folders::Folder;
+    use crate::minecraft::{CatalogEntry, InstalledVersion};
     use crate::model::{Platform, Source};
     use crate::prefs::Sort;
     use serde_json::json;
@@ -752,6 +890,74 @@ mod tests {
         query.sort = "recent".to_string();
         let games = db.query_games(&query).unwrap();
         assert_eq!(games[0].id, "steam:2");
+    }
+
+    #[test]
+    fn persiste_logros_y_versiones_minecraft() {
+        let db = Database::open_memory().unwrap();
+        let achievements = Achievements {
+            app_id: 730,
+            total: 1,
+            unlocked: 1,
+            items: vec![Achievement {
+                id: "ACH_WIN_ONE_GAME".into(),
+                title: "Ganar una partida".into(),
+                description: "Gana una partida.".into(),
+                hidden: false,
+                unlocked: true,
+                unlocked_at: Some(1733685543),
+                icon: Some("https://example.test/icon.jpg".into()),
+                icon_gray: None,
+            }],
+        };
+        db.save_achievements(&achievements).unwrap();
+        let loaded = db.load_achievements(730).unwrap().unwrap();
+        assert_eq!(loaded.app_id, 730);
+        assert_eq!(loaded.unlocked, 1);
+        assert_eq!(loaded.items[0].id, "ACH_WIN_ONE_GAME");
+        assert_eq!(loaded.items[0].unlocked_at, Some(1733685543));
+        assert!(db.load_achievements(1).unwrap().is_none());
+
+        let versions = vec![
+            InstalledVersion {
+                id: "1.21.1".into(),
+                kind: "release".into(),
+                loader: "Vanilla".into(),
+                release_time: Some("2024-08-08T12:24:45+00:00".into()),
+                parent: None,
+                has_jar: true,
+            },
+            InstalledVersion {
+                id: "fabric-loader-0.16.5-1.21.1".into(),
+                kind: "release".into(),
+                loader: "Fabric".into(),
+                release_time: None,
+                parent: Some("1.21.1".into()),
+                has_jar: true,
+            },
+        ];
+        db.save_minecraft_versions(&versions).unwrap();
+        let loaded = db.load_minecraft_versions().unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, "1.21.1");
+        assert_eq!(loaded[1].parent.as_deref(), Some("1.21.1"));
+
+        let entries = vec![CatalogEntry {
+            id: "0.16.5".into(),
+            label: "0.16.5".into(),
+            game_version: Some("1.21.1".into()),
+        }];
+        db.save_minecraft_catalog("fabric", "1.21.1", &entries)
+            .unwrap();
+        let loaded = db
+            .load_minecraft_catalog("fabric", "1.21.1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded[0].id, "0.16.5");
+        assert!(db
+            .load_minecraft_catalog("forge", "1.21.1")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

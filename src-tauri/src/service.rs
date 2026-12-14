@@ -272,6 +272,15 @@ impl Service {
         self.prefs.lock().unwrap().clone()
     }
 
+    pub fn minecraft_status(&self) -> crate::minecraft::MinecraftStatus {
+        let cached = self.db.load_minecraft_versions().ok();
+        let status = crate::minecraft::status_with_cache(cached);
+        if status.root_exists {
+            let _ = self.db.save_minecraft_versions(&status.versions);
+        }
+        status
+    }
+
     pub fn games(&self) -> Vec<Game> {
         let minecraft_enabled = self.cfg.lock().unwrap().minecraft_enabled;
         self.library
@@ -679,7 +688,7 @@ impl Service {
 
     fn play_minecraft(&self, game: &Game) -> Result<(), String> {
         let mut settings = crate::minecraft::MinecraftSettings::load();
-        let status = crate::minecraft::status();
+        let status = self.minecraft_status();
         let version = status
             .selected
             .clone()
