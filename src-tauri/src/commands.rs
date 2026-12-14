@@ -3,6 +3,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::accent::Rgb;
 use crate::config::Config;
+use crate::db::GameQuery;
 use crate::folders::Folder;
 use crate::minecraft::{self, CatalogEntry, InstallRequest, LogEntry, MinecraftSettings, MinecraftStatus};
 use crate::model::Game;
@@ -90,6 +91,12 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         os: std::env::consts::OS.to_string(),
         minecraft: minecraft::status(),
     }
+}
+
+#[tauri::command]
+pub fn library_query(state: State<Service>, mut query: GameQuery) -> Result<Vec<Game>, String> {
+    query.include_minecraft = state.cfg.lock().unwrap().minecraft_enabled;
+    state.library.lock().unwrap().query(&query)
 }
 
 #[tauri::command]
@@ -406,7 +413,7 @@ pub fn set_config(state: State<Service>, cfg: Config) {
 
 #[tauri::command]
 pub fn set_prefs(state: State<Service>, prefs: Prefs) {
-    prefs.save();
+    prefs.save(&state.db);
     *state.prefs.lock().unwrap() = prefs;
 }
 

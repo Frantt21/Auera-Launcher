@@ -117,6 +117,10 @@
   let consoleSplash = false;
   let consoleSplashTimer = 0;
   let query = "";
+  // Resultado de la consulta SQLite para la cuadrícula de la biblioteca.
+  let dbGames = null;
+  let dbQuerySeq = 0;
+  let dbQueryTimer = 0;
 
   // Carpetas del usuario: agrupan juegos sin tocar la biblioteca.
   let folders = [];
@@ -162,7 +166,8 @@
   $: consoleGames = sortGames(games, { ...prefs, source: null, platform: null, favorites_only: false });
   $: consoleVisibleGames = consoleTab === "favorites" ? consoleGames.filter((g) => g.favorite) : consoleGames;
   $: consoleMatches = consoleVisibleGames.filter((g) => g.title.toLowerCase().includes(query.trim().toLowerCase()));
-  $: displayedGames = cfg?.console_mode ? consoleMatches : visibleGames;
+  $: displayedGames = cfg?.console_mode ? consoleMatches : dbGames ?? visibleGames;
+  $: refreshLibraryQuery(query, prefs, activeFolder, Boolean(cfg?.console_mode), games);
   $: consoleGame = cfg?.console_mode
     ? consoleMatches.find((g) => g.id === consoleId) ?? consoleMatches[0] ?? null
     : null;
@@ -262,6 +267,30 @@
     const tx = (view.x ?? 0) * maxX;
     const ty = (view.y ?? 0) * maxY;
     return `transform: translate(-50%, -50%) translate(${tx}px, ${ty}px) scale(${scale});`;
+  }
+
+  function refreshLibraryQuery(search, p, folderId, consoleMode, _library) {
+    clearTimeout(dbQueryTimer);
+    if (consoleMode || !cfg) return;
+    dbQueryTimer = setTimeout(() => runLibraryQuery(search, p, folderId), 80);
+  }
+
+  async function runLibraryQuery(search, p, folderId) {
+    const token = ++dbQuerySeq;
+    try {
+      const result = await invoke("library_query", {
+        query: {
+          text: search,
+          source: p.source,
+          platform: p.platform,
+          favoritesOnly: p.favorites_only,
+          sort: p.sort,
+          folderId,
+          libraryOrder: p.library_order ?? [],
+        },
+      });
+      if (token === dbQuerySeq) dbGames = result;
+    } catch {}
   }
 
   function sortGames(list, p) {
