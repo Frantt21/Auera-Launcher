@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { mediaUrl, accentInk, glowRgb, warmMedia } from "../lib/tauri";
+  import { mediaUrl, accentInk, glowRgb, warmMedia, warmedMediaUrl, preloadImage, mediaBox, fitBox } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import GameOptions from "./GameOptions.svelte";
   import { t } from "../lib/i18n";
@@ -23,6 +23,8 @@
   export let optionsOpen = false;
 
   const LOGO_WIDTH = 512;
+  const LOGO_MAX_W = 320;
+  const LOGO_MAX_H = 190;
 
   let busy = false;
   let repairBusy = false;
@@ -72,18 +74,27 @@
 
   let logoPath = null;
   let logoUrl = null;
+  let logoSlot = null;
+  let logoToken = 0;
 
-  // El título se muestra al instante y el logo entra cuando su miniatura ya
-  // está en caché; pedirla sin preparar congelaba la interfaz.
+  // El título solo se usa cuando el juego no tiene logo. Si existe, se reserva
+  // su hueco y entra la imagen sin mostrar texto entre medias.
   $: if (game.art.logo !== logoPath) loadLogo(game.art.logo);
 
   async function loadLogo(path) {
     logoPath = path;
     logoUrl = null;
+    logoSlot = fitBox(mediaBox(path, LOGO_WIDTH), LOGO_MAX_W, LOGO_MAX_H);
+    const token = ++logoToken;
     if (!path) return;
-    await warmMedia(path, LOGO_WIDTH);
-    if (logoPath !== path) return;
-    logoUrl = mediaUrl(mediaBase, path, LOGO_WIDTH);
+    const cached = warmedMediaUrl(mediaBase, path, LOGO_WIDTH);
+    if (!cached) await warmMedia(path, LOGO_WIDTH);
+    if (token !== logoToken) return;
+    const url = cached ?? mediaUrl(mediaBase, path, LOGO_WIDTH);
+    const box = await preloadImage(url, `${path}|${LOGO_WIDTH}`);
+    if (token !== logoToken || !box.ok) return;
+    logoSlot = fitBox(box, LOGO_MAX_W, LOGO_MAX_H) ?? logoSlot;
+    logoUrl = url;
   }
 
   function openOptions(tab = null) {
@@ -264,8 +275,17 @@
 
 <div class="detail">
   <div class="detail-main">
-    {#if logoUrl}
-      <img class="detail-logo" src={logoUrl} alt={game.title} />
+    {#if logoUrl || game.art.logo}
+      <span
+        class="detail-logo-slot"
+        style={logoSlot ? `width:${logoSlot.width}px;height:${logoSlot.height}px;` : undefined}
+      >
+        {#if logoUrl}
+          <img class="detail-logo" src={logoUrl} alt={game.title} decoding="async" draggable="false" />
+        {:else}
+          <span class="detail-logo-placeholder" aria-hidden="true"></span>
+        {/if}
+      </span>
     {:else}
       <h1 class="detail-title">{game.title}</h1>
     {/if}
