@@ -1,35 +1,30 @@
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use crate::config;
+use crate::db::{Database, GameQuery};
 use crate::model::{Game, Source};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Library {
     pub games: Vec<Game>,
-    #[serde(skip)]
-    path: PathBuf,
+    db: Database,
 }
 
 impl Library {
-    pub fn load() -> Self {
-        let path = config::data_dir().join("library.json");
-        let games: Vec<Game> = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        let mut library = Self { games, path };
-        library
-            .games
-            .sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-        library
+    pub fn load(db: Database) -> Self {
+        let games = db.load_games().unwrap_or_else(|error| {
+            eprintln!("No se pudo cargar la biblioteca: {error}");
+            Vec::new()
+        });
+        Self { games, db }
     }
 
     pub fn save(&self) {
-        let _ = std::fs::create_dir_all(config::data_dir());
-        if let Ok(raw) = serde_json::to_string_pretty(&self.games) {
-            let _ = std::fs::write(&self.path, raw);
+        if let Err(error) = self.db.sync_games(&self.games) {
+            eprintln!("No se pudo guardar la biblioteca: {error}");
         }
+    }
+
+    pub fn query(&self, query: &GameQuery) -> Result<Vec<Game>, String> {
+        self.db.query_games(query)
     }
 
     pub fn get(&self, id: &str) -> Option<&Game> {
@@ -47,7 +42,10 @@ impl Library {
 
     /// Fusiona un escaneo con la biblioteca existente conservando los ajustes manuales.
     pub fn merge(&mut self, scanned: Vec<Game>) -> usize {
-        let fresh_dirs: Vec<PathBuf> = scanned.iter().map(|game| game.install_dir.clone()).collect();
+        let fresh_dirs: Vec<PathBuf> = scanned
+            .iter()
+            .map(|game| game.install_dir.clone())
+            .collect();
         self.games.retain(|existing| {
             if !existing.id.starts_with("folder:") {
                 return true;
@@ -94,8 +92,7 @@ impl Library {
                 }
             }
         }
-        self.games
-            .sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        self.games.sort_by_key(|game| game.title.to_lowercase());
         self.save();
         added
     }
@@ -108,6 +105,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
     use serde_json::json;
 
     fn game(value: serde_json::Value) -> Game {
@@ -132,16 +130,15 @@ mod tests {
             "install_dir": "/run/media/fran/Disco Local SSD/Games/Epic Games/rocketleague",
             "platform": "windows"
         }));
-        let path = std::env::temp_dir().join(format!("auera-merge-{}.json", std::process::id()));
+        let db = Database::open_memory().unwrap();
         let mut library = Library {
             games: vec![container],
-            path: path.clone(),
+            db,
         };
 
         assert_eq!(library.merge(vec![fresh]), 1);
         assert_eq!(library.games.len(), 1);
         assert_eq!(library.games[0].title, "Rocket League");
         assert_eq!(library.games[0].source, Source::Epic);
-        let _ = std::fs::remove_file(path);
     }
 }

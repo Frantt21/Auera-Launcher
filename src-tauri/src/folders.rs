@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::config;
+use crate::db::Database;
 
 /// Carpeta del usuario: agrupa ids de juegos de la biblioteca.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -13,31 +12,25 @@ pub struct Folder {
     pub games: Vec<String>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Folders {
-    #[serde(default)]
     pub folders: Vec<Folder>,
-    #[serde(skip)]
-    path: PathBuf,
+    db: Database,
 }
 
 impl Folders {
-    pub fn load() -> Self {
-        let path = config::data_dir().join("folders.json");
-        let folders = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .map(|saved| saved.folders)
-            .unwrap_or_default();
-        let mut list = Self { folders, path };
+    pub fn load(db: Database) -> Self {
+        let folders = db.load_folders().unwrap_or_else(|error| {
+            eprintln!("No se pudieron cargar las carpetas: {error}");
+            Vec::new()
+        });
+        let mut list = Self { folders, db };
         list.sort();
         list
     }
 
     pub fn save(&self) {
-        let _ = std::fs::create_dir_all(config::data_dir());
-        if let Ok(raw) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&self.path, raw);
+        if let Err(error) = self.db.sync_folders(&self.folders) {
+            eprintln!("No se pudieron guardar las carpetas: {error}");
         }
     }
 
@@ -103,7 +96,7 @@ impl Folders {
 
     fn sort(&mut self) {
         self.folders
-            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            .sort_by_key(|folder| folder.name.to_lowercase());
     }
 }
 
