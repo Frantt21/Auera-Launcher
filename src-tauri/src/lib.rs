@@ -4,6 +4,7 @@ pub mod accent;
 pub mod api;
 pub mod backdrop;
 pub mod config;
+pub mod db;
 pub mod folders;
 pub mod gamepad;
 pub mod i18n;
@@ -116,6 +117,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
+            commands::library_query,
             commands::nav_log,
             commands::system_battery,
             commands::scan,

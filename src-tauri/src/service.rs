@@ -10,6 +10,7 @@ use crate::accent::{self, Rgb};
 use crate::api;
 use crate::backdrop;
 use crate::config::{Config, LaunchBehavior};
+use crate::db::Database;
 use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
@@ -50,6 +51,7 @@ pub struct RunningGame {
 pub struct Service {
     pub app: AppHandle,
     pub cfg: Mutex<Config>,
+    pub db: Database,
     pub library: Mutex<Library>,
     pub folders: Mutex<Folders>,
     pub prefs: Mutex<Prefs>,
@@ -70,9 +72,16 @@ pub struct Service {
 impl Service {
     pub fn new(app: AppHandle) -> Self {
         let cfg = Config::load();
-        let prefs = Prefs::load();
-        let folders = Folders::load();
-        let mut library = Library::load();
+        let db = match Database::open() {
+            Ok(db) => db,
+            Err(error) => {
+                eprintln!("No se pudo abrir auera.db: {error}");
+                Database::open_memory().expect("no se pudo abrir la base de datos en memoria")
+            }
+        };
+        let prefs = Prefs::load(&db);
+        let folders = Folders::load(db.clone());
+        let mut library = Library::load(db.clone());
         let protons = prefix::detect_protons();
         let cache = crate::api::protondb::load_cache();
         for game in &mut library.games {
@@ -91,6 +100,7 @@ impl Service {
         Self {
             app,
             cfg: Mutex::new(cfg),
+            db,
             library: Mutex::new(library),
             folders: Mutex::new(folders),
             prefs: Mutex::new(prefs),

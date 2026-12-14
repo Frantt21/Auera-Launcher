@@ -73,7 +73,7 @@ Se guardan en la carpeta de configuración del sistema, subcarpeta `auera`:
 - Linux: `~/.config/auera`
 - Windows: `%APPDATA%\auera`
 
-Incluye `config.json`, `library.json`, `prefs.json`, `protondb.json`, `art/` y `backdrops/`.
+La biblioteca, las carpetas y las preferencias viven en `auera.db` (SQLite). `config.json`, `protondb.json`, `accents.json` y las cachés de arte siguen en JSON. Al abrir una instalación anterior, los `library.json`, `folders.json` y `prefs.json` se importan una sola vez y se conservan como `.bak`.
 
 ## Licencia
 
