@@ -1,6 +1,7 @@
 // El núcleo (escaneo, APIs, modelo, prefijos, lanzamiento) vive junto al
 // backend de Tauri; la interfaz principal es Tauri.
 pub mod accent;
+pub mod achievements;
 pub mod api;
 pub mod backdrop;
 pub mod config;
@@ -118,6 +119,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
             commands::library_query,
+            commands::game_achievements,
             commands::nav_log,
             commands::system_battery,
             commands::scan,
@@ -145,6 +147,7 @@ pub fn run() {
             commands::minecraft_set_settings,
             commands::minecraft_set_version,
             commands::minecraft_refresh,
+            commands::minecraft_catalog_cached,
             commands::minecraft_catalog,
             commands::minecraft_install,
             commands::minecraft_repair,

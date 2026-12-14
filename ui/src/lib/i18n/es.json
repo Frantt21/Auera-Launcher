@@ -153,6 +153,28 @@
     "tabCompat": "Compatibilidad",
     "tabFiles": "Archivos",
     "tabArt": "Personalización",
+    "achievements": {
+      "title": "Trofeos",
+      "open": "Ver trofeos",
+      "dialogTitle": "Trofeos de «{name}»",
+      "loading": "Leyendo logros…",
+      "error": "No se pudieron leer los logros.",
+      "retry": "Reintentar",
+      "empty": "Este juego no tiene logros de Steam disponibles.",
+      "progress": "{unlocked} de {total} desbloqueados",
+      "progressLabel": "Progreso de logros",
+      "hidden": "Logro oculto",
+      "hiddenHint": "Sigue jugando para descubrirlo.",
+      "unlocked": "Desbloqueado",
+      "locked": "Bloqueado",
+      "unlockedAt": "Desbloqueado el {date}",
+      "noneFiltered": "No hay logros con este filtro.",
+      "filter": {
+        "all": "Todos",
+        "unlocked": "Desbloqueados",
+        "locked": "Bloqueados"
+      }
+    },
     "winePrefix": "Prefijo Wine",
     "compatLayer": "Capa de compatibilidad",
     "protonHint": "Proton con el que se lanza el juego. «Automática» usa el que indique el prefijo.",

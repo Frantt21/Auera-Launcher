@@ -27,6 +27,7 @@
   let progress = null;
   let removeId = null;
   let loaderRequest = 0;
+  let versionsRequest = 0;
 
   let logs = [];
   let logsBusy = false;
@@ -123,20 +124,35 @@
   }
 
   async function loadMinecraftVersions() {
+    const request = ++versionsRequest;
     versionsBusy = true;
     versionsError = "";
+    const cached = await invoke("minecraft_catalog_cached", { kind: "vanilla", gameVersion: null })
+      .catch(() => null);
+    if (request !== versionsRequest) return;
+    if (cached?.length) {
+      mcVersions = cached;
+      versionsBusy = false;
+      if (!mcVersions.some((entry) => entry.id === gameVersion)) {
+        gameVersion = preferredGameVersion();
+      }
+    }
     try {
       const entries = await invoke("minecraft_catalog", { kind: "vanilla", gameVersion: null });
+      if (request !== versionsRequest) return;
       mcVersions = entries ?? [];
       if (!mcVersions.some((entry) => entry.id === gameVersion)) {
         gameVersion = preferredGameVersion();
       }
       if (kind !== "vanilla" && gameVersion) await loadLoaderVersions();
     } catch (e) {
-      versionsError = String(e);
-      onToast(versionsError);
+      if (request !== versionsRequest) return;
+      if (!mcVersions.length) {
+        versionsError = String(e);
+        onToast(versionsError);
+      }
     } finally {
-      versionsBusy = false;
+      if (request === versionsRequest) versionsBusy = false;
     }
   }
 
@@ -153,6 +169,14 @@
     loaderError = "";
     loaderOptions = [];
     loaderVersion = "";
+    const cached = await invoke("minecraft_catalog_cached", { kind, gameVersion })
+      .catch(() => null);
+    if (request !== loaderRequest) return;
+    if (cached?.length) {
+      loaderOptions = cached;
+      loaderVersion = cached[0]?.id ?? "";
+      loaderBusy = false;
+    }
     try {
       const entries = await invoke("minecraft_catalog", { kind, gameVersion });
       if (request !== loaderRequest) return;
@@ -164,7 +188,8 @@
         });
       }
     } catch (e) {
-      if (request === loaderRequest) {
+      if (request !== loaderRequest) return;
+      if (!loaderOptions.length) {
         loaderError = String(e);
         onToast(String(e));
       }
