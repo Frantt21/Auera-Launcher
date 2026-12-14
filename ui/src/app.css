@@ -295,6 +295,47 @@ button:disabled {
     display: none;
 }
 
+/* Scrollbar plana global: WebKitGTK dibuja el borde del tema GTK si algún
+   contenedor no está estilizado. Los elementos con scrollbar oculta
+   (clase .scroll) conservan su display:none por mayor especificidad. */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+*::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    border: 0;
+    background: transparent;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+    border: 0;
+    background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+.dropdown-menu,
+.mc-version-menu,
+.modal,
+.options-modal,
+.art-modal,
+.context-menu,
+.settings-pane > .side-pane {
+    overscroll-behavior: contain;
+}
+
 .backdrop {
     position: absolute;
     inset: 0;
@@ -768,16 +809,6 @@ button:disabled {
     z-index: 10;
 }
 
-/* Al cambiar el alto del contenido durante un cruce, compensa la pantalla que
-   sigue visible para que no se desplace mientras se desvanece. */
-.shell:not(.console) .content:not(.library-view) .library-screen {
-    top: -20px;
-}
-
-.shell:not(.console) .content.library-view .detail-screen {
-    top: 20px;
-}
-
 .screen {
     position: absolute;
     inset: 0;
@@ -806,11 +837,30 @@ button:disabled {
     max-width: min(46%, 420px);
 }
 
+.detail-logo-slot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex: 0 0 auto;
+    max-width: 100%;
+    width: min(260px, 100%);
+    height: 96px;
+}
+
 .detail-logo {
-    max-width: 320px;
-    max-height: 190px;
+    max-width: 100%;
+    max-height: 100%;
     object-fit: contain;
     filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+    color: transparent;
+}
+
+.detail-logo-placeholder {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.035);
 }
 
 .detail-title {
@@ -877,7 +927,6 @@ button:disabled {
     align-items: center;
     justify-content: center;
     border: none;
-    border-left: 1px solid rgba(0, 0, 0, 0.16);
     border-radius: 0 23px 23px 0;
     background: var(--glow);
     color: var(--glow-ink);
@@ -3166,14 +3215,33 @@ body.reorder-dragging * {
     gap: 10px;
 }
 
+.console-logo-slot {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-start;
+    flex: 0 0 auto;
+    max-width: 100%;
+    width: min(220px, 100%);
+    height: 64px;
+}
+
 .console-logo {
     position: static;
     width: auto;
     max-width: 100%;
-    max-height: 84px;
+    max-height: 100%;
     object-fit: contain;
     object-position: left bottom;
     filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.55));
+    color: transparent;
+}
+
+.console-logo-placeholder {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.035);
 }
 
 .console-name {

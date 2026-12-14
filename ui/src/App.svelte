@@ -24,7 +24,7 @@
   import Grainient from "./components/Grainient.svelte";
   import Icon from "./components/Icon.svelte";
   import appIcon from "./assets/app-icon.png";
-  import { mediaUrl, rgbToHex } from "./lib/tauri";
+  import { mediaUrl, rgbToHex, warmMedia, preloadImage, mediaBox } from "./lib/tauri";
   import { navLog, navLogNow } from "./lib/navlog";
   import { moveRelative, orderByIds } from "./lib/order";
   import { playSound, setSoundEnabled } from "./lib/sound";
@@ -37,6 +37,7 @@
   // fondo ni resumen entre pasos mientras se mantiene pulsado.
   const CONSOLE_SETTLE_DELAY = 220;
   const HOME_DOUBLE_MS = 520;
+  const LOGO_WIDTH = 512;
   const appWindow = getCurrentWindow();
 
   function mixHex(a, b, amount) {
@@ -148,6 +149,11 @@
   $: if (cfg) applyConsoleMode(cfg.console_mode);
   $: setSoundEnabled(cfg?.nav_sounds ?? true);
   $: selectedGame = games.find((g) => g.id === selectedId) ?? null;
+  $: if (selectedGame) warmLogo(selectedGame);
+  $: if (cfg?.console_mode && consoleId) {
+    const game = games.find((g) => g.id === consoleId);
+    if (game) warmLogo(game);
+  }
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
   $: folderGames = activeFolder
     ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
@@ -369,6 +375,8 @@
       }
       return;
     }
+    const game = games.find((g) => g.id === id);
+    if (game) warmLogo(game);
     if (id === bgKey) return;
     const delay = cfg?.console_mode ? CONSOLE_SETTLE_DELAY : 60;
     navLog("backdrop:schedule", `${id} ${delay}ms`);
@@ -476,10 +484,20 @@
     };
   }
 
+  async function warmLogo(game) {
+    const path = game?.art?.logo;
+    if (!path) return;
+    const known = mediaBox(path, LOGO_WIDTH);
+    const ok = await warmMedia(path, LOGO_WIDTH);
+    if (known || !ok || !mediaBase) return;
+    await preloadImage(mediaUrl(mediaBase, path, LOGO_WIDTH), `${path}|${LOGO_WIDTH}`);
+  }
+
   // Prepara los fondos de la primera pantalla para que el primer hover sea inmediato.
   async function warmBackdrops() {
     navLog("warm-backdrops:start", `games=${Math.min(games.length, 20)}`);
     for (const g of games.slice(0, 20)) {
+      warmLogo(g);
       if (!g.art?.background && !g.art?.hero && !g.art?.cover && g.rawg_id == null) continue;
       await invoke("backdrop", { id: g.id }).catch(() => null);
     }

@@ -11,15 +11,75 @@ export function mediaUrl(base, path, width = 0) {
 
 // Pide la miniatura antes de pedir la URL: así el protocolo solo lee caché.
 const warmed = new Map();
+const ready = new Set();
 
 export function warmMedia(path, width) {
   const key = `${path}|${width}`;
   let job = warmed.get(key);
   if (!job) {
-    job = invoke("warm_media", { path, width }).catch(() => false);
+    job = invoke("warm_media", { path, width })
+      .then((ok) => {
+        if (ok) ready.add(key);
+        return ok;
+      })
+      .catch(() => false);
     warmed.set(key, job);
   }
   return job;
+}
+
+// URL inmediata para miniaturas ya preparadas: evita pintar el texto de
+// respaldo durante un fotograma al abrir la ficha o cambiar de juego.
+export function warmedMediaUrl(base, path, width) {
+  if (!path) return null;
+  return ready.has(`${path}|${width}`) ? mediaUrl(base, path, width) : null;
+}
+
+const boxes = new Map();
+const BOX_STORE = "auera.media-boxes";
+try {
+  const saved = JSON.parse(localStorage.getItem(BOX_STORE) ?? "{}");
+  for (const [key, value] of Object.entries(saved)) {
+    if (value?.w && value?.h) boxes.set(key, value);
+  }
+} catch {}
+let boxTimer = 0;
+function saveBoxes() {
+  clearTimeout(boxTimer);
+  boxTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(BOX_STORE, JSON.stringify(Object.fromEntries(boxes)));
+    } catch {}
+  }, 250);
+}
+
+export function mediaBox(path, width) {
+  return boxes.get(`${path}|${width}`) ?? null;
+}
+
+export function fitBox(box, maxW, maxH) {
+  if (!box?.w || !box?.h) return null;
+  const scale = Math.min(maxW / box.w, maxH / box.h, 1);
+  return { width: Math.round(box.w * scale), height: Math.round(box.h * scale) };
+}
+
+export function preloadImage(url, key = null) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      const box = { w: img.naturalWidth, h: img.naturalHeight };
+      if (key && box.w && box.h) {
+        boxes.set(key, box);
+        saveBoxes();
+      }
+      const done = () => resolve({ ok: true, ...box });
+      if (typeof img.decode === "function") img.decode().then(done).catch(done);
+      else done();
+    };
+    img.onerror = () => resolve({ ok: false, w: 0, h: 0 });
+    img.src = url;
+  });
 }
 
 export function rgbToHex(r, g, b) {
