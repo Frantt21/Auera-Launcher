@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from "svelte";
-  import Icon from "./Icon.svelte";
+  import appIcon from "../assets/app-icon.png";
   import { mediaUrl } from "../lib/tauri";
   import { t } from "../lib/i18n";
 
@@ -153,8 +153,14 @@
 </script>
 
 <div class="rail glass">
-  <button class="ghost" onclick={() => onNavigate("library")} class:active={view === "library"}>
-    <Icon name="library" size={20} />
+  <button
+    class="ghost rail-home"
+    onclick={() => onNavigate("library")}
+    class:active={view === "library"}
+    title={$t("rail.home")}
+    aria-label={$t("rail.home")}
+  >
+    <img src={appIcon} alt="" draggable="false" />
   </button>
   <div class="rail-favorites" data-reorder-scope={SCOPE}>
     {#each favorites as game (game.id)}

@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::accent::{self, Rgb};
 use crate::api;
@@ -129,7 +130,75 @@ impl Service {
 
     fn clear_running(&self) {
         *self.running.lock().unwrap() = None;
+        self.sync_screenshot_shortcut();
         self.emit_running();
+    }
+
+    /// F10 solo existe mientras hay un juego abierto por Auera. Así no se
+    /// queda secuestrado en el resto del escritorio.
+    pub fn sync_screenshot_shortcut(&self) {
+        let running = self.running.lock().unwrap().is_some();
+        let enabled = self.cfg.lock().unwrap().screenshots_enabled;
+        let shortcuts = self.app.global_shortcut();
+        let registered = shortcuts.is_registered("F10");
+        if running && enabled {
+            if registered {
+                return;
+            }
+            let result = shortcuts.on_shortcut("F10", |app, _shortcut, event| {
+                if event.state != ShortcutState::Pressed {
+                    return;
+                }
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let service = app.state::<Service>();
+                    if let Err(error) = service.capture_screenshot() {
+                        service.log(format!("Captura: {error}"));
+                        service.toast(error);
+                    }
+                });
+            });
+            if let Err(error) = result {
+                self.log(format!("No se pudo registrar F10: {error}"));
+            }
+        } else if registered {
+            let _ = shortcuts.unregister("F10");
+        }
+    }
+
+    pub fn capture_screenshot(&self) -> Result<crate::screenshots::ScreenshotEntry, String> {
+        if !self.cfg.lock().unwrap().screenshots_enabled {
+            return Err("Las capturas con F10 están desactivadas".into());
+        }
+        let running = self
+            .running
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("No hay ningún juego en ejecución")?;
+        if running.launching {
+            return Err("El juego todavía se está iniciando".into());
+        }
+        if self
+            .app
+            .get_webview_window("main")
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false)
+        {
+            return Err("Pon el juego en primer plano para capturar".into());
+        }
+        let game = self
+            .library
+            .lock()
+            .unwrap()
+            .get(&running.id)
+            .cloned()
+            .ok_or("Juego no encontrado")?;
+        let entry = crate::screenshots::capture(&game)?;
+        let _ = self.app.emit("screenshot-saved", &entry);
+        self.log(format!("Captura guardada: {}", entry.path));
+        self.toast("Captura guardada".into());
+        Ok(entry)
     }
 
     /// Cierra el juego en curso matando su grupo de procesos. El hilo que
@@ -439,6 +508,7 @@ impl Service {
             });
         }
         self.emit_running();
+        self.sync_screenshot_shortcut();
 
         if game.source == Source::Minecraft {
             return self.play_minecraft(&game);
@@ -720,6 +790,7 @@ impl Service {
             running.pid = Some(pid);
         }
         self.emit_running();
+        self.sync_screenshot_shortcut();
         self.log(format!(
             "Lanzando Minecraft {version} (offline) · {}",
             log_path.display()

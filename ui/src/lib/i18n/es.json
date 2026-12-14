@@ -7,7 +7,8 @@
     "reset": "Restablecer",
     "search": "Buscar",
     "automatic": "Automática",
-    "notDetected": "Sin detectar"
+    "notDetected": "Sin detectar",
+    "confirm": "Confirmar"
   },
   "minecraft": {
     "tabVersions": "Versiones",
@@ -74,7 +75,9 @@
     "confirmRemove": "Confirmar eliminación",
     "repair": "Reparar instalación",
     "repairing": "Reparando…",
-    "repairDone": "Reparación completada"
+    "repairDone": "Reparación completada",
+    "removeTitle": "Eliminar versión",
+    "removeBody": "¿Eliminar la versión {name}? Se borrarán sus archivos instalados."
   },
   "app": {
     "initError": "No se pudo iniciar la interfaz"
@@ -126,7 +129,8 @@
   },
   "rail": {
     "launchingTitle": "Iniciando: {name}",
-    "inGameTitle": "En juego: {name}"
+    "inGameTitle": "En juego: {name}",
+    "home": "Inicio"
   },
   "library": {
     "noMatches": "Ningún juego coincide con los filtros",
@@ -378,7 +382,28 @@
     "enableGameMode": "Lanzar los juegos con GameMode",
     "gameModeHint": "Requiere el paquete GameMode instalado (gamemoderun).",
     "log": "Registro",
-    "noLog": "Sin actividad todavía."
+    "noLog": "Sin actividad todavía.",
+    "tabScreenshots": "Capturas",
+    "screenshots": "Capturas de pantalla",
+    "screenshotsEnabled": "Activar capturas con F10",
+    "screenshotsHint": "F10 captura la pantalla mientras se ejecuta un juego lanzado por Auera. El atajo solo existe durante esa sesión.",
+    "screenshotHotkey": "Pulsa F10 durante el juego",
+    "screenshotLoading": "Cargando…",
+    "screenshotRefresh": "Actualizar",
+    "screenshotOpenFolder": "Abrir carpeta",
+    "screenshotGallery": "Galería",
+    "screenshotDelete": "Eliminar captura",
+    "screenshotEmpty": "Todavía no hay capturas. Lanza un juego y pulsa F10.",
+    "screenshotDeleted": "Captura eliminada",
+    "screenshotDeleteTitle": "Eliminar captura",
+    "screenshotDeleteBody": "¿Eliminar la captura de {name}? Esta acción no se puede deshacer.",
+    "removeFolderTitle": "Quitar carpeta",
+    "removeFolderBody": "¿Dejar de vigilar «{path}»? Los juegos que ya están en la biblioteca no se eliminan.",
+    "resetPrefixTitle": "Restablecer carpeta de prefijos",
+    "resetPrefixBody": "Se volverá a usar la carpeta de prefijos predeterminada de Auera. Los prefijos existentes no se borran.",
+    "discardManualTitle": "Descartar juego manual",
+    "discardManualBody": "Hay datos sin guardar en el formulario. ¿Quieres cerrarlo y descartarlos?",
+    "discardManualConfirm": "Descartar"
   },
   "folders": {
     "all": "Todos",

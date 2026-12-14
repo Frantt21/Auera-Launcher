@@ -1977,6 +1977,7 @@
           {busy}
           {protons}
           {dataDir}
+          {mediaBase}
           {gamepadInfo}
           linux={os === "linux"}
           onScan={scan}

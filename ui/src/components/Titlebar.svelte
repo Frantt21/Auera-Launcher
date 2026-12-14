@@ -242,19 +242,8 @@
       </div>
     </div>
   {:else}
-    <div class="title-actions">
     {#if !back && !settings}
-      <div class="title-search" class:open data-tauri-drag-region="false">
-        <input
-          bind:this={inputEl}
-          value={query}
-          placeholder={$t("titlebar.searchPlaceholder")}
-          oninput={(e) => onQuery(e.currentTarget.value)}
-          onkeydown={(e) => { if (e.key === "Escape") toggleSearch(); }}
-        />
-        <button class="title-search-btn" onclick={toggleSearch} aria-label={open ? $t("titlebar.closeSearch") : $t("titlebar.search")}>
-          <Icon name="search" size={14} />
-        </button>
+      <div class="title-filters" data-tauri-drag-region="false">
         <Dropdown value={prefs.sort} options={sorts} onChange={(sort) => update({ sort })} {extras} />
         <Dropdown
           prefix={$t("titlebar.source")}
@@ -269,6 +258,21 @@
           options={platforms}
           onChange={(platform) => update({ platform: platform || null })}
         />
+      </div>
+    {/if}
+    <div class="title-actions">
+    {#if !back && !settings}
+      <div class="title-search" class:open data-tauri-drag-region="false">
+        <input
+          bind:this={inputEl}
+          value={query}
+          placeholder={$t("titlebar.searchPlaceholder")}
+          oninput={(e) => onQuery(e.currentTarget.value)}
+          onkeydown={(e) => { if (e.key === "Escape") toggleSearch(); }}
+        />
+        <button class="title-search-btn" onclick={toggleSearch} aria-label={open ? $t("titlebar.closeSearch") : $t("titlebar.search")}>
+          <Icon name="search" size={14} />
+        </button>
       </div>
     {/if}
 
