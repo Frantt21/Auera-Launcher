@@ -1,9 +1,12 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { mediaUrl, warmMedia } from "../lib/tauri";
   import steamPanel from "../assets/launchers/steam.png";
   import epicPanel from "../assets/launchers/epic-games.png";
   import heroicPanel from "../assets/launchers/heroic-games.png";
@@ -26,10 +29,12 @@
   export let protons = [];
   export let linux = false;
   export let dataDir = "";
+  export let mediaBase = "";
 
   $: TABS = [
     { key: "general", label: $t("settings.tabGeneral"), icon: "settings" },
     { key: "library", label: $t("settings.tabLibrary"), icon: "library" },
+    { key: "screenshots", label: $t("settings.tabScreenshots"), icon: "camera" },
     { key: "controls", label: $t("settings.tabControls"), icon: "gamepad" },
     { key: "appearance", label: $t("settings.tabAppearance"), icon: "image" },
     { key: "integrations", label: $t("settings.tabIntegrations"), icon: "zap" },
@@ -50,6 +55,13 @@
   let manualError = "";
   let autostart = false;
   let autostartBusy = false;
+  let folderToRemove = null;
+  let resetPrefixOpen = false;
+  let discardManualOpen = false;
+  let shots = [];
+  let shotsBusy = false;
+  let shotToDelete = null;
+  let shotPreview = null;
 
   onMount(async () => {
     try {
@@ -58,6 +70,16 @@
       autostart = false;
     }
   });
+
+  onMount(() => {
+    let unlisten = null;
+    listen("screenshot-saved", () => {
+      if (tab === "screenshots") loadScreenshots();
+    }).then((stop) => (unlisten = stop));
+    return () => unlisten?.();
+  });
+
+  $: if (tab === "screenshots") loadScreenshots();
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
@@ -295,8 +317,15 @@
     await save();
   }
 
-  async function removeFolder(path) {
+  function removeFolder(path) {
     if (!cfg.scan_desktop) return;
+    folderToRemove = path;
+  }
+
+  async function confirmRemoveFolder() {
+    const path = folderToRemove;
+    folderToRemove = null;
+    if (!path) return;
     patchCfg({ watched_folders: cfg.watched_folders.filter((folder) => folder !== path) });
     await save();
   }
@@ -309,6 +338,11 @@
   }
 
   async function clearPrefixRoot() {
+    resetPrefixOpen = true;
+  }
+
+  async function confirmClearPrefixRoot() {
+    resetPrefixOpen = false;
     patchCfg({ prefix_root: null });
     await save();
   }
@@ -343,12 +377,65 @@
     manualPlatform = "";
     manualBusy = false;
     manualError = "";
+    discardManualOpen = false;
     manualOpen = true;
+  }
+
+  function manualDirty() {
+    return Boolean(
+      manualExe.trim() || manualTitle.trim() || manualDir.trim() || manualPlatform,
+    );
   }
 
   function closeManualModal() {
     if (manualBusy) return;
+    if (manualDirty()) {
+      discardManualOpen = true;
+      return;
+    }
     manualOpen = false;
+  }
+
+  function discardManual() {
+    discardManualOpen = false;
+    manualOpen = false;
+  }
+
+  async function loadScreenshots() {
+    if (shotsBusy) return;
+    shotsBusy = true;
+    try {
+      const next = await invoke("list_screenshots");
+      shots = Array.isArray(next) ? next : [];
+      for (const shot of shots) warmMedia(shot.path, 480).catch(() => {});
+    } catch (error) {
+      onToast(String(error));
+    } finally {
+      shotsBusy = false;
+    }
+  }
+
+  function shotDate(seconds) {
+    if (!seconds) return "";
+    return new Date(seconds * 1000).toLocaleString();
+  }
+
+  function openShot(shot) {
+    shotPreview = shot;
+  }
+
+  async function confirmDeleteShot() {
+    const shot = shotToDelete;
+    shotToDelete = null;
+    if (!shot) return;
+    try {
+      await invoke("delete_screenshot", { path: shot.path });
+      if (shotPreview?.path === shot.path) shotPreview = null;
+      shots = shots.filter((entry) => entry.path !== shot.path);
+      onToast($t("settings.screenshotDeleted"));
+    } catch (error) {
+      onToast(String(error));
+    }
   }
 
   async function pickManualExe() {
@@ -388,7 +475,18 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (manualOpen && e.key === "Escape") {
+    if (e.key !== "Escape") return;
+    if (shotPreview) {
+      e.stopPropagation();
+      shotPreview = null;
+      return;
+    }
+    if (discardManualOpen) {
+      e.stopPropagation();
+      discardManualOpen = false;
+      return;
+    }
+    if (manualOpen) {
       e.stopPropagation();
       closeManualModal();
     }
@@ -538,6 +636,59 @@
             </ul>
           {:else}
             <p class="side-hint">{$t("settings.noWatched")}</p>
+          {/if}
+        </section>
+      {:else if tab === "screenshots"}
+        <section class="side-section">
+          <h4><Icon name="camera" size={16} />{$t("settings.screenshots")}</h4>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={cfg.screenshots_enabled} onchange={save} />
+            {$t("settings.screenshotsEnabled")}
+          </label>
+          <p class="side-hint">{$t("settings.screenshotsHint")}</p>
+          {#if cfg.screenshots_enabled}
+            <p class="shot-hotkey">{$t("settings.screenshotHotkey")}</p>
+          {/if}
+          <div class="side-row" style="margin-top:10px;">
+            <button class="ghost" onclick={loadScreenshots} disabled={shotsBusy}>
+              {shotsBusy ? $t("settings.screenshotLoading") : $t("settings.screenshotRefresh")}
+            </button>
+            <button
+              class="ghost"
+              onclick={() => invoke("open_path", { path: `${dataDir}/screenshots` }).catch((error) => onToast(String(error)))}
+            >
+              {$t("settings.screenshotOpenFolder")}
+            </button>
+          </div>
+        </section>
+
+        <section class="side-section">
+          <h4><Icon name="image" size={16} />{$t("settings.screenshotGallery")}</h4>
+          {#if shots.length}
+            <div class="shots-grid">
+              {#each shots as shot (shot.path)}
+                <div class="shot-card">
+                  <button class="shot-thumb" type="button" onclick={() => openShot(shot)} title={shot.title}>
+                    <img src={mediaUrl(mediaBase, shot.path, 480)} alt={shot.title} loading="lazy" />
+                  </button>
+                  <div class="shot-meta">
+                    <strong>{shot.title}</strong>
+                    <span>{shotDate(shot.createdAt)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="icon-btn danger-icon shot-delete"
+                    title={$t("settings.screenshotDelete")}
+                    aria-label={$t("settings.screenshotDelete")}
+                    onclick={() => (shotToDelete = shot)}
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="side-hint">{$t("settings.screenshotEmpty")}</p>
           {/if}
         </section>
       {:else if tab === "controls"}
@@ -754,6 +905,51 @@
   </div>
 </div>
 
+<ConfirmDialog
+  open={Boolean(folderToRemove)}
+  title={$t("settings.removeFolderTitle")}
+  message={$t("settings.removeFolderBody", { values: { path: folderToRemove ?? "" } })}
+  confirmLabel={$t("common.delete")}
+  onConfirm={confirmRemoveFolder}
+  onCancel={() => (folderToRemove = null)}
+/>
+
+<ConfirmDialog
+  open={resetPrefixOpen}
+  title={$t("settings.resetPrefixTitle")}
+  message={$t("settings.resetPrefixBody")}
+  confirmLabel={$t("common.reset")}
+  onConfirm={confirmClearPrefixRoot}
+  onCancel={() => (resetPrefixOpen = false)}
+/>
+
+<ConfirmDialog
+  open={Boolean(shotToDelete)}
+  title={$t("settings.screenshotDeleteTitle")}
+  message={$t("settings.screenshotDeleteBody", { values: { name: shotToDelete?.title ?? "" } })}
+  confirmLabel={$t("common.delete")}
+  onConfirm={confirmDeleteShot}
+  onCancel={() => (shotToDelete = null)}
+/>
+
+{#if shotPreview}
+  <div class="modal-backdrop" onclick={() => (shotPreview = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+    <div class="modal glass shot-preview-modal" onclick={(e) => e.stopPropagation()}>
+      <div class="shot-preview-head">
+        <strong>{shotPreview.title}</strong>
+        <span>{shotDate(shotPreview.createdAt)}</span>
+      </div>
+      <img src={mediaUrl(mediaBase, shotPreview.path)} alt={shotPreview.title} />
+      <div class="side-footer">
+        <button class="ghost" onclick={() => (shotPreview = null)}>{$t("common.close")}</button>
+        <button class="danger2" onclick={() => { shotToDelete = shotPreview; shotPreview = null; }}>
+          {$t("common.delete")}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if manualOpen}
   <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
     <div class="modal glass manual-modal" onclick={(e) => e.stopPropagation()}>
@@ -823,3 +1019,12 @@
     </div>
   </div>
 {/if}
+
+<ConfirmDialog
+  open={discardManualOpen}
+  title={$t("settings.discardManualTitle")}
+  message={$t("settings.discardManualBody")}
+  confirmLabel={$t("settings.discardManualConfirm")}
+  onConfirm={discardManual}
+  onCancel={() => (discardManualOpen = false)}
+/>

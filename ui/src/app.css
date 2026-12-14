@@ -128,8 +128,7 @@ button.danger2:hover:not(:disabled) {
 }
 
 button.ghost.mc-remove:hover:not(:disabled),
-button.ghost.mc-remove:focus-visible,
-button.ghost.mc-remove.confirming {
+button.ghost.mc-remove:focus-visible {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 18%, transparent);
 }
@@ -160,6 +159,21 @@ button:disabled {
 
 .dropdown-toggle:hover {
     background: rgba(255, 255, 255, 0.09);
+}
+
+.dropdown-toggle > svg {
+    transform-origin: center;
+    transition: transform 0.18s ease;
+}
+
+.dropdown.open .dropdown-toggle > svg {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dropdown-toggle > svg {
+        transition: none;
+    }
 }
 
 .dropdown-prefix {
@@ -499,6 +513,17 @@ button:disabled {
     gap: 8px;
 }
 
+/* Filtros de biblioteca: pegados al rail con la separación habitual. */
+.title-filters {
+    position: absolute;
+    top: 6px;
+    left: 78px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .window-cluster {
     width: 80px;
     height: 28px;
@@ -519,15 +544,15 @@ button:disabled {
     width: 28px;
     height: 28px;
     flex: 0 0 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: grid;
+    place-items: center;
     padding: 0;
     border: none;
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.47);
     backdrop-filter: blur(18px);
     color: var(--muted);
+    line-height: 0;
     cursor: pointer;
     transition:
         background 0.12s ease,
@@ -544,6 +569,15 @@ button:disabled {
 .title-settings.active,
 .title-console.active {
     color: var(--accent);
+}
+
+.title-settings > svg,
+.title-console > svg,
+.title-back > svg,
+.title-search-btn > svg,
+.detail-play-arrow > svg {
+    display: block;
+    flex: 0 0 auto;
 }
 
 .title-gamepad {
@@ -621,15 +655,15 @@ button:disabled {
 .title-search-btn {
     width: 28px;
     height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: grid;
+    place-items: center;
     padding: 0;
     border: none;
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.47);
     backdrop-filter: blur(18px);
     color: var(--muted);
+    line-height: 0;
     cursor: pointer;
     transition:
         background 0.12s ease,
@@ -642,8 +676,9 @@ button:disabled {
     color: var(--text);
 }
 
-/* El filtro comparte altura y acabado con el icono de búsqueda. */
-.title-search .dropdown-toggle {
+/* Los filtros comparten altura y acabado con el icono de búsqueda. */
+.title-search .dropdown-toggle,
+.title-filters .dropdown-toggle {
     height: 28px;
     gap: 6px;
     padding: 0 10px;
@@ -654,7 +689,8 @@ button:disabled {
     font-size: 12.5px;
 }
 
-.title-search .dropdown-toggle:hover {
+.title-search .dropdown-toggle:hover,
+.title-filters .dropdown-toggle:hover {
     border-color: rgba(255, 255, 255, 0.18);
 }
 
@@ -681,14 +717,14 @@ button:disabled {
     top: 6px;
     width: 28px;
     height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: grid;
+    place-items: center;
     padding: 0;
     border: none;
     border-radius: 10px;
     background: var(--glass);
     color: var(--muted);
+    line-height: 0;
     cursor: pointer;
     transition:
         background 0.12s ease,
@@ -742,6 +778,15 @@ button:disabled {
 
 .rail button.active {
     background: rgba(255, 255, 255, 0.12);
+}
+
+.rail-home img {
+    display: block;
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+    border-radius: 8px;
+    pointer-events: none;
 }
 
 .rail-favorites {
@@ -957,13 +1002,14 @@ button:disabled {
 .detail-play-arrow {
     width: 42px;
     height: 46px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: grid;
+    place-items: center;
+    padding: 0;
     border: none;
     border-radius: 0 23px 23px 0;
     background: var(--glow);
     color: var(--glow-ink);
+    line-height: 0;
     cursor: pointer;
     transition: background 0.2s ease;
 }
@@ -1577,11 +1623,152 @@ button:disabled {
     padding: 20px;
 }
 
+
 .settings-card {
     display: flex;
     flex-direction: column;
     gap: 24px;
     min-height: 100%;
+}
+
+.shot-hotkey {
+    display: inline-flex;
+    align-items: center;
+    margin: 8px 0 0;
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.shots-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.shot-card {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.shot-thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    padding: 0;
+    border: none;
+    background: #050508;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.shot-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.18s ease;
+}
+
+.shot-thumb:hover img {
+    transform: scale(1.035);
+}
+
+.shot-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px 9px;
+}
+
+.shot-meta strong {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.shot-meta span {
+    color: var(--muted);
+    font-size: 10.5px;
+}
+
+.shot-card .shot-delete {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    background: rgba(0, 0, 0, 0.64);
+}
+
+.modal.shot-preview-modal {
+    width: min(960px, 94vw);
+}
+
+.shot-preview-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.shot-preview-head span {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.shot-preview-modal > img {
+    display: block;
+    width: 100%;
+    max-height: 64vh;
+    border-radius: 10px;
+    background: #050508;
+    object-fit: contain;
+}
+
+.modal.confirm-modal {
+    width: min(440px, 92vw);
+}
+
+.confirm-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.confirm-head h3 {
+    margin: 0;
+    font-size: 17px;
+}
+
+.confirm-icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--text);
+}
+
+.confirm-icon.danger {
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+    color: var(--danger);
+}
+
+.confirm-message {
+    margin: 14px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
 }
 
 /* Carpetas del usuario en la biblioteca. */

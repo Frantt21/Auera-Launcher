@@ -5,6 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { t } from "../lib/i18n";
 
   export let mode = "general";
@@ -26,7 +27,7 @@
   let versionsLoaded = false;
   let installBusy = false;
   let progress = null;
-  let removeId = null;
+  let removeTarget = null;
   let loaderRequest = 0;
   let versionsRequest = 0;
 
@@ -255,14 +256,16 @@
     }
   }
 
-  async function removeVersion(id) {
-    if (removeId !== id) {
-      removeId = id;
-      return;
-    }
-    removeId = null;
+  function removeVersion(version) {
+    removeTarget = version;
+  }
+
+  async function confirmRemoveVersion() {
+    const version = removeTarget;
+    removeTarget = null;
+    if (!version) return;
     try {
-      const next = await invoke("minecraft_remove_version", { version: id });
+      const next = await invoke("minecraft_remove_version", { version: version.id });
       applyStatus(next);
       activeLog = null;
       activeLogText = "";
@@ -456,12 +459,11 @@
               {/if}
               <button
                 class="ghost mc-mini mc-icon mc-remove"
-                class:confirming={removeId === version.id}
-                aria-label={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
-                title={removeId === version.id ? $t("minecraft.confirmRemove") : $t("minecraft.remove")}
-                onclick={() => removeVersion(version.id)}
+                aria-label={$t("minecraft.remove")}
+                title={$t("minecraft.remove")}
+                onclick={() => removeVersion(version)}
               >
-                <Icon name={removeId === version.id ? "check" : "trash"} size={13} />
+                <Icon name="trash" size={13} />
               </button>
             </div>
           </div>
@@ -581,6 +583,15 @@
   {/if}
 </div>
 
+<ConfirmDialog
+  open={Boolean(removeTarget)}
+  title={$t("minecraft.removeTitle")}
+  message={$t("minecraft.removeBody", { values: { name: removeTarget?.id ?? "" } })}
+  confirmLabel={$t("common.delete")}
+  onConfirm={confirmRemoveVersion}
+  onCancel={() => (removeTarget = null)}
+/>
+
 <style>
   .mc-panel {
     display: flex;
@@ -618,8 +629,7 @@
   }
 
   .mc-remove:hover,
-  .mc-remove:focus-visible,
-  .mc-remove.confirming {
+  .mc-remove:focus-visible {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 18%, transparent);
   }

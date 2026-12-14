@@ -147,6 +147,16 @@ pub fn game_screenshots(app: AppHandle, id: String) {
 }
 
 #[tauri::command]
+pub fn list_screenshots(state: State<Service>) -> Vec<crate::screenshots::ScreenshotEntry> {
+    crate::screenshots::list(&state.games())
+}
+
+#[tauri::command]
+pub fn delete_screenshot(path: String) -> Result<(), String> {
+    crate::screenshots::delete(&path)
+}
+
+#[tauri::command]
 pub fn art_games(app: AppHandle, id: String, query: String) {
     service::art_games(app, id, query);
 }
@@ -462,6 +472,7 @@ pub fn set_config(state: State<Service>, cfg: Config) {
     if minecraft_changed {
         state.emit_library();
     }
+    state.sync_screenshot_shortcut();
 }
 
 #[tauri::command]

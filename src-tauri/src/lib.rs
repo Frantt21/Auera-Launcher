@@ -16,6 +16,7 @@ pub mod model;
 pub mod prefix;
 pub mod prefs;
 pub mod scan;
+pub mod screenshots;
 pub mod shortcut;
 pub mod steam_config;
 pub mod vdf;
@@ -41,6 +42,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -126,6 +128,8 @@ pub fn run() {
             commands::fetch_art,
             commands::fetch_tiers,
             commands::game_screenshots,
+            commands::list_screenshots,
+            commands::delete_screenshot,
             commands::art_games,
             commands::art_assets,
             commands::art_backgrounds,
