@@ -21,6 +21,7 @@
   let versionsError = "";
   let loaderBusy = false;
   let loaderError = "";
+  let versionFilter = "all";
   let showAllVersions = false;
   let versionsLoaded = false;
   let installBusy = false;
@@ -61,7 +62,8 @@
     { value: "forge", label: $t("minecraft.forge") },
     { value: "neoforge", label: $t("minecraft.neoforge") },
   ];
-  $: mcVersionOptions = mcVersions.map((entry) => ({
+  $: filteredMcVersions = filterVersions(mcVersions, versionFilter);
+  $: mcVersionOptions = filteredMcVersions.map((entry) => ({
     value: entry.id,
     label: entry.label || entry.id,
   }));
@@ -69,6 +71,11 @@
     value: entry.id,
     label: entry.label || entry.id,
   }));
+  $: versionFilterOptions = [
+    { value: "snapshot", label: $t("minecraft.filterSnapshots") },
+    { value: "release", label: $t("minecraft.filterRelease") },
+    { value: "all", label: $t("minecraft.filterAll") },
+  ];
   $: percent = progress?.total
     ? Math.min(100, Math.round((progress.current / progress.total) * 100))
     : null;
@@ -116,11 +123,29 @@
     return kindOptions.find((option) => option.value === value)?.label ?? value;
   }
 
-  function preferredGameVersion() {
+  function versionKind(entry) {
+    const match = /\(([^)]+)\)\s*$/.exec(entry.label ?? "");
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  function filterVersions(entries, filter) {
+    if (filter === "all") return entries;
+    return entries.filter((entry) => versionKind(entry) === filter);
+  }
+
+  function preferredGameVersion(entries) {
     const active = installed.find((version) => version.id === current);
     const preferred = active?.parent ?? active?.id ?? "";
-    if (mcVersions.some((entry) => entry.id === preferred)) return preferred;
-    return (mcVersions.find((entry) => entry.label?.includes("release")) ?? mcVersions[0])?.id ?? "";
+    if (entries.some((entry) => entry.id === preferred)) return preferred;
+    return (entries.find((entry) => versionKind(entry) === "release") ?? entries[0])?.id ?? "";
+  }
+
+  function changeVersionFilter(value) {
+    versionFilter = value;
+    const entries = filterVersions(mcVersions, value);
+    if (!entries.some((entry) => entry.id === gameVersion)) {
+      gameVersion = preferredGameVersion(entries);
+    }
   }
 
   async function loadMinecraftVersions() {
@@ -133,16 +158,18 @@
     if (cached?.length) {
       mcVersions = cached;
       versionsBusy = false;
-      if (!mcVersions.some((entry) => entry.id === gameVersion)) {
-        gameVersion = preferredGameVersion();
+      const visible = filterVersions(cached, versionFilter);
+      if (!visible.some((entry) => entry.id === gameVersion)) {
+        gameVersion = preferredGameVersion(visible);
       }
     }
     try {
       const entries = await invoke("minecraft_catalog", { kind: "vanilla", gameVersion: null });
       if (request !== versionsRequest) return;
       mcVersions = entries ?? [];
-      if (!mcVersions.some((entry) => entry.id === gameVersion)) {
-        gameVersion = preferredGameVersion();
+      const visible = filterVersions(mcVersions, versionFilter);
+      if (!visible.some((entry) => entry.id === gameVersion)) {
+        gameVersion = preferredGameVersion(visible);
       }
       if (kind !== "vanilla" && gameVersion) await loadLoaderVersions();
     } catch (e) {
@@ -467,13 +494,21 @@
       {:else}
         <label class="mc-label">
           <span>{$t("minecraft.gameVersion")}</span>
-          <Dropdown
-            value={gameVersion}
-            options={mcVersionOptions}
-            onChange={changeGameVersion}
-            searchable
-            searchPlaceholder={$t("minecraft.searchVersions")}
-          />
+          {#if mcVersions.length}
+            <Dropdown
+              value={gameVersion}
+              options={mcVersionOptions}
+              onChange={changeGameVersion}
+              searchable
+              searchPlaceholder={$t("minecraft.searchVersions")}
+              filters={versionFilterOptions}
+              activeFilter={versionFilter}
+              onFilterChange={changeVersionFilter}
+              emptyLabel={$t("minecraft.noVersionsFiltered")}
+            />
+          {:else}
+            <p class="side-hint">{$t("minecraft.noVersionsFiltered")}</p>
+          {/if}
         </label>
         {#if kind !== "vanilla"}
           <label class="mc-label">
