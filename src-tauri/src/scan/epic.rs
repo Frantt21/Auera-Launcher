@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{detect_platform, find_executable, home_dir, normalize};
+use super::{detect_platform, find_executable, home_dir, normalize, parse_timestamp};
 use crate::model::{Game, Platform, Source};
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +43,102 @@ struct Installation {
     launch_executable: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaytimeCache {
+    #[serde(default)]
+    items: Vec<PlaytimeEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaytimeEntry {
+    #[serde(default)]
+    artifact_id: String,
+    #[serde(default)]
+    total_time: u64,
+}
+
+#[derive(Debug, Default)]
+struct EpicStats {
+    playtime_seconds: HashMap<String, u64>,
+    last_played: HashMap<String, i64>,
+}
+
+impl EpicStats {
+    fn playtime_minutes(&self, keys: &[&str]) -> u64 {
+        keys.iter()
+            .filter_map(|key| self.playtime_seconds.get(&key.to_ascii_lowercase()))
+            .copied()
+            .max()
+            .unwrap_or(0)
+            / 60
+    }
+
+    fn last_played_at(&self, keys: &[&str]) -> Option<i64> {
+        keys.iter()
+            .filter_map(|key| self.last_played.get(&key.to_ascii_lowercase()))
+            .copied()
+            .max()
+    }
+
+    fn add_playtime_cache(&mut self, raw: &str) {
+        let Ok(cache) = serde_json::from_str::<PlaytimeCache>(raw) else {
+            return;
+        };
+        for item in cache.items {
+            bump(
+                &mut self.playtime_seconds,
+                &item.artifact_id,
+                item.total_time,
+            );
+        }
+    }
+
+    fn add_last_played(&mut self, raw: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        let Some(accounts) = value.as_object() else {
+            return;
+        };
+        for plays in accounts.values().filter_map(Value::as_object) {
+            for (relationship, timestamp) in plays {
+                let Some(timestamp) = timestamp.as_str().and_then(parse_timestamp) else {
+                    continue;
+                };
+                let mut parts = relationship.split(':');
+                let _namespace = parts.next();
+                let item_id = parts.next();
+                let app_name = parts.next();
+                if let Some(item_id) = item_id {
+                    bump(&mut self.last_played, item_id, timestamp);
+                }
+                if let Some(app_name) = app_name {
+                    bump(&mut self.last_played, app_name, timestamp);
+                }
+            }
+        }
+    }
+}
+
+fn bump<T: Ord + Copy>(map: &mut HashMap<String, T>, key: &str, value: T) {
+    let key = key.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    match map.get_mut(&key) {
+        Some(current) => {
+            if value > *current {
+                *current = value;
+            }
+        }
+        None => {
+            map.insert(key, value);
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EglInstallation {
     pub installation_id: String,
@@ -55,13 +151,14 @@ pub struct EglInstallation {
 
 pub fn scan(out: &mut Vec<Game>) {
     let titles = catalog_titles();
+    let stats = epic_stats();
     let mut seen = std::collections::HashSet::new();
 
     for entry in egl_installations() {
         if !seen.insert(entry.dir.clone()) {
             continue;
         }
-        if let Some(game) = read_egl(&entry, &titles) {
+        if let Some(game) = read_egl(&entry, &titles, &stats) {
             out.push(game);
         }
     }
@@ -74,13 +171,31 @@ pub fn scan(out: &mut Vec<Game>) {
             if entry.path().extension().and_then(|e| e.to_str()) != Some("item") {
                 continue;
             }
-            if let Some(game) = read_manifest(&entry.path()) {
+            if let Some(game) = read_manifest(&entry.path(), &stats) {
                 if seen.insert(game.install_dir.clone()) {
                     out.push(game);
                 }
             }
         }
     }
+}
+
+fn epic_stats() -> EpicStats {
+    let mut stats = EpicStats::default();
+    for base in egl_bases() {
+        if let Ok(accounts) = std::fs::read_dir(base.join("cache/prod/account")) {
+            for account in accounts.flatten() {
+                let path = account.path().join("playtime-cache.json");
+                if let Ok(raw) = std::fs::read_to_string(path) {
+                    stats.add_playtime_cache(&raw);
+                }
+            }
+        }
+        if let Ok(raw) = std::fs::read_to_string(base.join("last-played.json")) {
+            stats.add_last_played(&raw);
+        }
+    }
+    stats
 }
 
 pub fn egl_bases() -> Vec<PathBuf> {
@@ -308,7 +423,11 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-fn read_egl(entry: &EglInstallation, titles: &HashMap<String, String>) -> Option<Game> {
+fn read_egl(
+    entry: &EglInstallation,
+    titles: &HashMap<String, String>,
+    stats: &EpicStats,
+) -> Option<Game> {
     let executable = entry
         .launch_executable
         .as_ref()
@@ -336,6 +455,9 @@ fn read_egl(entry: &EglInstallation, titles: &HashMap<String, String>) -> Option
     };
     game.executable = executable;
     game.size_bytes = manifest_size(&entry.installation_id);
+    let keys = [entry.artifact_id.as_str(), entry.item_id.as_str()];
+    game.playtime_min = stats.playtime_minutes(&keys);
+    game.last_played = stats.last_played_at(&keys);
     Some(game)
 }
 
@@ -348,7 +470,7 @@ fn manifest_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn read_manifest(path: &Path) -> Option<Game> {
+fn read_manifest(path: &Path, stats: &EpicStats) -> Option<Game> {
     let raw = std::fs::read_to_string(path).ok()?;
     let manifest: Manifest = serde_json::from_str(&raw).ok()?;
     let install_dir = PathBuf::from(&manifest.install_location);
@@ -376,6 +498,9 @@ fn read_manifest(path: &Path) -> Option<Game> {
     game.platform = detect_platform(executable.as_ref());
     game.executable = executable;
     game.size_bytes = (manifest.install_size > 0).then_some(manifest.install_size);
+    let keys = [manifest.app_name.as_str(), manifest.display_name.as_str()];
+    game.playtime_min = stats.playtime_minutes(&keys);
+    game.last_played = stats.last_played_at(&keys);
     Some(game)
 }
 
@@ -438,4 +563,36 @@ fn clean_title(value: &str) -> String {
         .trim_end_matches(['®', '™', '©'])
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lee_horas_y_ultima_partida_del_cache_de_epic() {
+        let mut stats = EpicStats::default();
+        stats.add_playtime_cache(r#"{"items":[{"artifactId":"Sugar","totalTime":996425}]}"#);
+        stats.add_last_played(
+            r#"{"account":{"ns:530145df28a24424923f5828cc9031a1:Sugar":"2026-12-14T01:01:41.412284417+00:00"}}"#,
+        );
+
+        assert_eq!(stats.playtime_minutes(&["Sugar"]), 16607);
+        assert_eq!(
+            stats.last_played_at(&["530145df28a24424923f5828cc9031a1"]),
+            Some(1_797_210_101)
+        );
+    }
+
+    #[test]
+    fn convierte_fechas_con_z_y_offset() {
+        assert_eq!(
+            parse_timestamp("2026-12-14T01:01:41.000Z"),
+            Some(1_797_210_101)
+        );
+        assert_eq!(
+            parse_timestamp("2026-12-14T03:01:41+02:00"),
+            Some(1_797_210_101)
+        );
+    }
 }

@@ -89,7 +89,31 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         log: state.log.lock().unwrap().clone(),
         accents: state.accent_map(),
         os: std::env::consts::OS.to_string(),
-        minecraft: minecraft::status(),
+        minecraft: state.minecraft_status(),
+    }
+}
+
+#[tauri::command]
+pub fn game_achievements(
+    state: State<Service>,
+    id: String,
+) -> Result<Option<crate::achievements::Achievements>, String> {
+    let game = state
+        .library
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| "Juego no encontrado".to_string())?;
+    let lang = state.cfg.lock().unwrap().lang;
+    let cached = crate::achievements::app_id_for(&game)
+        .and_then(|app_id| state.db.load_achievements(app_id).ok().flatten());
+    match crate::achievements::for_game(&game, lang) {
+        Some(achievements) => {
+            let _ = state.db.save_achievements(&achievements);
+            Ok(Some(achievements))
+        }
+        None => Ok(cached),
     }
 }
 
@@ -259,8 +283,8 @@ pub async fn refresh_backdrop(app: AppHandle, id: String) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn minecraft_status() -> MinecraftStatus {
-    minecraft::status()
+pub fn minecraft_status(state: State<Service>) -> MinecraftStatus {
+    state.minecraft_status()
 }
 
 #[tauri::command]
@@ -274,7 +298,7 @@ pub fn minecraft_set_settings(
         minecraft::game_entry(&mut library);
     }
     state.emit_library();
-    Ok(minecraft::status())
+    Ok(state.minecraft_status())
 }
 
 #[tauri::command]
@@ -285,7 +309,7 @@ pub fn minecraft_set_version(
     let mut settings = MinecraftSettings::load();
     settings.version = version.filter(|id| !id.trim().is_empty());
     settings.save();
-    let status = minecraft::status();
+    let status = state.minecraft_status();
     if let Some(selected) = status.selected.clone() {
         let mut settings = MinecraftSettings::load();
         if settings.version.is_none() {
@@ -304,19 +328,48 @@ pub fn minecraft_refresh(state: State<Service>) -> MinecraftStatus {
         minecraft::game_entry(&mut library);
     }
     state.emit_library();
-    minecraft::status()
+    state.minecraft_status()
+}
+
+#[tauri::command]
+pub fn minecraft_catalog_cached(
+    state: State<Service>,
+    kind: String,
+    game_version: Option<String>,
+) -> Option<Vec<CatalogEntry>> {
+    state
+        .db
+        .load_minecraft_catalog(&kind, game_version.as_deref().unwrap_or_default())
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
 pub async fn minecraft_catalog(
+    state: State<'_, Service>,
     kind: String,
     game_version: Option<String>,
 ) -> Result<Vec<CatalogEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        minecraft::catalog(&kind, game_version.as_deref().unwrap_or_default())
+    let game_version = game_version.unwrap_or_default();
+    let kind_key = kind.clone();
+    let version_key = game_version.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        minecraft::catalog(&kind, &game_version)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    match result {
+        Ok(entries) => {
+            let _ = state
+                .db
+                .save_minecraft_catalog(&kind_key, &version_key, &entries);
+            Ok(entries)
+        }
+        Err(error) => match state.db.load_minecraft_catalog(&kind_key, &version_key) {
+            Ok(Some(cached)) => Ok(cached),
+            _ => Err(error),
+        },
+    }
 }
 
 #[tauri::command]
@@ -337,7 +390,7 @@ pub async fn minecraft_install(
         minecraft::game_entry(&mut library);
     }
     service.emit_library();
-    let status = minecraft::status();
+    let status = service.minecraft_status();
     if status.settings.version.is_none() {
         if let Some(selected) = status.selected.clone() {
             let mut settings = MinecraftSettings::load();
@@ -345,7 +398,7 @@ pub async fn minecraft_install(
             settings.save();
         }
     }
-    Ok(minecraft::status())
+    Ok(service.minecraft_status())
 }
 
 #[tauri::command]
@@ -354,7 +407,7 @@ pub async fn minecraft_repair(app: AppHandle) -> Result<MinecraftStatus, String>
     tauri::async_runtime::spawn_blocking(move || minecraft::repair(&app2))
         .await
         .map_err(|error| error.to_string())??;
-    Ok(minecraft::status())
+    Ok(app.state::<Service>().minecraft_status())
 }
 
 #[tauri::command]
@@ -374,7 +427,7 @@ pub fn minecraft_remove_version(
         minecraft::game_entry(&mut library);
     }
     state.emit_library();
-    Ok(minecraft::status())
+    Ok(state.minecraft_status())
 }
 
 #[tauri::command]

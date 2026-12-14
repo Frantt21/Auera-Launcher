@@ -200,6 +200,48 @@ pub fn normalize(value: &str) -> String {
         .collect()
 }
 
+/// Fecha RFC3339 (`2026-11-23T05:43:51.712Z` o con offset) a segundos UNIX.
+pub fn parse_timestamp(raw: &str) -> Option<i64> {
+    let (date, rest) = raw.split_once('T')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+
+    let (clock, offset) = if let Some(clock) = rest.strip_suffix('Z') {
+        (clock, 0)
+    } else if let Some(index) = rest.rfind('+') {
+        (&rest[..index], parse_offset(&rest[index + 1..])?)
+    } else if let Some(index) = rest.rfind('-') {
+        (&rest[..index], -parse_offset(&rest[index + 1..])?)
+    } else {
+        (rest, 0)
+    };
+
+    let mut clock = clock.split(':');
+    let hour: i64 = clock.next()?.parse().ok()?;
+    let minute: i64 = clock.next()?.parse().ok()?;
+    let second: f64 = clock.next()?.parse().ok()?;
+
+    // Días desde 1970 con el algoritmo civil de Howard Hinnant.
+    let adjusted_year = year - i64::from(month <= 2);
+    let era = adjusted_year.div_euclid(400);
+    let year_of_era = adjusted_year - era * 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second as i64 - offset)
+}
+
+fn parse_offset(raw: &str) -> Option<i64> {
+    let (hours, minutes) = raw.split_once(':')?;
+    let hours: i64 = hours.parse().ok()?;
+    let minutes: i64 = minutes.parse().ok()?;
+    Some(hours * 3_600 + minutes * 60)
+}
+
 pub fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(path) else {
         return 0;

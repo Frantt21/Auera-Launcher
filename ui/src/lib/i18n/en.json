@@ -153,6 +153,28 @@
     "tabCompat": "Compatibility",
     "tabFiles": "Files",
     "tabArt": "Customization",
+    "achievements": {
+      "title": "Trophies",
+      "open": "View trophies",
+      "dialogTitle": "Trophies for «{name}»",
+      "loading": "Reading achievements…",
+      "error": "Could not read achievements.",
+      "retry": "Retry",
+      "empty": "This game has no Steam achievements available.",
+      "progress": "{unlocked} of {total} unlocked",
+      "progressLabel": "Achievement progress",
+      "hidden": "Hidden achievement",
+      "hiddenHint": "Keep playing to discover it.",
+      "unlocked": "Unlocked",
+      "locked": "Locked",
+      "unlockedAt": "Unlocked on {date}",
+      "noneFiltered": "No achievements match this filter.",
+      "filter": {
+        "all": "All",
+        "unlocked": "Unlocked",
+        "locked": "Locked"
+      }
+    },
     "winePrefix": "Wine prefix",
     "compatLayer": "Compatibility layer",
     "protonHint": "Proton used to launch the game. «Automatic» uses the one set by the prefix.",

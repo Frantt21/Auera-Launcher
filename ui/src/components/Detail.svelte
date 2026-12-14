@@ -5,6 +5,7 @@
   import { mediaUrl, accentInk, glowRgb, warmMedia, warmedMediaUrl, preloadImage, mediaBox, fitBox } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import GameOptions from "./GameOptions.svelte";
+  import AchievementsDialog from "./AchievementsDialog.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -33,6 +34,7 @@
   let mc = minecraft;
   let mcLoading = false;
   let versionMenuOpen = false;
+  let achievementsOpen = false;
   let optionsTab = null;
   $: if (!optionsOpen) optionsTab = null;
 
@@ -170,6 +172,8 @@
   $: isRunning = running?.id === game.id;
   $: otherRunning = running && !isRunning ? running : null;
   $: isMinecraft = game.source === "minecraft";
+  $: isSteam = game.source === "steam";
+  $: if (!isSteam) achievementsOpen = false;
   $: selectedVersion = mc?.selected ?? mc?.settings?.version ?? null;
   $: if (isMinecraft && !mc && !mcLoading) loadMinecraft();
   $: if (!isMinecraft) {
@@ -326,6 +330,16 @@
           </button>
         {/if}
       </div>
+      {#if isSteam}
+        <button
+          class="detail-options detail-trophy"
+          onclick={() => (achievementsOpen = true)}
+          aria-label={$t("detail.achievements.open")}
+          title={$t("detail.achievements.open")}
+        >
+          <Icon name="trophy" size={20} />
+        </button>
+      {/if}
       <button class="detail-options" onclick={() => openOptions()} aria-label={$t("detail.options")}>
         <Icon name="settings" size={20} />
       </button>
@@ -477,3 +491,7 @@
   {onChanged}
   {onAdjustBackground}
 />
+
+{#if achievementsOpen && isSteam}
+  <AchievementsDialog {game} onClose={() => (achievementsOpen = false)} />
+{/if}
