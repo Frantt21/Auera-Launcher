@@ -43,6 +43,7 @@ pub struct RunningGame {
     pub id: String,
     pub title: String,
     pub launching: bool,
+    pub started_at: i64,
     #[serde(skip)]
     pub pid: Option<u32>,
     #[serde(skip)]
@@ -663,6 +664,7 @@ impl Service {
                 id: id.to_string(),
                 title: game.title.clone(),
                 launching: true,
+                started_at: unix_now(),
                 pid: None,
                 external: false,
                 overlay_socket: None,
@@ -1680,6 +1682,7 @@ fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std
         let mut lib = service.library.lock().unwrap();
         if let Some(stored) = lib.get_mut(id) {
             previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.to_path_buf());
+            stored.art_rev = stored.art_rev.wrapping_add(1);
         }
         lib.save();
     }
