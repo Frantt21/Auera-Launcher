@@ -159,6 +159,7 @@
     if (game) warmLogo(game);
   }
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
+  $: runningInfo = running ? { ...running, art: runningGame?.art ?? null } : null;
   $: folderGames = activeFolder
     ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
     : games;
@@ -358,13 +359,13 @@
     bgActive = next;
   }
 
-  function showBackdrop(id) {
-    if (id === bgKey) return bgRequest;
-    bgRequest = loadBackdrop(id);
+  function showBackdrop(id, force = false) {
+    if (!force && id === bgKey) return bgRequest;
+    bgRequest = loadBackdrop(id, force);
     return bgRequest;
   }
 
-  async function loadBackdrop(id) {
+  async function loadBackdrop(id, force = false) {
     clearTimeout(hoverTimer);
     bgKey = id;
     if (!id) {
@@ -373,7 +374,10 @@
     }
     bgAccentId = id;
     navLog("backdrop:load", id);
-    const url = await invoke("backdrop", { id }).catch(() => null);
+    let url = await invoke("backdrop", { id }).catch(() => null);
+    if (force && url) {
+      url = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    }
     navLog("backdrop:url", `${id} ${url ? "ok" : "none"}`);
     if (id !== bgKey) return;
     const game = games.find((g) => g.id === id);
@@ -1568,6 +1572,7 @@
       hero: game.art?.hero ?? null,
       cover: game.art?.cover ?? null,
       rawg: game.rawg_id ?? null,
+      rev: game.art_rev ?? 0,
     });
   }
 
@@ -1582,7 +1587,7 @@
     const { [activeId]: _old, ...rest } = accentMap;
     accentMap = rest;
     bgKey = null;
-    showBackdrop(activeId);
+    showBackdrop(activeId, true);
   }
 
   async function playGame(game) {
@@ -1853,6 +1858,14 @@
     onConsoleTab={selectConsoleTab}
     {systemBattery}
     {gamepadInfo}
+    running={runningInfo}
+    {mediaBase}
+    onOpenRunning={() => {
+      if (!running) return;
+      selectedId = running.id;
+      detailOptions = false;
+      view = "detail";
+    }}
     {folders}
     {activeFolder}
     onOpenFolder={(id) => (activeFolder = id)}
@@ -1883,7 +1896,6 @@
     onNavigate={(v) => { view = v; if (v !== "detail") showBackdrop(null); }}
     favorites={favoriteGames}
     {mediaBase}
-    running={runningGame}
     onReorder={reorderRail}
     onOpen={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
     onHover={hoverRail}

@@ -108,6 +108,8 @@
     "closeSearch": "Close search",
     "settings": "Settings",
     "console": "Console mode",
+    "inGameTitle": "In game: {name}",
+    "launchingTitle": "Starting: {name}",
     "libraryTab": "Library",
     "favoritesTab": "Favorites",
     "settingsTab": "Settings",
@@ -128,8 +130,6 @@
     "favoritesOnly": "Favorites only"
   },
   "rail": {
-    "launchingTitle": "Starting: {name}",
-    "inGameTitle": "In game: {name}",
     "home": "Home"
   },
   "library": {

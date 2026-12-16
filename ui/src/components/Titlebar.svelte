@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
+  import { mediaUrl } from "../lib/tauri";
   import { t } from "../lib/i18n";
 
   export let query = "";
@@ -24,6 +25,9 @@
   export let onOpenFolder = () => {};
   export let onCreateFolder = () => {};
   export let onDeleteFolder = () => {};
+  export let running = null;
+  export let mediaBase = "";
+  export let onOpenRunning = () => {};
 
   $: battery = gamepadInfo?.battery ?? null;
   $: batteryPercent = typeof battery?.percent === "number"
@@ -46,11 +50,37 @@
     : "";
 
   let now = new Date();
+  let sessionNow = Date.now();
   onMount(() => {
-    const timer = setInterval(() => (now = new Date()), 15_000);
+    const timer = setInterval(() => {
+      now = new Date();
+      sessionNow = Date.now();
+    }, 1000);
     return () => clearInterval(timer);
   });
   $: clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+  function pad(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function formatSession(total) {
+    const seconds = Math.max(0, Math.floor(total));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const rest = seconds % 60;
+    return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${pad(minutes)}:${pad(rest)}`;
+  }
+
+  $: sessionSeconds = running?.started_at
+    ? Math.max(0, Math.floor(sessionNow / 1000) - running.started_at)
+    : 0;
+  $: sessionTime = running?.launching ? $t("card.launching") : formatSession(sessionSeconds);
+  $: runningTitle = running
+    ? running.launching
+      ? $t("titlebar.launchingTitle", { values: { name: running.title } })
+      : $t("titlebar.inGameTitle", { values: { name: running.title } })
+    : "";
   $: systemPercent = typeof systemBattery?.percent === "number"
     ? Math.max(0, Math.min(100, Math.round(systemBattery.percent)))
     : null;
@@ -291,6 +321,25 @@
           <span class="title-charging"><Icon name="zap" size={10} /></span>
         {/if}
       </div>
+    {/if}
+
+    {#if running}
+      <button
+        class="title-running"
+        class:launching={running.launching}
+        data-tauri-drag-region="false"
+        onclick={onOpenRunning}
+        title={runningTitle}
+        aria-label={runningTitle}
+      >
+        {#if running.art?.icon}
+          <img src={mediaUrl(mediaBase, running.art.icon, 72)} alt="" draggable="false" />
+        {:else}
+          <i class="running-dot"></i>
+        {/if}
+        <span class="title-running-name">{running.title}</span>
+        <span class="title-running-time">{sessionTime}</span>
+      </button>
     {/if}
 
     <button

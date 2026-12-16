@@ -614,6 +614,64 @@ button:disabled {
     color: var(--accent);
 }
 
+.title-running {
+    height: 28px;
+    max-width: min(280px, 32vw);
+    flex: 0 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 9px 0 6px;
+    border: none;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.47);
+    color: var(--text);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.title-running:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.title-running img {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    border-radius: 4px;
+    object-fit: contain;
+}
+
+.title-running .running-dot {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
+}
+
+.title-running-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.title-running-time {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.title-running.launching .title-running-time {
+    color: var(--ok);
+}
+
 .title-search {
     height: 28px;
     flex: 0 0 auto;
@@ -2266,6 +2324,7 @@ body.reorder-dragging * {
     position: fixed;
     inset: 0;
     background: rgba(0, 0, 0, 0.55);
+    border-radius: var(--radius);
     z-index: 100;
     display: flex;
     align-items: center;
@@ -2876,28 +2935,6 @@ body.reorder-dragging * {
     width: 6px;
     height: 6px;
     box-shadow: none;
-}
-
-.rail-running {
-    border-radius: 12px;
-    border: none;
-    background: rgba(255, 255, 255, 0.09);
-}
-
-.rail-running img {
-    width: 90%;
-    height: 90%;
-    object-fit: contain;
-    display: block;
-}
-
-.rail-running.launching {
-    animation: running-glow 1.2s ease-in-out infinite;
-}
-
-@keyframes running-glow {
-    0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent); }
-    50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 25%, transparent); }
 }
 
 /* Modo consola: sin rail, cabecera de tabs y biblioteca en una fila. */

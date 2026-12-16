@@ -108,6 +108,8 @@
     "closeSearch": "Cerrar búsqueda",
     "settings": "Ajustes",
     "console": "Modo consola",
+    "inGameTitle": "En juego: {name}",
+    "launchingTitle": "Iniciando: {name}",
     "libraryTab": "Biblioteca",
     "favoritesTab": "Favoritos",
     "settingsTab": "Ajustes",
@@ -128,8 +130,6 @@
     "favoritesOnly": "Solo favoritos"
   },
   "rail": {
-    "launchingTitle": "Iniciando: {name}",
-    "inGameTitle": "En juego: {name}",
     "home": "Inicio"
   },
   "library": {

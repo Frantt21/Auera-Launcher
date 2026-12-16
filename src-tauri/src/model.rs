@@ -176,6 +176,8 @@ pub struct Game {
     #[serde(default)]
     pub rawg_id: Option<u32>,
     #[serde(default)]
+    pub art_rev: u64,
+    #[serde(default)]
     pub tier: Tier,
     /// Encuadre del fondo: desplazamiento normalizado (-1..1) y zoom (>= 1).
     #[serde(default)]
@@ -212,6 +214,7 @@ impl Game {
             art: Art::default(),
             sgdb_id: None,
             rawg_id: None,
+            art_rev: 0,
             tier: Tier::Unknown,
             bg_x: 0.0,
             bg_y: 0.0,
