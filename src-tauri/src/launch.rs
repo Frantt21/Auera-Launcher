@@ -15,7 +15,7 @@ pub struct LaunchOptions {
     pub vulkan_overlay: bool,
     pub overlay_layer_dir: Option<PathBuf>,
     pub overlay_socket: Option<PathBuf>,
-    pub overlay_library: Option<PathBuf>,
+    pub overlay_gl_library: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -29,7 +29,7 @@ impl Default for LaunchOptions {
             vulkan_overlay: false,
             overlay_layer_dir: None,
             overlay_socket: None,
-            overlay_library: None,
+            overlay_gl_library: None,
         }
     }
 }
@@ -167,7 +167,7 @@ fn overlay_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
         "AUERA_OVERLAY_LOG".into(),
         dir.join("auera-overlay.log").to_string_lossy().to_string(),
     ));
-    if let Some(library) = &options.overlay_library {
+    if let Some(library) = &options.overlay_gl_library {
         if !library.to_string_lossy().contains(' ') {
             let mut libraries = vec![library.to_string_lossy().to_string()];
             if let Some(existing) = std::env::var_os("LD_PRELOAD") {
@@ -419,7 +419,7 @@ mod tests {
             vulkan_overlay: true,
             overlay_layer_dir: Some(PathBuf::from("/tmp/auera-layer")),
             overlay_socket: Some(PathBuf::from("/tmp/auera.sock")),
-            overlay_library: Some(PathBuf::from("/tmp/auera-layer/libauera_overlay_layer.so")),
+            overlay_gl_library: Some(PathBuf::from("/tmp/auera-layer/libauera_overlay_gl.so")),
             ..Default::default()
         };
         overlay_env(&mut env, &options);
@@ -439,7 +439,7 @@ mod tests {
             .find(|(key, _)| key == "LD_PRELOAD")
             .map(|(_, value)| value.clone())
             .unwrap_or_default();
-        assert!(preload.contains("/tmp/auera-layer/libauera_overlay_layer.so"));
+        assert!(preload.contains("/tmp/auera-layer/libauera_overlay_gl.so"));
     }
 
     #[test]
