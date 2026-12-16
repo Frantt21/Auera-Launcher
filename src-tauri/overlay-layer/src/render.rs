@@ -1,6 +1,6 @@
 use ash::vk;
 
-use crate::Toast;
+use crate::common::Toast;
 
 const VERTEX_SPV: &[u8] = include_bytes!("../shaders/toast.vert.spv");
 const FRAGMENT_SPV: &[u8] = include_bytes!("../shaders/toast.frag.spv");
@@ -35,6 +35,7 @@ pub struct OverlayRenderer {
     image_views: Vec<vk::ImageView>,
     framebuffers: Vec<vk::Framebuffer>,
     command_pool: vk::CommandPool,
+    queue_family: u32,
     fence: vk::Fence,
     extent: vk::Extent2D,
     texture: Option<Texture>,
@@ -327,6 +328,7 @@ impl OverlayRenderer {
             image_views,
             framebuffers,
             command_pool,
+            queue_family,
             fence,
             extent,
             texture: None,
@@ -338,6 +340,10 @@ impl OverlayRenderer {
             },
             memory_properties,
         })
+    }
+
+    pub fn queue_family(&self) -> u32 {
+        self.queue_family
     }
 
     pub unsafe fn draw(
@@ -511,7 +517,7 @@ impl OverlayRenderer {
                 std::mem::size_of::<PushConstants>(),
             ),
         );
-        device.cmd_draw(command, 3, 1, 0, 0);
+        device.cmd_draw(command, 6, 1, 0, 0);
         device.cmd_end_render_pass(command);
         device
             .end_command_buffer(command)

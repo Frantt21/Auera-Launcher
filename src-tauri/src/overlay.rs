@@ -14,7 +14,7 @@ const HEIGHT: f32 = 88.0;
 pub struct LayerConfig {
     pub dir: PathBuf,
     pub socket: PathBuf,
-    pub library: PathBuf,
+    pub gl_library: PathBuf,
 }
 
 pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, String> {
@@ -27,12 +27,19 @@ pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, Str
     #[cfg(target_os = "linux")]
     {
         let library = layer_library(app)?;
+        let gl_library = gl_layer_library(app)?;
         let dir = config::data_dir().join("overlay");
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
         let runtime = dir.join("libauera_overlay_layer.so");
         if std::fs::canonicalize(&library).ok() != std::fs::canonicalize(&runtime).ok() {
             std::fs::copy(&library, &runtime).map_err(|error| {
                 format!("No se pudo preparar {}: {error}", runtime.display())
+            })?;
+        }
+        let gl_runtime = dir.join("libauera_overlay_gl.so");
+        if std::fs::canonicalize(&gl_library).ok() != std::fs::canonicalize(&gl_runtime).ok() {
+            std::fs::copy(&gl_library, &gl_runtime).map_err(|error| {
+                format!("No se pudo preparar {}: {error}", gl_runtime.display())
             })?;
         }
         let manifest = serde_json::json!({
@@ -67,7 +74,7 @@ pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, Str
         Ok(LayerConfig {
             dir,
             socket,
-            library: runtime,
+            gl_library: gl_runtime,
         })
     }
 }
@@ -101,6 +108,37 @@ fn layer_library(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         }
     }
     Err("No se encontró libauera_overlay_layer.so; compila src-tauri/overlay-layer".into())
+}
+
+#[cfg(target_os = "linux")]
+fn gl_layer_library(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+
+    if let Some(path) = std::env::var_os("AUERA_OVERLAY_GL_LAYER").map(PathBuf::from) {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut candidates = Vec::new();
+    if cfg!(debug_assertions) {
+        candidates.push(manifest.join("overlay-gl/target/debug/libauera_overlay_gl.so"));
+        candidates.push(manifest.join("overlay-gl/target/release/libauera_overlay_gl.so"));
+    } else {
+        candidates.push(manifest.join("overlay-gl/target/release/libauera_overlay_gl.so"));
+        candidates.push(manifest.join("overlay-gl/target/debug/libauera_overlay_gl.so"));
+    }
+    if let Ok(resources) = app.path().resource_dir() {
+        candidates.push(resources.join("overlay-layer/libauera_overlay_gl.so"));
+        candidates.push(resources.join("libauera_overlay_gl.so"));
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return std::fs::canonicalize(candidate).map_err(|error| error.to_string());
+        }
+    }
+    Err("No se encontró libauera_overlay_gl.so; compila src-tauri/overlay-gl".into())
 }
 
 pub fn send_toast(

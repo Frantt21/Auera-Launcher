@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use glow::HasContext;
 
-use crate::{current_toast, log, start_socket_server, Toast};
+use crate::common::{current_toast, log, start_socket_server, Toast};
 
 type GlxSwapBuffers = unsafe extern "C" fn(*mut c_void, libc::c_ulong);
 type EglSwapBuffers = unsafe extern "C" fn(*mut c_void, *mut c_void) -> libc::c_uint;
