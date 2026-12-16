@@ -5,6 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
+  import Spinner from "./Spinner.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { t } from "../lib/i18n";
 
@@ -484,10 +485,10 @@
       <h4><Icon name="download" size={16} />{$t("minecraft.install")}</h4>
       <label class="mc-label">
         <span>{$t("minecraft.client")}</span>
-        <Dropdown value={kind} options={kindOptions} onChange={changeKind} />
+        <Dropdown value={kind} options={kindOptions} onChange={changeKind} busy={versionsBusy} />
       </label>
       {#if versionsBusy}
-        <p class="side-hint">{$t("minecraft.loading")}</p>
+        <p class="side-hint mc-loading"><Spinner size={13} />{$t("minecraft.loading")}</p>
       {:else if versionsError}
         <p class="side-hint">{versionsError}</p>
         <div class="side-row">
@@ -516,7 +517,7 @@
           <label class="mc-label">
             <span>{$t("minecraft.loaderVersion")}</span>
             {#if loaderBusy}
-              <p class="side-hint">{$t("minecraft.loading")}</p>
+              <p class="side-hint mc-loading"><Spinner size={13} />{$t("minecraft.loading")}</p>
             {:else if loaderSelectOptions.length}
               <Dropdown
                 value={loaderVersion}
@@ -532,7 +533,13 @@
         {/if}
       {/if}
       <div class="side-row">
-        <button class="ghost mc-install" onclick={install} disabled={!canInstall}>
+        <button
+          class="ghost mc-install btn-loading"
+          onclick={install}
+          disabled={!canInstall}
+          aria-busy={installBusy}
+        >
+          {#if installBusy}<Spinner size={14} />{/if}
           {installBusy ? $t("minecraft.installing") : $t("minecraft.install")}
         </button>
       </div>
@@ -743,6 +750,12 @@
   .mc-panel input:focus {
     outline: none;
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .mc-loading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
 
   .mc-progress {

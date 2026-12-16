@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { locale, t } from "../lib/i18n";
   import Icon from "./Icon.svelte";
+  import Spinner from "./Spinner.svelte";
 
   export let game;
   export let onClose = () => {};
@@ -82,7 +83,7 @@
 
     <div class="ach-body">
       {#if busy}
-        <p class="side-hint">{$t("detail.achievements.loading")}</p>
+        <p class="side-hint ach-loading"><Spinner size={14} />{$t("detail.achievements.loading")}</p>
       {:else if error}
         <p class="side-hint">{$t("detail.achievements.error")}</p>
         <button class="ghost" onclick={load}>{$t("detail.achievements.retry")}</button>
@@ -207,6 +208,12 @@
     min-height: 0;
     padding: 14px 20px 16px;
     overflow: auto;
+  }
+
+  .ach-loading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
 
   .ach-summary {

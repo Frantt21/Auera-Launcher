@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
+  import Spinner from "./Spinner.svelte";
   import { focusElement } from "../lib/gamepad";
 
   export let value;
@@ -16,6 +17,8 @@
   export let activeFilter = null;
   export let onFilterChange = () => {};
   export let emptyLabel = "";
+  export let disabled = false;
+  export let busy = false;
 
   const MENU_WIDTH = 170;
   const FILTER_MENU_WIDTH = 220;
@@ -49,6 +52,7 @@
 
   // El menú va en coordenadas de ventana para que el scroll de la lista no lo recorte.
   function show() {
+    if (disabled || busy) return;
     const rect = toggle.getBoundingClientRect();
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12));
     anchor = { top: rect.bottom + 6, left };
@@ -137,10 +141,17 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div class="dropdown" class:open>
-  <button bind:this={toggle} class="dropdown-toggle" onclick={() => (open ? close() : show())}>
+  <button
+    bind:this={toggle}
+    class="dropdown-toggle"
+    class:busy
+    disabled={disabled || busy}
+    aria-busy={busy}
+    onclick={() => (open ? close() : show())}
+  >
     {#if prefix}<span class="dropdown-prefix">{prefix}</span>{/if}
     <span>{current}</span>
-    <Icon name="chevron" size={12} />
+    {#if busy}<Spinner size={12} />{:else}<Icon name="chevron" size={12} />{/if}
   </button>
   {#if open}
     <div use:portal class="dropdown-scrim" onclick={close} transition:fade={{ duration: 110 }}></div>
