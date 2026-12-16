@@ -734,7 +734,7 @@
     padding: 8px 10px;
     border: none;
     border-radius: 9px;
-    background: rgba(0, 0, 0, 0.35);
+    background: rgba(255, 255, 255, 0.1);
     color: var(--text);
     font: inherit;
     font-size: 13px;
