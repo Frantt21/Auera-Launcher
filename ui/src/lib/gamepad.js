@@ -31,7 +31,9 @@ export function isVisible(el) {
 
 export function focusables(root) {
   if (!root) return [];
-  return [...root.querySelectorAll(SELECTOR)].filter((el) => !el.disabled && isVisible(el));
+  return [...root.querySelectorAll(SELECTOR)].filter(
+    (el) => !el.disabled && !el.hasAttribute("data-gamepad-skip") && isVisible(el),
+  );
 }
 
 export function currentFocus(root) {

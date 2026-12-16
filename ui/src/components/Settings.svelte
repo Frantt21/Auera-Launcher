@@ -834,8 +834,21 @@
 
 {#if manualOpen}
   <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass manual-modal" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin:0 0 14px;">{$t("settings.manualGameTitle")}</h3>
+    <div class="modal glass manual-modal has-head" onclick={(e) => e.stopPropagation()}>
+      <header class="modal-head">
+        <h3>{$t("settings.manualGameTitle")}</h3>
+        <button
+          type="button"
+          class="modal-close"
+          data-gamepad-skip
+          onclick={closeManualModal}
+          aria-label={$t("common.close")}
+          title={$t("common.close")}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div class="modal-body">
 
       <div class="settings-field">
         <span>{$t("settings.manualExeLabel")}</span>
@@ -891,6 +904,7 @@
       {#if manualError}
         <p class="manual-error">{manualError}</p>
       {/if}
+      </div>
 
       <div class="side-footer">
         <button type="button" class="ghost" disabled={manualBusy} onclick={closeManualModal}>{$t("common.cancel")}</button>
