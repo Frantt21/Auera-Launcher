@@ -1,7 +1,7 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import Dropdown from "./Dropdown.svelte";
@@ -43,6 +43,7 @@
   let artPreview = {};
   let previewKey = "";
   let backgroundFetched = false;
+  let artTimer = null;
 
   $: artSlots = [
     { key: "hero", label: $t("detail.art.banner"), hint: $t("detail.art.bannerHint") },
@@ -86,7 +87,7 @@
         if (e.payload.id !== game.id) return;
         artGames = e.payload.results;
         artBusy = false;
-        if (artGames.length === 1) loadAssets(artGames[0][0]);
+        if (artGames.length) loadAssets(artGames[0][0]);
       }));
       stops.push(await listen("art-assets", (e) => {
         if (e.payload.id !== game.id) return;
@@ -107,6 +108,8 @@
     })();
     return () => stops.forEach((stop) => stop());
   });
+
+  onDestroy(() => clearTimeout(artTimer));
 
   function openArt(slot = artTab) {
     artTab = slot;
@@ -132,11 +135,39 @@
   }
 
   async function closeArt() {
+    clearTimeout(artTimer);
+    artTimer = null;
     artOpen = false;
     if (opened && tab === "art") await loadPreviews();
   }
 
+  function scheduleArtSearch() {
+    clearTimeout(artTimer);
+    const query = artQuery.trim();
+    if (!query) {
+      artTimer = null;
+      return;
+    }
+    artTimer = setTimeout(() => {
+      artTimer = null;
+      searchArt();
+    }, 500);
+  }
+
+  function onArtInput(event) {
+    artQuery = event.currentTarget.value;
+    scheduleArtSearch();
+  }
+
+  function submitArtSearch() {
+    clearTimeout(artTimer);
+    artTimer = null;
+    searchArt();
+  }
+
   async function searchArt() {
+    clearTimeout(artTimer);
+    artTimer = null;
     artBusy = true;
     artAssets = [];
     artPicked = null;
@@ -437,8 +468,18 @@
       <div class="modal-body">
       {#if artTab !== "background"}
         <div class="art-search">
-          <input bind:value={artQuery} placeholder={game.title} onkeydown={(e) => e.key === "Enter" && searchArt()} />
-          <button class="ghost" onclick={searchArt}>{$t("common.search")}</button>
+          <input
+            bind:value={artQuery}
+            placeholder={game.title}
+            oninput={onArtInput}
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submitArtSearch();
+              }
+            }}
+          />
+          <button type="button" class="ghost" onclick={submitArtSearch}>{$t("common.search")}</button>
         </div>
       {/if}
 
