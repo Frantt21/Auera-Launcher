@@ -1,12 +1,11 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { mediaUrl, warmMedia } from "../lib/tauri";
+  import ScreenshotGallery from "./ScreenshotGallery.svelte";
   import steamPanel from "../assets/launchers/steam.png";
   import epicPanel from "../assets/launchers/epic-games.png";
   import heroicPanel from "../assets/launchers/heroic-games.png";
@@ -58,10 +57,6 @@
   let folderToRemove = null;
   let resetPrefixOpen = false;
   let discardManualOpen = false;
-  let shots = [];
-  let shotsBusy = false;
-  let shotToDelete = null;
-  let shotPreview = null;
 
   onMount(async () => {
     try {
@@ -70,16 +65,6 @@
       autostart = false;
     }
   });
-
-  onMount(() => {
-    let unlisten = null;
-    listen("screenshot-saved", () => {
-      if (tab === "screenshots") loadScreenshots();
-    }).then((stop) => (unlisten = stop));
-    return () => unlisten?.();
-  });
-
-  $: if (tab === "screenshots") loadScreenshots();
 
   $: visibleTabs = TABS.filter((entry) => !entry.linux || linux);
   $: protonNames = [
@@ -401,43 +386,6 @@
     manualOpen = false;
   }
 
-  async function loadScreenshots() {
-    if (shotsBusy) return;
-    shotsBusy = true;
-    try {
-      const next = await invoke("list_screenshots");
-      shots = Array.isArray(next) ? next : [];
-      for (const shot of shots) warmMedia(shot.path, 480).catch(() => {});
-    } catch (error) {
-      onToast(String(error));
-    } finally {
-      shotsBusy = false;
-    }
-  }
-
-  function shotDate(seconds) {
-    if (!seconds) return "";
-    return new Date(seconds * 1000).toLocaleString();
-  }
-
-  function openShot(shot) {
-    shotPreview = shot;
-  }
-
-  async function confirmDeleteShot() {
-    const shot = shotToDelete;
-    shotToDelete = null;
-    if (!shot) return;
-    try {
-      await invoke("delete_screenshot", { path: shot.path });
-      if (shotPreview?.path === shot.path) shotPreview = null;
-      shots = shots.filter((entry) => entry.path !== shot.path);
-      onToast($t("settings.screenshotDeleted"));
-    } catch (error) {
-      onToast(String(error));
-    }
-  }
-
   async function pickManualExe() {
     const path = await open({ multiple: false, title: $t("detail.pickExecutableTitle") });
     if (typeof path !== "string") return;
@@ -476,11 +424,6 @@
 <svelte:window
   onkeydown={(e) => {
     if (e.key !== "Escape") return;
-    if (shotPreview) {
-      e.stopPropagation();
-      shotPreview = null;
-      return;
-    }
     if (discardManualOpen) {
       e.stopPropagation();
       discardManualOpen = false;
@@ -648,49 +591,15 @@
           <p class="side-hint">{$t("settings.screenshotsHint")}</p>
           {#if cfg.screenshots_enabled}
             <p class="shot-hotkey">{$t("settings.screenshotHotkey")}</p>
+            <label class="check-row" style="margin-top:14px;">
+              <input type="checkbox" bind:checked={cfg.vulkan_overlay} onchange={save} />
+              {$t("settings.vulkanOverlay")}
+            </label>
+            <p class="side-hint">{$t("settings.vulkanOverlayHint")}</p>
           {/if}
-          <div class="side-row" style="margin-top:10px;">
-            <button class="ghost" onclick={loadScreenshots} disabled={shotsBusy}>
-              {shotsBusy ? $t("settings.screenshotLoading") : $t("settings.screenshotRefresh")}
-            </button>
-            <button
-              class="ghost"
-              onclick={() => invoke("open_path", { path: `${dataDir}/screenshots` }).catch((error) => onToast(String(error)))}
-            >
-              {$t("settings.screenshotOpenFolder")}
-            </button>
-          </div>
         </section>
 
-        <section class="side-section">
-          <h4><Icon name="image" size={16} />{$t("settings.screenshotGallery")}</h4>
-          {#if shots.length}
-            <div class="shots-grid">
-              {#each shots as shot (shot.path)}
-                <div class="shot-card">
-                  <button class="shot-thumb" type="button" onclick={() => openShot(shot)} title={shot.title}>
-                    <img src={mediaUrl(mediaBase, shot.path, 480)} alt={shot.title} loading="lazy" />
-                  </button>
-                  <div class="shot-meta">
-                    <strong>{shot.title}</strong>
-                    <span>{shotDate(shot.createdAt)}</span>
-                  </div>
-                  <button
-                    type="button"
-                    class="icon-btn danger-icon shot-delete"
-                    title={$t("settings.screenshotDelete")}
-                    aria-label={$t("settings.screenshotDelete")}
-                    onclick={() => (shotToDelete = shot)}
-                  >
-                    <Icon name="trash" size={13} />
-                  </button>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <p class="side-hint">{$t("settings.screenshotEmpty")}</p>
-          {/if}
-        </section>
+        <ScreenshotGallery {mediaBase} {onToast} />
       {:else if tab === "controls"}
         <section class="side-section">
           <h4><Icon name="gamepad" size={16} />{$t("settings.input")}</h4>
@@ -922,33 +831,6 @@
   onConfirm={confirmClearPrefixRoot}
   onCancel={() => (resetPrefixOpen = false)}
 />
-
-<ConfirmDialog
-  open={Boolean(shotToDelete)}
-  title={$t("settings.screenshotDeleteTitle")}
-  message={$t("settings.screenshotDeleteBody", { values: { name: shotToDelete?.title ?? "" } })}
-  confirmLabel={$t("common.delete")}
-  onConfirm={confirmDeleteShot}
-  onCancel={() => (shotToDelete = null)}
-/>
-
-{#if shotPreview}
-  <div class="modal-backdrop" onclick={() => (shotPreview = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass shot-preview-modal" onclick={(e) => e.stopPropagation()}>
-      <div class="shot-preview-head">
-        <strong>{shotPreview.title}</strong>
-        <span>{shotDate(shotPreview.createdAt)}</span>
-      </div>
-      <img src={mediaUrl(mediaBase, shotPreview.path)} alt={shotPreview.title} />
-      <div class="side-footer">
-        <button class="ghost" onclick={() => (shotPreview = null)}>{$t("common.close")}</button>
-        <button class="danger2" onclick={() => { shotToDelete = shotPreview; shotPreview = null; }}>
-          {$t("common.delete")}
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
 
 {#if manualOpen}
   <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>

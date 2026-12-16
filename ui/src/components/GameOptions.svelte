@@ -7,6 +7,7 @@
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import MinecraftPanel from "./MinecraftPanel.svelte";
+  import ScreenshotGallery from "./ScreenshotGallery.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -68,7 +69,7 @@
   $: if (opened !== lastOpen) {
     lastOpen = opened;
     if (opened) {
-      const requested = startTab === "general" || startTab === "logs" || startTab === "versions" || startTab === "art"
+      const requested = startTab === "general" || startTab === "logs" || startTab === "versions" || startTab === "art" || startTab === "screenshots"
         ? startTab
         : null;
       tab = isMinecraft ? (requested ?? "general") : "compat";
@@ -245,10 +246,12 @@
             <button class:active={tab === "versions"} onclick={() => openTab("versions")}>{$t("minecraft.tabVersions")}</button>
             <button class:active={tab === "logs"} onclick={() => openTab("logs")}>{$t("minecraft.tabLogs")}</button>
             <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
+            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>{$t("detail.tabScreenshots")}</button>
           {:else}
             <button class:active={tab === "compat"} onclick={() => openTab("compat")}>{$t("detail.tabCompat")}</button>
             <button class:active={tab === "files"} onclick={() => openTab("files")}>{$t("detail.tabFiles")}</button>
             <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
+            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>{$t("detail.tabScreenshots")}</button>
           {/if}
         </nav>
 
@@ -259,6 +262,14 @@
               status={minecraft}
               onUpdated={onMinecraftChanged}
               {onToast}
+            />
+          {:else if tab === "screenshots"}
+            <ScreenshotGallery
+              gameId={game.id}
+              {mediaBase}
+              {onToast}
+              emptyText={$t("detail.screenshotEmpty")}
+              hint={$t("detail.screenshotsHint")}
             />
           {:else if tab === "compat" && !isMinecraft}
             <section class="side-section">

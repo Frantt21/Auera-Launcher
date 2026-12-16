@@ -1,5 +1,6 @@
 <script>
   import Icon from "./Icon.svelte";
+  import { portal } from "../lib/portal";
   import { t } from "../lib/i18n";
 
   export let open = false;
@@ -21,6 +22,7 @@
 {#if open}
   <div
     class="modal-backdrop"
+    use:portal
     role="presentation"
     onclick={cancel}
     data-gamepad-action="back"
