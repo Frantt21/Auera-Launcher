@@ -789,7 +789,7 @@ impl Service {
                 vulkan_overlay: overlay.is_some(),
                 overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
                 overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
-                overlay_library: overlay.as_ref().map(|layer| layer.library.clone()),
+                overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
             }
         };
         let plan = match crate::launch::plan(&game, &self.protons, &options) {

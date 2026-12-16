@@ -5,7 +5,8 @@
   },
   "bundle": {
     "resources": {
-      "overlay-layer/target/release/libauera_overlay_layer.so": "overlay-layer/libauera_overlay_layer.so"
+      "overlay-layer/target/release/libauera_overlay_layer.so": "overlay-layer/libauera_overlay_layer.so",
+      "overlay-gl/target/release/libauera_overlay_gl.so": "overlay-layer/libauera_overlay_gl.so"
     }
   }
 }

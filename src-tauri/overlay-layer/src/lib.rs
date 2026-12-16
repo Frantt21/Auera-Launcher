@@ -2,17 +2,16 @@
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
-use std::io::{Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use ash::vk;
 use ash::vk::Handle;
 
+mod common;
 mod gl;
 mod render;
+
+use common::{current_toast, log, start_socket_server};
 
 type PfnGetInstanceProcAddr = unsafe extern "system" fn(
     instance: vk::Instance,
@@ -81,6 +80,11 @@ type PfnGetSwapchainImagesKHR = unsafe extern "system" fn(
 type PfnGetPhysicalDeviceMemoryProperties = unsafe extern "system" fn(
     physical_device: vk::PhysicalDevice,
     properties: *mut vk::PhysicalDeviceMemoryProperties,
+);
+type PfnGetPhysicalDeviceQueueFamilyProperties = unsafe extern "system" fn(
+    physical_device: vk::PhysicalDevice,
+    count: *mut u32,
+    properties: *mut vk::QueueFamilyProperties,
 );
 
 const VK_LAYER_LINK_INFO: u32 = 0;
@@ -157,24 +161,7 @@ struct DeviceData {
 
 static INSTANCES: OnceLock<Mutex<HashMap<u64, InstanceData>>> = OnceLock::new();
 static DEVICES: OnceLock<Mutex<HashMap<u64, DeviceData>>> = OnceLock::new();
-static QUEUES: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
-static TOAST: OnceLock<Mutex<Option<Toast>>> = OnceLock::new();
-static TOAST_ID: AtomicU64 = AtomicU64::new(1);
-static SOCKET_STARTED: OnceLock<()> = OnceLock::new();
-
-const SOCKET_MAGIC: u32 = 0x5245_5541;
-const SOCKET_VERSION: u32 = 1;
-
-#[derive(Clone)]
-pub(crate) struct Toast {
-    pub(crate) id: u64,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) data: Arc<Vec<u8>>,
-    pub(crate) scale: f32,
-    pub(crate) expires: Instant,
-}
-
+static QUEUES: OnceLock<Mutex<HashMap<u64, (u64, u32)>>> = OnceLock::new();
 fn instances() -> &'static Mutex<HashMap<u64, InstanceData>> {
     INSTANCES.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -183,106 +170,8 @@ fn devices() -> &'static Mutex<HashMap<u64, DeviceData>> {
     DEVICES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn queues() -> &'static Mutex<HashMap<u64, u64>> {
+fn queues() -> &'static Mutex<HashMap<u64, (u64, u32)>> {
     QUEUES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn toast_slot() -> &'static Mutex<Option<Toast>> {
-    TOAST.get_or_init(|| Mutex::new(None))
-}
-
-pub(crate) fn start_socket_server() {
-    let Some(path) = std::env::var_os("AUERA_OVERLAY_SOCKET").map(std::path::PathBuf::from) else {
-        return;
-    };
-    SOCKET_STARTED.get_or_init(|| {
-        std::thread::spawn(move || {
-            let _ = std::fs::remove_file(&path);
-            let listener = match UnixListener::bind(&path) {
-                Ok(listener) => listener,
-                Err(error) => {
-                    log(&format!("socket: bind {}: {error}", path.display()));
-                    return;
-                }
-            };
-            log(&format!("socket: listening {}", path.display()));
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(
-                    &path,
-                    std::fs::Permissions::from_mode(0o600),
-                );
-            }
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    log("socket: accept error");
-                    continue;
-                };
-                if let Some(toast) = read_toast(&mut stream) {
-                    log(&format!("toast: {}x{}", toast.width, toast.height));
-                    if let Ok(mut slot) = toast_slot().lock() {
-                        *slot = Some(toast);
-                    }
-                    let _ = stream.write_all(&[1]);
-                }
-            }
-            let _ = std::fs::remove_file(&path);
-        });
-    });
-}
-
-fn read_toast(stream: &mut UnixStream) -> Option<Toast> {
-    let mut header = [0_u8; 28];
-    stream.read_exact(&mut header).ok()?;
-    let magic = u32::from_le_bytes(header[0..4].try_into().ok()?);
-    let version = u32::from_le_bytes(header[4..8].try_into().ok()?);
-    let width = u32::from_le_bytes(header[8..12].try_into().ok()?);
-    let height = u32::from_le_bytes(header[12..16].try_into().ok()?);
-    let ttl = u32::from_le_bytes(header[16..20].try_into().ok()?);
-    let data_len = u32::from_le_bytes(header[20..24].try_into().ok()?);
-    let scale = f32::from_le_bytes(header[24..28].try_into().ok()?).clamp(0.5, 4.0);
-    if magic != SOCKET_MAGIC || version != SOCKET_VERSION {
-        return None;
-    }
-    if width == 0 || height == 0 || width > 4096 || height > 4096 {
-        return None;
-    }
-    let expected = width as usize * height as usize * 4;
-    if data_len as usize != expected {
-        return None;
-    }
-    let mut data = vec![0_u8; expected];
-    stream.read_exact(&mut data).ok()?;
-    let ttl = ttl.clamp(500, 10_000) as u64;
-    Some(Toast {
-        id: TOAST_ID.fetch_add(1, Ordering::Relaxed),
-        width,
-        height,
-        data: Arc::new(data),
-        scale,
-        expires: Instant::now() + Duration::from_millis(ttl),
-    })
-}
-
-pub(crate) fn current_toast() -> Option<Toast> {
-    let mut slot = toast_slot().lock().ok()?;
-    let toast = slot.as_ref()?;
-    if toast.expires <= Instant::now() {
-        *slot = None;
-        return None;
-    }
-    Some(toast.clone())
-}
-
-pub(crate) fn log(message: &str) {
-    use std::io::Write;
-    let Some(path) = std::env::var_os("AUERA_OVERLAY_LOG") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{message}");
-    }
 }
 
 fn name(ptr: *const c_char) -> Option<&'static CStr> {
@@ -309,6 +198,33 @@ unsafe fn next_device_fn<T: Copy>(
 ) -> Option<T> {
     let raw = gdpa?(device, function.as_ptr())?;
     Some(std::mem::transmute_copy::<unsafe extern "system" fn(), T>(&raw))
+}
+
+unsafe fn graphics_queue_family(
+    instance: vk::Instance,
+    physical_device: vk::PhysicalDevice,
+    gipa: Option<PfnGetInstanceProcAddr>,
+    fallback: u32,
+) -> u32 {
+    let Some(get) = next_instance_fn::<PfnGetPhysicalDeviceQueueFamilyProperties>(
+        gipa,
+        instance,
+        c"vkGetPhysicalDeviceQueueFamilyProperties",
+    ) else {
+        return fallback;
+    };
+    let mut count = 0;
+    get(physical_device, &mut count, std::ptr::null_mut());
+    if count == 0 {
+        return fallback;
+    }
+    let mut properties = vec![vk::QueueFamilyProperties::default(); count as usize];
+    get(physical_device, &mut count, properties.as_mut_ptr());
+    properties
+        .iter()
+        .position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+        .map(|index| index as u32)
+        .unwrap_or(fallback)
 }
 
 unsafe fn call_next_destroy_instance(
@@ -602,11 +518,14 @@ pub unsafe extern "system" fn vkCreateDevice(
         },
         *device,
     );
-    let family = if local.queue_create_info_count > 0 && !local.p_queue_create_infos.is_null() {
+    let requested_family = if local.queue_create_info_count > 0
+        && !local.p_queue_create_infos.is_null()
+    {
         (*local.p_queue_create_infos).queue_family_index
     } else {
         0
     };
+    let family = graphics_queue_family(instance, physical_device, next_gipa, requested_family);
     let mut memory_properties = vk::PhysicalDeviceMemoryProperties::default();
     if let Some(get_properties) =
         next_instance_fn::<PfnGetPhysicalDeviceMemoryProperties>(
@@ -632,7 +551,7 @@ pub unsafe extern "system" fn vkCreateDevice(
         *device,
         c"vkGetSwapchainImagesKHR",
     );
-    log("layer: device");
+    log(&format!("layer: device family={family}"));
     if let Ok(mut map) = devices().lock() {
         map.insert(
             (*device).as_raw(),
@@ -686,7 +605,7 @@ pub unsafe extern "system" fn vkGetDeviceQueue(
         if let Some(queue) = queue.as_mut() {
             *queue = value;
             if let Ok(mut map) = queues().lock() {
-                map.insert(value.as_raw(), device.as_raw());
+                map.insert(value.as_raw(), (device.as_raw(), queue_family_index));
             }
         }
     }
@@ -710,7 +629,7 @@ pub unsafe extern "system" fn vkGetDeviceQueue2(
         if let Some(queue) = queue.as_mut() {
             *queue = value;
             if let Ok(mut map) = queues().lock() {
-                map.insert(value.as_raw(), device.as_raw());
+                map.insert(value.as_raw(), (device.as_raw(), info.queue_family_index));
             }
         }
     }
@@ -824,11 +743,11 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
     let Some(present_info) = present_info.as_ref() else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let device = queues()
+    let queue_info = queues()
         .lock()
         .ok()
         .and_then(|map| map.get(&queue.as_raw()).copied());
-    let Some(device) = device else {
+    let Some((device, queue_family)) = queue_info else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let Some(next) = devices()
@@ -858,6 +777,13 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
                         let image = *present_info.p_image_indices.add(index);
                         if let Some(info) = data.swapchains.get_mut(&swapchain.as_raw()) {
                             if let Some(renderer) = info.renderer.as_mut() {
+                                if renderer.queue_family() != queue_family {
+                                    log(&format!(
+                                        "present: skip queue family {queue_family} != {}",
+                                        renderer.queue_family()
+                                    ));
+                                    continue;
+                                }
                                 if let Err(error) =
                                     renderer.draw(&ash, queue, image, &toast, &[])
                                 {
