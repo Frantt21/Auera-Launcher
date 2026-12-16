@@ -41,6 +41,7 @@
   let artTab = "hero";
   let artApplied = null;
   let artPreview = {};
+  let previewKey = "";
   let backgroundFetched = false;
 
   $: artSlots = [
@@ -50,6 +51,7 @@
     { key: "icon", label: $t("detail.art.icon"), hint: $t("detail.art.iconHint") },
     { key: "background", label: $t("detail.art.background"), hint: $t("detail.art.backgroundHint") },
   ];
+  $: slotByKey = Object.fromEntries(artSlots.map((slot) => [slot.key, slot]));
   $: artShape = ART_SHAPES[artTab] ?? ART_SHAPES.hero;
   $: artList = artAssets.filter((asset) => asset.slot === artTab);
   $: artLabel = (artSlots.find((slot) => slot.key === artTab)?.label ?? "").toLowerCase();
@@ -170,7 +172,15 @@
   }
 
   // Miniaturas de lo que tiene puesto el juego, ya redimensionadas.
-  async function loadPreviews() {
+  async function loadPreviews(force = false) {
+    const key = JSON.stringify({
+      id: game.id,
+      mediaBase,
+      rev: game.art_rev ?? 0,
+      paths: artSlots.map((slot) => [slot.key, game.art?.[slot.key] ?? null]),
+    });
+    if (!force && key === previewKey) return;
+    previewKey = key;
     const widths = { hero: 480, cover: 320, logo: 420, icon: 96, background: 480 };
     const next = {};
     for (const slot of artSlots) {
@@ -180,6 +190,11 @@
       next[slot.key] = mediaUrl(mediaBase, path, widths[slot.key]);
     }
     artPreview = next;
+  }
+
+  async function setBannerBackground(enabled) {
+    await invoke("set_banner_background", { id: game.id, enabled });
+    await onChanged();
   }
 
   async function setProton(label) {
@@ -235,10 +250,39 @@
   }
 </script>
 
+{#snippet artPreviewTile(slot)}
+  <button
+    class="art-preview"
+    data-slot={slot.key}
+    title={$t("detail.changeArt", { values: { name: slot.label.toLowerCase() } })}
+    onclick={() => pickArtFile(slot.key)}
+  >
+    {#if artPreview[slot.key]}
+      <img src={artPreview[slot.key]} alt={slot.label} />
+    {:else}
+      <span class="empty">{$t("detail.noArt", { values: { name: slot.label.toLowerCase() } })}</span>
+    {/if}
+    <em>{slot.label}</em>
+  </button>
+{/snippet}
+
 {#if opened}
   <div class="modal-backdrop" onclick={() => (opened = false)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass options-modal" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin:0 0 14px;">{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
+    <div class="modal glass options-modal has-head" onclick={(e) => e.stopPropagation()}>
+      <header class="modal-head">
+        <h3>{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
+        <button
+          type="button"
+          class="modal-close"
+          data-gamepad-skip
+          onclick={() => (opened = false)}
+          aria-label={$t("common.close")}
+          title={$t("common.close")}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div class="modal-body">
       <div class="side-layout">
         <nav class="side-nav">
           {#if isMinecraft}
@@ -323,22 +367,30 @@
               <h4><Icon name="image" size={16} />{$t("detail.currentArt")}</h4>
               <p class="side-hint">{$t("detail.artHint")}</p>
               <div class="art-previews">
-                {#each artSlots as slot}
-                  <button
-                    class="art-preview"
-                    data-slot={slot.key}
-                    title={$t("detail.changeArt", { values: { name: slot.label.toLowerCase() } })}
-                    onclick={() => pickArtFile(slot.key)}
-                  >
-                    {#if artPreview[slot.key]}
-                      <img src={artPreview[slot.key]} alt={slot.label} />
-                    {:else}
-                      <span class="empty">{$t("detail.noArt", { values: { name: slot.label.toLowerCase() } })}</span>
-                    {/if}
-                    <em>{slot.label}</em>
-                  </button>
-                {/each}
+                {@render artPreviewTile(slotByKey.hero)}
+                {@render artPreviewTile(slotByKey.background)}
+                {@render artPreviewTile(slotByKey.cover)}
+                <div class="art-preview-side">
+                  {@render artPreviewTile(slotByKey.logo)}
+                  {@render artPreviewTile(slotByKey.icon)}
+                </div>
               </div>
+              <button
+                type="button"
+                class="switch-row art-banner-toggle"
+                role="switch"
+                aria-checked={Boolean(game.banner_background)}
+                disabled={!game.art?.hero}
+                onclick={() => setBannerBackground(!game.banner_background)}
+              >
+                <span class="switch" aria-hidden="true"></span>
+                <span>{$t("detail.useBannerBackground")}</span>
+              </button>
+              {#if game.art?.hero}
+                <p class="side-hint">{$t("detail.useBannerBackgroundHint")}</p>
+              {:else}
+                <p class="side-hint">{$t("detail.useBannerBackgroundEmpty")}</p>
+              {/if}
             </section>
 
             <section class="side-section">
@@ -361,9 +413,6 @@
           {/if}
         </div>
       </div>
-
-      <div class="side-footer">
-        <button class="ghost" onclick={() => (opened = false)}>{$t("common.close")}</button>
       </div>
     </div>
   </div>
@@ -371,8 +420,21 @@
 
 {#if artOpen}
   <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass art-modal" onclick={(e) => e.stopPropagation()}>
-      <h3 style="margin-top:0;">{$t("detail.artTitle", { values: { name: game.title } })}</h3>
+    <div class="modal glass art-modal has-head" onclick={(e) => e.stopPropagation()}>
+      <header class="modal-head">
+        <h3>{$t("detail.artTitle", { values: { name: game.title } })}</h3>
+        <button
+          type="button"
+          class="modal-close"
+          data-gamepad-skip
+          onclick={closeArt}
+          aria-label={$t("common.close")}
+          title={$t("common.close")}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div class="modal-body">
       {#if artTab !== "background"}
         <div class="art-search">
           <input bind:value={artQuery} placeholder={game.title} onkeydown={(e) => e.key === "Enter" && searchArt()} />
@@ -423,9 +485,6 @@
           {$t("detail.noArtHint", { values: { name: artLabel } })}
         </div>
       {/if}
-
-      <div style="margin-top:16px;text-align:right;">
-        <button class="ghost" onclick={closeArt}>{$t("common.close")}</button>
       </div>
     </div>
   </div>

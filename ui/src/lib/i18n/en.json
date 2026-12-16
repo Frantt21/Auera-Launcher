@@ -108,6 +108,8 @@
     "closeSearch": "Close search",
     "settings": "Settings",
     "console": "Console mode",
+    "inGameTitle": "In game: {name}",
+    "launchingTitle": "Starting: {name}",
     "libraryTab": "Library",
     "favoritesTab": "Favorites",
     "settingsTab": "Settings",
@@ -128,8 +130,6 @@
     "favoritesOnly": "Favorites only"
   },
   "rail": {
-    "launchingTitle": "Starting: {name}",
-    "inGameTitle": "In game: {name}",
     "home": "Home"
   },
   "library": {
@@ -210,6 +210,9 @@
     "searchArtButton": "Search art…",
     "background": "Framing",
     "backgroundHint": "Adjust the game background's zoom and position.",
+    "useBannerBackground": "Use banner as background",
+    "useBannerBackgroundHint": "Replaces the game backdrop with the banner.",
+    "useBannerBackgroundEmpty": "Add a banner to use it as the background.",
     "adjustBackground": "Adjust background…",
     "artTitle": "Art for «{name}»",
     "loading": "Loading…",

@@ -159,6 +159,7 @@
     if (game) warmLogo(game);
   }
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
+  $: runningInfo = running ? { ...running, art: runningGame?.art ?? null } : null;
   $: folderGames = activeFolder
     ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
     : games;
@@ -358,13 +359,13 @@
     bgActive = next;
   }
 
-  function showBackdrop(id) {
-    if (id === bgKey) return bgRequest;
-    bgRequest = loadBackdrop(id);
+  function showBackdrop(id, force = false) {
+    if (!force && id === bgKey) return bgRequest;
+    bgRequest = loadBackdrop(id, force);
     return bgRequest;
   }
 
-  async function loadBackdrop(id) {
+  async function loadBackdrop(id, force = false) {
     clearTimeout(hoverTimer);
     bgKey = id;
     if (!id) {
@@ -373,7 +374,10 @@
     }
     bgAccentId = id;
     navLog("backdrop:load", id);
-    const url = await invoke("backdrop", { id }).catch(() => null);
+    let url = await invoke("backdrop", { id }).catch(() => null);
+    if (force && url) {
+      url = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    }
     navLog("backdrop:url", `${id} ${url ? "ok" : "none"}`);
     if (id !== bgKey) return;
     const game = games.find((g) => g.id === id);
@@ -833,7 +837,6 @@
     if (el.closest(".console-side")) return "info";
     if (el.closest(".options-modal .side-nav")) return "options-nav";
     if (el.closest(".options-modal .side-pane")) return "options-content";
-    if (el.closest(".options-modal .side-footer")) return "options-footer";
     if (el.closest(".settings-nav")) return "settings-nav";
     if (el.closest(".settings-pane")) return "settings-content";
     return null;
@@ -947,21 +950,6 @@
     const first = pane ? focusables(pane)[0] : null;
     if (!first) return false;
     focusElement(first);
-    return true;
-  }
-
-  function focusOptionsContentEnd() {
-    const pane = document.querySelector(".options-modal .side-pane");
-    const items = pane ? focusables(pane) : [];
-    if (!items.length) return false;
-    focusElement(items[items.length - 1]);
-    return true;
-  }
-
-  function focusOptionsFooter() {
-    const button = document.querySelector(".options-modal .side-footer button");
-    if (!button) return false;
-    focusElement(button);
     return true;
   }
 
@@ -1086,18 +1074,8 @@
 
     if (zone === "options-content") {
       const pane = active.closest(".side-pane");
-      if (direction === "down" && pane) {
-        const rows = settingsRows(pane);
-        const rowIndex = rows.findIndex((row) => row.items.some((item) => item.el === active));
-        if (rowIndex === rows.length - 1 && focusOptionsFooter()) return true;
-      }
       const moved = pane ? navigateRows(pane, direction, active) : false;
       if (!moved && (direction === "left" || direction === "up")) focusOptionsTab();
-      return true;
-    }
-
-    if (zone === "options-footer") {
-      if (direction === "up") focusOptionsContentEnd();
       return true;
     }
 
@@ -1567,7 +1545,9 @@
       background: game.art?.background ?? null,
       hero: game.art?.hero ?? null,
       cover: game.art?.cover ?? null,
+      banner: game.banner_background ?? false,
       rawg: game.rawg_id ?? null,
+      rev: game.art_rev ?? 0,
     });
   }
 
@@ -1582,7 +1562,7 @@
     const { [activeId]: _old, ...rest } = accentMap;
     accentMap = rest;
     bgKey = null;
-    showBackdrop(activeId);
+    showBackdrop(activeId, true);
   }
 
   async function playGame(game) {
@@ -1853,6 +1833,14 @@
     onConsoleTab={selectConsoleTab}
     {systemBattery}
     {gamepadInfo}
+    running={runningInfo}
+    {mediaBase}
+    onOpenRunning={() => {
+      if (!running) return;
+      selectedId = running.id;
+      detailOptions = false;
+      view = "detail";
+    }}
     {folders}
     {activeFolder}
     onOpenFolder={(id) => (activeFolder = id)}
@@ -1883,7 +1871,6 @@
     onNavigate={(v) => { view = v; if (v !== "detail") showBackdrop(null); }}
     favorites={favoriteGames}
     {mediaBase}
-    running={runningGame}
     onReorder={reorderRail}
     onOpen={(g) => { selectedId = g.id; detailOptions = false; view = "detail"; }}
     onHover={hoverRail}
@@ -1893,6 +1880,7 @@
   <div
     class="content"
     class:library-view={view === "library" || view === "settings"}
+    class:settings-view={view === "settings"}
     data-gamepad-action={view !== "library" ? "back" : undefined}
     data-gamepad-label={view !== "library" ? $t("titlebar.back") : undefined}
   >

@@ -108,6 +108,8 @@
     "closeSearch": "Cerrar búsqueda",
     "settings": "Ajustes",
     "console": "Modo consola",
+    "inGameTitle": "En juego: {name}",
+    "launchingTitle": "Iniciando: {name}",
     "libraryTab": "Biblioteca",
     "favoritesTab": "Favoritos",
     "settingsTab": "Ajustes",
@@ -128,8 +130,6 @@
     "favoritesOnly": "Solo favoritos"
   },
   "rail": {
-    "launchingTitle": "Iniciando: {name}",
-    "inGameTitle": "En juego: {name}",
     "home": "Inicio"
   },
   "library": {
@@ -210,6 +210,9 @@
     "searchArtButton": "Buscar arte…",
     "background": "Encuadre",
     "backgroundHint": "Ajusta el zoom y la posición del fondo del juego.",
+    "useBannerBackground": "Usar banner como fondo",
+    "useBannerBackgroundHint": "Sustituye el fondo de la ficha por el banner del juego.",
+    "useBannerBackgroundEmpty": "Añade un banner para poder usarlo como fondo.",
     "adjustBackground": "Ajustar fondo…",
     "artTitle": "Arte de «{name}»",
     "loading": "Cargando…",
