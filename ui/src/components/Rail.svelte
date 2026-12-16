@@ -1,10 +1,11 @@
 <script>
   import { onDestroy } from "svelte";
-  import appIcon from "../assets/app-icon.png";
+  import appIcon from "../assets/app-icon.svg";
   import { mediaUrl } from "../lib/tauri";
   import { t } from "../lib/i18n";
 
   export let view;
+  export let selectedId = null;
   export let onNavigate;
   export let favorites = [];
   export let mediaBase = "";
@@ -19,6 +20,9 @@
   let overId = null;
   let overAfter = false;
   let pointerDrag = null;
+
+  $: selectedIsFavorite =
+    !!selectedId && favorites.some((game) => game.id === selectedId);
 
   function itemAt(x, y) {
     const hit = document.elementFromPoint(x, y);
@@ -154,9 +158,9 @@
 
 <div class="rail glass">
   <button
-    class="ghost rail-home"
+    class="rail-home"
     onclick={() => onNavigate("library")}
-    class:active={view === "library"}
+    class:active={view === "library" || (view === "detail" && !selectedIsFavorite)}
     title={$t("rail.home")}
     aria-label={$t("rail.home")}
   >
@@ -166,6 +170,7 @@
     {#each favorites as game (game.id)}
       <button
         class="rail-fav"
+        class:active={view === "detail" && selectedId === game.id}
         class:dragging={dragId === game.id}
         class:drop-target={overId === game.id}
         class:drop-after={overAfter}

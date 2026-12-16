@@ -45,6 +45,10 @@ fn safe_name(value: &str) -> String {
     }
 }
 
+pub fn game_dir(game_id: &str) -> PathBuf {
+    dir().join(safe_name(game_id))
+}
+
 fn now_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -52,11 +56,11 @@ fn now_millis() -> u128 {
         .unwrap_or(0)
 }
 
-/// Guarda una captura del escritorio completo. Se llama solo desde el atajo
-/// global que existe mientras hay un juego lanzado por Auera.
+/// Guarda una captura de la ventana activa y, si no se puede aislar, del
+/// monitor principal. Se llama solo desde el atajo global que existe mientras
+/// hay un juego lanzado por Auera.
 pub fn capture(game: &Game) -> Result<ScreenshotEntry, String> {
-    let root = dir();
-    let target_dir = root.join(safe_name(&game.id));
+    let target_dir = game_dir(&game.id);
     std::fs::create_dir_all(&target_dir).map_err(|error| error.to_string())?;
 
     let mut path = target_dir.join(format!("shot-{}.png", now_millis()));
@@ -112,30 +116,64 @@ fn run(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "linux")]
+fn active_window_id() -> Option<String> {
+    let output = Command::new("xdotool")
+        .arg("getactivewindow")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+#[cfg(target_os = "linux")]
+fn args(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| part.to_string()).collect()
+}
+
 fn capture_to(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let raw = path.to_string_lossy().to_string();
-        let mut attempts: Vec<(&str, Vec<&str>)> = Vec::new();
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            attempts.push(("grim", vec![raw.as_str()]));
-            attempts.push(("spectacle", vec!["-b", "-n", "-o", raw.as_str()]));
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let mut attempts: Vec<(&str, Vec<String>)> = vec![
+            ("spectacle", args(&["-b", "-n", "-a", "-o", &raw])),
+            ("gnome-screenshot", args(&["-w", "-f", &raw])),
+        ];
+        if !wayland {
+            attempts.push(("xfce4-screenshooter", args(&["-w", "-s", &raw])));
+            attempts.push(("scrot", args(&["-u", "-o", &raw])));
+            if let Some(id) = active_window_id() {
+                attempts.push(("maim", vec!["-i".to_string(), id.clone(), raw.clone()]));
+                attempts.push(("import", vec!["-window".to_string(), id, raw.clone()]));
+            }
         }
-        attempts.push(("gnome-screenshot", vec!["-f", raw.as_str()]));
-        attempts.push(("spectacle", vec!["-b", "-n", "-o", raw.as_str()]));
-        attempts.push(("xfce4-screenshooter", vec!["-f", "-s", raw.as_str()]));
-        attempts.push(("maim", vec![raw.as_str()]));
-        attempts.push(("scrot", vec!["-o", raw.as_str()]));
-        attempts.push(("import", vec!["-window", "root", raw.as_str()]));
+        // Si no se puede aislar la ventana, usar el monitor actual/principal
+        // antes de caer en una captura de todo el escritorio virtual.
+        attempts.push(("spectacle", args(&["-b", "-n", "-m", "-o", &raw])));
+        if wayland {
+            attempts.push(("grim", args(&[&raw])));
+        }
+        attempts.push(("gnome-screenshot", args(&["-f", &raw])));
+        if !wayland {
+            attempts.push(("xfce4-screenshooter", args(&["-f", "-s", &raw])));
+            attempts.push(("maim", args(&[&raw])));
+            attempts.push(("scrot", args(&["-o", &raw])));
+            attempts.push(("import", args(&["-window", "root", &raw])));
+        }
 
         for (program, args) in attempts {
             let _ = std::fs::remove_file(path);
-            if run(program, &args) && path.is_file() {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            if run(program, &refs) && path.is_file() {
                 return Ok(());
             }
         }
         return Err(
-            "No se encontró una herramienta de captura (grim, spectacle, gnome-screenshot, scrot o ImageMagick)"
+            "No se encontró una herramienta de captura (spectacle, gnome-screenshot, scrot o ImageMagick)"
                 .into(),
         );
     }
@@ -144,13 +182,7 @@ fn capture_to(path: &Path) -> Result<(), String> {
     {
         let escaped = path.to_string_lossy().replace('\'', "''");
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
-             $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; \
-             $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; \
-             $g=[System.Drawing.Graphics]::FromImage($bmp); \
-             $g.CopyFromScreen($b.Left,$b.Top,0,0,$b.Size); \
-             $bmp.Save('{escaped}',[System.Drawing.Imaging.ImageFormat]::Png); \
-             $g.Dispose(); $bmp.Dispose()"
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing;              Add-Type @'\nusing System; using System.Runtime.InteropServices; public struct RECT {{ public int Left; public int Top; public int Right; public int Bottom; }} public class AueraWin32 {{ [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect); }}\n'@;              $h=[AueraWin32]::GetForegroundWindow(); $r=New-Object RECT; [void][AueraWin32]::GetWindowRect($h,[ref]$r);              $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;              if (($r.Right -gt $r.Left) -and ($r.Bottom -gt $r.Top)) {{ $x=$r.Left; $y=$r.Top; $w=$r.Right-$r.Left; $hgt=$r.Bottom-$r.Top }} else {{ $x=$b.Left; $y=$b.Top; $w=$b.Width; $hgt=$b.Height }};              $bmp=New-Object System.Drawing.Bitmap $w,$hgt;              $g=[System.Drawing.Graphics]::FromImage($bmp);              $g.CopyFromScreen($x,$y,0,0,$bmp.Size);              $bmp.Save('{escaped}',[System.Drawing.Imaging.ImageFormat]::Png);              $g.Dispose(); $bmp.Dispose()"
         );
         if run(
             "powershell",
@@ -158,24 +190,25 @@ fn capture_to(path: &Path) -> Result<(), String> {
         ) {
             return Ok(());
         }
-        return Err("No se pudo capturar la pantalla con PowerShell".into());
+        return Err("No se pudo capturar la ventana activa con PowerShell".into());
     }
 
     #[cfg(target_os = "macos")]
     {
         let raw = path.to_string_lossy().to_string();
-        if run("screencapture", &["-x", &raw]) {
+        if run("screencapture", &["-x", "-m", &raw]) {
             return Ok(());
         }
-        return Err("No se pudo capturar la pantalla con screencapture".into());
+        return Err("No se pudo capturar el monitor principal con screencapture".into());
     }
 
     #[allow(unreachable_code)]
     Err("Las capturas no están disponibles en este sistema".into())
 }
 
-/// Capturas locales ordenadas de más reciente a más antigua.
-pub fn list(games: &[Game]) -> Vec<ScreenshotEntry> {
+/// Capturas locales ordenadas de más reciente a más antigua. Si se indica
+/// `only`, solo se recorre la carpeta de ese juego.
+pub fn list(games: &[Game], only: Option<&str>) -> Vec<ScreenshotEntry> {
     let root = dir();
     let _ = std::fs::create_dir_all(&root);
     let titles: HashMap<&str, &str> = games
@@ -183,55 +216,65 @@ pub fn list(games: &[Game]) -> Vec<ScreenshotEntry> {
         .map(|game| (game.id.as_str(), game.title.as_str()))
         .collect();
     let mut entries = Vec::new();
-    let Ok(dirs) = std::fs::read_dir(&root) else {
-        return entries;
-    };
 
-    for dir_entry in dirs.flatten() {
-        let game_dir = dir_entry.path();
-        if !game_dir.is_dir() {
-            continue;
-        }
-        let meta = std::fs::read_to_string(game_dir.join("game.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_str::<GameMeta>(&raw).ok());
-        let game_id = meta
-            .as_ref()
-            .map(|meta| meta.id.clone())
-            .unwrap_or_else(|| dir_entry.file_name().to_string_lossy().to_string());
-        let title = titles
-            .get(game_id.as_str())
-            .map(|title| title.to_string())
-            .or_else(|| meta.as_ref().map(|meta| meta.title.clone()))
-            .unwrap_or_else(|| game_id.clone());
-
-        let Ok(files) = std::fs::read_dir(&game_dir) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            if !path.is_file() {
+    if let Some(id) = only {
+        collect_dir(&game_dir(id), id, &titles, &mut entries);
+    } else if let Ok(dirs) = std::fs::read_dir(&root) {
+        for dir_entry in dirs.flatten() {
+            let path = dir_entry.path();
+            if !path.is_dir() {
                 continue;
             }
-            let is_image = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(|ext| {
-                    matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "png" | "jpg" | "jpeg" | "webp"
-                    )
-                })
-                .unwrap_or(false);
-            if !is_image {
-                continue;
-            }
-            entries.push(entry_for(&path, &game_id, &title));
+            let fallback = dir_entry.file_name().to_string_lossy().to_string();
+            collect_dir(&path, &fallback, &titles, &mut entries);
         }
     }
 
     entries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     entries
+}
+
+fn collect_dir(
+    dir: &Path,
+    fallback_id: &str,
+    titles: &HashMap<&str, &str>,
+    entries: &mut Vec<ScreenshotEntry>,
+) {
+    let meta = std::fs::read_to_string(dir.join("game.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<GameMeta>(&raw).ok());
+    let game_id = meta
+        .as_ref()
+        .map(|meta| meta.id.as_str())
+        .unwrap_or(fallback_id);
+    let title = titles
+        .get(game_id)
+        .map(|title| title.to_string())
+        .or_else(|| meta.as_ref().map(|meta| meta.title.clone()))
+        .unwrap_or_else(|| game_id.to_string());
+
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for file in files.flatten() {
+        let path = file.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_image = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            })
+            .unwrap_or(false);
+        if is_image {
+            entries.push(entry_for(&path, game_id, &title));
+        }
+    }
 }
 
 pub fn delete(path: &str) -> Result<(), String> {

@@ -12,6 +12,10 @@ pub struct LaunchOptions {
     pub mangohud: bool,
     pub mangohud_config: String,
     pub gamemode: bool,
+    pub vulkan_overlay: bool,
+    pub overlay_layer_dir: Option<PathBuf>,
+    pub overlay_socket: Option<PathBuf>,
+    pub overlay_library: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -22,6 +26,10 @@ impl Default for LaunchOptions {
             mangohud: false,
             mangohud_config: String::new(),
             gamemode: false,
+            vulkan_overlay: false,
+            overlay_layer_dir: None,
+            overlay_socket: None,
+            overlay_library: None,
         }
     }
 }
@@ -143,17 +151,64 @@ fn epic_uri(app_name: &str) -> String {
     format!("com.epicgames.launcher://apps/{app_name}?action=launch&silent=true")
 }
 
-fn epic_uri_plan(game: &Game) -> Option<Plan> {
+fn overlay_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
+    if !cfg!(target_os = "linux") || !options.vulkan_overlay {
+        return;
+    }
+    let (Some(dir), Some(socket)) = (&options.overlay_layer_dir, &options.overlay_socket) else {
+        return;
+    };
+    env.push(("AUERA_OVERLAY".into(), "1".into()));
+    env.push((
+        "AUERA_OVERLAY_SOCKET".into(),
+        socket.to_string_lossy().to_string(),
+    ));
+    env.push((
+        "AUERA_OVERLAY_LOG".into(),
+        dir.join("auera-overlay.log").to_string_lossy().to_string(),
+    ));
+    if let Some(library) = &options.overlay_library {
+        if !library.to_string_lossy().contains(' ') {
+            let mut libraries = vec![library.to_string_lossy().to_string()];
+            if let Some(existing) = std::env::var_os("LD_PRELOAD") {
+                for entry in existing.to_string_lossy().split_whitespace() {
+                    if !libraries.iter().any(|value| value == entry) {
+                        libraries.push(entry.to_string());
+                    }
+                }
+            }
+            env.push(("LD_PRELOAD".into(), libraries.join(" ")));
+        }
+    }
+    let mut paths = vec![dir.clone()];
+    if let Some(existing) = std::env::var_os("VK_ADD_IMPLICIT_LAYER_PATH") {
+        for path in std::env::split_paths(&existing) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        env.push((
+            "VK_ADD_IMPLICIT_LAYER_PATH".into(),
+            joined.to_string_lossy().to_string(),
+        ));
+    }
+}
+
+fn epic_uri_plan(game: &Game, options: &LaunchOptions) -> Option<Plan> {
     if game.manual_exe || !cfg!(unix) || game.source != Source::Epic {
         return None;
     }
     let app_name = crate::scan::epic::egl_app_name(game)?;
     let launcher = crate::scan::epic::launcher()?;
+    let mut env = vec![("PROTON_USE_XALIA".into(), "0".into())];
+    overlay_env(&mut env, options);
     Some(Plan {
         program: launcher,
         args: vec![epic_uri(&app_name)],
         cwd: game.install_dir.clone(),
-        env: Vec::new(),
+        env,
         gamemode: false,
         mangohud: false,
         kind: PlanKind::EpicUri,
@@ -171,7 +226,7 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
         .unwrap_or(&game.install_dir)
         .to_path_buf();
 
-    if let Some(plan) = epic_uri_plan(game) {
+    if let Some(plan) = epic_uri_plan(game, options) {
         return Ok(plan);
     }
 
@@ -211,6 +266,7 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
             compat.to_string_lossy().to_string(),
         ),
         ("WINEPREFIX".into(), prefix.to_string_lossy().to_string()),
+        ("PROTON_USE_XALIA".into(), "0".into()),
     ];
     if !options.wine_debug.trim().is_empty() {
         env.push(("WINEDEBUG".into(), options.wine_debug.clone()));
@@ -223,6 +279,7 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
     }
     env.extend(source_env(game));
     mangohud_env(&mut env, options);
+    overlay_env(&mut env, options);
     let mut args = vec!["run".into(), executable.to_string_lossy().to_string()];
     args.extend(source_args(game));
 
@@ -270,6 +327,7 @@ fn native(
     };
     let mut env = source_env(game);
     mangohud_env(&mut env, options);
+    overlay_env(&mut env, options);
     Ok(Plan {
         program,
         args,
@@ -351,6 +409,37 @@ mod tests {
             PathBuf::from("/tmp"),
         );
         assert_eq!(source_args(&game), vec!["-EpicPortal"]);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn overlay_exporta_ruta_y_socket() {
+        let mut env = Vec::new();
+        let options = LaunchOptions {
+            vulkan_overlay: true,
+            overlay_layer_dir: Some(PathBuf::from("/tmp/auera-layer")),
+            overlay_socket: Some(PathBuf::from("/tmp/auera.sock")),
+            overlay_library: Some(PathBuf::from("/tmp/auera-layer/libauera_overlay_layer.so")),
+            ..Default::default()
+        };
+        overlay_env(&mut env, &options);
+        assert!(env.contains(&("AUERA_OVERLAY".into(), "1".into())));
+        assert!(env.contains(&(
+            "AUERA_OVERLAY_SOCKET".into(),
+            "/tmp/auera.sock".into()
+        )));
+        let path = env
+            .iter()
+            .find(|(key, _)| key == "VK_ADD_IMPLICIT_LAYER_PATH")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(path.split(':').any(|part| part == "/tmp/auera-layer"));
+        let preload = env
+            .iter()
+            .find(|(key, _)| key == "LD_PRELOAD")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(preload.contains("/tmp/auera-layer/libauera_overlay_layer.so"));
     }
 
     #[test]

@@ -162,6 +162,9 @@
     "tabCompat": "Compatibility",
     "tabFiles": "Files",
     "tabArt": "Customization",
+    "tabScreenshots": "Screenshots",
+    "screenshotEmpty": "This game has no screenshots yet.",
+    "screenshotsHint": "Screenshots for this game are saved with F10 while it is running.",
     "achievements": {
       "title": "Trophies",
       "open": "View trophies",
@@ -388,6 +391,8 @@
     "screenshotsEnabled": "Enable F10 screenshots",
     "screenshotsHint": "F10 captures the screen while a game launched by Auera is running. The shortcut only exists during that session.",
     "screenshotHotkey": "Press F10 while in game",
+    "vulkanOverlay": "In-game notifications (experimental)",
+    "vulkanOverlayHint": "Linux/Proton only. Shows the screenshot over the game instead of a desktop notification. Works with Vulkan and OpenGL.",
     "screenshotLoading": "Loading…",
     "screenshotRefresh": "Refresh",
     "screenshotOpenFolder": "Open folder",

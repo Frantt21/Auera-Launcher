@@ -147,13 +147,33 @@ pub fn game_screenshots(app: AppHandle, id: String) {
 }
 
 #[tauri::command]
-pub fn list_screenshots(state: State<Service>) -> Vec<crate::screenshots::ScreenshotEntry> {
-    crate::screenshots::list(&state.games())
+pub async fn list_screenshots(
+    state: State<'_, Service>,
+    game_id: Option<String>,
+) -> Result<Vec<crate::screenshots::ScreenshotEntry>, String> {
+    let game_id = game_id.filter(|id| !id.trim().is_empty());
+    let games = state.games();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::screenshots::list(&games, game_id.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn delete_screenshot(path: String) -> Result<(), String> {
     crate::screenshots::delete(&path)
+}
+
+#[tauri::command]
+pub fn open_screenshot_folder(id: Option<String>) -> Result<(), String> {
+    let path = match id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => crate::screenshots::game_dir(id),
+        None => crate::screenshots::dir(),
+    };
+    std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+    service::open_path(path.to_string_lossy().to_string());
+    Ok(())
 }
 
 #[tauri::command]

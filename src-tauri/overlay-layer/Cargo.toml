@@ -1,0 +1,13 @@
+[package]
+name = "auera-overlay-layer"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ash = "0.38"
+glow = "0.16"
+libc = "0.2"
