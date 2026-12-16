@@ -117,6 +117,7 @@ pub struct Config {
     pub bg_clear_on_leave: bool,
     pub background_fps: u32,
     pub screenshots_enabled: bool,
+    pub vulkan_overlay: bool,
 }
 
 impl Default for Config {
@@ -154,6 +155,7 @@ impl Default for Config {
             bg_clear_on_leave: false,
             background_fps: 30,
             screenshots_enabled: true,
+            vulkan_overlay: false,
         }
     }
 }

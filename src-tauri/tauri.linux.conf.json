@@ -1,0 +1,11 @@
+{
+  "build": {
+    "beforeDevCommand": "npm run overlay:build:debug && npm run dev",
+    "beforeBuildCommand": "npm run build && npm run overlay:build"
+  },
+  "bundle": {
+    "resources": {
+      "overlay-layer/target/release/libauera_overlay_layer.so": "overlay-layer/libauera_overlay_layer.so"
+    }
+  }
+}

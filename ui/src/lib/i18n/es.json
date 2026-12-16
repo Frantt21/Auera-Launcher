@@ -162,6 +162,9 @@
     "tabCompat": "Compatibilidad",
     "tabFiles": "Archivos",
     "tabArt": "Personalización",
+    "tabScreenshots": "Capturas",
+    "screenshotEmpty": "Este juego todavía no tiene capturas.",
+    "screenshotsHint": "Las capturas de este juego se guardan con F10 mientras está en ejecución.",
     "achievements": {
       "title": "Trofeos",
       "open": "Ver trofeos",
@@ -388,6 +391,8 @@
     "screenshotsEnabled": "Activar capturas con F10",
     "screenshotsHint": "F10 captura la pantalla mientras se ejecuta un juego lanzado por Auera. El atajo solo existe durante esa sesión.",
     "screenshotHotkey": "Pulsa F10 durante el juego",
+    "vulkanOverlay": "Notificaciones dentro del juego (experimental)",
+    "vulkanOverlayHint": "Solo Linux/Proton. Muestra la captura sobre el juego en lugar de usar una notificación del escritorio. Compatible con Vulkan y OpenGL.",
     "screenshotLoading": "Cargando…",
     "screenshotRefresh": "Actualizar",
     "screenshotOpenFolder": "Abrir carpeta",

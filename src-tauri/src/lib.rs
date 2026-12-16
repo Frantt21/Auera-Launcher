@@ -13,6 +13,7 @@ pub mod launch;
 pub mod library;
 pub mod minecraft;
 pub mod model;
+pub mod overlay;
 pub mod prefix;
 pub mod prefs;
 pub mod scan;
@@ -130,6 +131,7 @@ pub fn run() {
             commands::game_screenshots,
             commands::list_screenshots,
             commands::delete_screenshot,
+            commands::open_screenshot_folder,
             commands::art_games,
             commands::art_assets,
             commands::art_backgrounds,

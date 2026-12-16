@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "overlay:build": "node scripts/build-overlay.mjs --release",
+    "overlay:build:debug": "node scripts/build-overlay.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

@@ -1879,6 +1879,7 @@
   {/if}
   <Rail
     {view}
+    {selectedId}
     onNavigate={(v) => { view = v; if (v !== "detail") showBackdrop(null); }}
     favorites={favoriteGames}
     {mediaBase}

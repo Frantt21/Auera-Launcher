@@ -47,6 +47,8 @@ pub struct RunningGame {
     pub pid: Option<u32>,
     #[serde(skip)]
     pub external: bool,
+    #[serde(skip)]
+    pub overlay_socket: Option<String>,
 }
 
 pub struct Service {
@@ -129,7 +131,7 @@ impl Service {
     }
 
     fn clear_running(&self) {
-        *self.running.lock().unwrap() = None;
+        let _ = self.running.lock().unwrap().take();
         self.sync_screenshot_shortcut();
         self.emit_running();
     }
@@ -154,7 +156,7 @@ impl Service {
                     let service = app.state::<Service>();
                     if let Err(error) = service.capture_screenshot() {
                         service.log(format!("Captura: {error}"));
-                        service.toast(error);
+                        service.notify_overlay("Captura no realizada", &error, None);
                     }
                 });
             });
@@ -194,10 +196,20 @@ impl Service {
             .get(&running.id)
             .cloned()
             .ok_or("Juego no encontrado")?;
+        // Evita que una notificación anterior salga en la captura de respaldo.
+        if let Some(window) = self.app.get_webview_window("notifications") {
+            let _ = window.hide();
+        }
         let entry = crate::screenshots::capture(&game)?;
         let _ = self.app.emit("screenshot-saved", &entry);
         self.log(format!("Captura guardada: {}", entry.path));
-        self.toast("Captura guardada".into());
+        let thumb = entry.path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some(path) = crate::media::allowed(&thumb) {
+                let _ = crate::media::warm(&path, 360);
+            }
+        });
+        self.notify_overlay("Captura guardada", &entry.title, Some(&entry.path));
         Ok(entry)
     }
 
@@ -405,6 +417,154 @@ impl Service {
         let _ = self.app.emit("toast", msg);
     }
 
+    /// Muestra una notificación en la ventana overlay, que sí puede quedar
+    /// encima del juego cuando la ventana principal está oculta.
+    pub fn notify_overlay(&self, title: &str, message: &str, image: Option<&str>) {
+        if let Some(socket) = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|running| running.overlay_socket.clone())
+        {
+            let scale = self
+                .app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| monitor.scale_factor())
+                .unwrap_or(1.0);
+            match crate::overlay::send_toast(
+                std::path::Path::new(&socket),
+                title,
+                message,
+                image.map(std::path::Path::new),
+                scale as f32,
+            ) {
+                Ok(()) => return,
+                Err(error) => self.log(format!("Overlay: {error}")),
+            }
+        }
+        if (image.is_none()
+            || self.capture_covers_monitor(image)
+            || self.active_window_fullscreen())
+            && self.native_notification(title, message, image)
+        {
+            self.log("Notificación nativa enviada".into());
+            return;
+        }
+        let payload = serde_json::json!({
+            "title": title,
+            "message": message,
+            "image": image.map(|path| {
+                crate::media::url(std::path::Path::new(path), 240)
+            }),
+        });
+        if let Some(window) = self.app.get_webview_window("notifications") {
+            if let Ok(Some(monitor)) = self.app.primary_monitor() {
+                let scale = monitor.scale_factor();
+                let x = monitor.position().x + (16.0 * scale) as i32;
+                let y = monitor.position().y + (16.0 * scale) as i32;
+                let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+            let _ = window.emit("overlay-notify", payload);
+            // No debe activarse al mostrarse: si roba el foco, algunos juegos
+            // en pantalla completa se minimizan.
+            let _ = window.set_focusable(false);
+            let _ = window.set_always_on_top(true);
+            // En Linux, set_ignore_cursor_events usa la GdkWindow interna:
+            // solo existe después de mostrar/realizar la ventana.
+            let _ = window.show();
+            let _ = window.set_ignore_cursor_events(true);
+            self.log("Overlay Tauri mostrado".into());
+            return;
+        }
+        self.toast(message.to_string());
+    }
+
+    fn capture_covers_monitor(&self, path: Option<&str>) -> bool {
+        let Some(path) = path else {
+            return false;
+        };
+        let Ok((width, height)) = image::image_dimensions(path) else {
+            return false;
+        };
+        let captured = width as f64 * height as f64;
+        self.app
+            .available_monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .any(|monitor| {
+                let size = monitor.size();
+                let area = size.width as f64 * size.height as f64;
+                area > 0.0 && captured / area >= 0.75
+            })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn active_window_fullscreen(&self) -> bool {
+        let Ok(output) = std::process::Command::new("xprop")
+            .args(["-root", "_NET_ACTIVE_WINDOW"])
+            .output()
+        else {
+            return false;
+        };
+        if !output.status.success() {
+            return false;
+        }
+        let root = String::from_utf8_lossy(&output.stdout);
+        let Some(id) = root
+            .split('#')
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+        else {
+            return false;
+        };
+        if id == "0x0" {
+            return false;
+        }
+        let Ok(output) = std::process::Command::new("xprop")
+            .args(["-id", id, "_NET_WM_STATE"])
+            .output()
+        else {
+            return false;
+        };
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("_NET_WM_STATE_FULLSCREEN")
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn active_window_fullscreen(&self) -> bool {
+        false
+    }
+
+    #[cfg(target_os = "linux")]
+    fn native_notification(&self, title: &str, message: &str, icon: Option<&str>) -> bool {
+        let mut command = std::process::Command::new("notify-send");
+        command
+            .arg("--app-name")
+            .arg("Auera")
+            .arg("--expire-time")
+            .arg("3500");
+        if let Some(icon) = icon {
+            command.arg("--icon").arg(icon);
+        }
+        command
+            .arg(title)
+            .arg(message)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn native_notification(&self, _title: &str, _message: &str, _icon: Option<&str>) -> bool {
+        false
+    }
+
     pub fn accent_for(&self, id: &str, prefer_logo: bool) -> Rgb {
         let Some(game) = self.library.lock().unwrap().get(id).cloned() else {
             return DEFAULT_ACCENT;
@@ -505,6 +665,7 @@ impl Service {
                 launching: true,
                 pid: None,
                 external: false,
+                overlay_socket: None,
             });
         }
         self.emit_running();
@@ -594,6 +755,29 @@ impl Service {
             }
         }
 
+        let overlay = if cfg!(target_os = "linux")
+            && game.source != Source::Minecraft
+            && self.cfg.lock().unwrap().vulkan_overlay
+        {
+            match crate::overlay::prepare(&self.app, &game.id) {
+                Ok(layer) => Some(layer),
+                Err(error) => {
+                    self.log(format!("Overlay desactivado: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(layer) = overlay.as_ref() {
+            self.log(format!(
+                "Overlay preparado: {}",
+                layer.socket.display()
+            ));
+            if let Some(running) = self.running.lock().unwrap().as_mut() {
+                running.overlay_socket = Some(layer.socket.to_string_lossy().to_string());
+            }
+        }
         let options = {
             let cfg = self.cfg.lock().unwrap();
             crate::launch::LaunchOptions {
@@ -602,6 +786,10 @@ impl Service {
                 mangohud: cfg.mangohud,
                 mangohud_config: cfg.mangohud_config.clone(),
                 gamemode: cfg.gamemode,
+                vulkan_overlay: overlay.is_some(),
+                overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
+                overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
+                overlay_library: overlay.as_ref().map(|layer| layer.library.clone()),
             }
         };
         let plan = match crate::launch::plan(&game, &self.protons, &options) {

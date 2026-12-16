@@ -26,6 +26,26 @@
         "shadow": true,
         "center": true,
         "visible": true
+      },
+      {
+        "label": "notifications",
+        "title": "Auera",
+        "url": "overlay.html",
+        "width": 380,
+        "height": 116,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false,
+        "center": false,
+        "focusable": false
       }
     ],
     "security": {

@@ -780,12 +780,24 @@ button:disabled {
     background: rgba(255, 255, 255, 0.12);
 }
 
+.rail-home {
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.rail-home:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.09);
+}
+
 .rail-home img {
     display: block;
-    width: 30px;
-    height: 30px;
+    width: 36px;
+    height: 36px;
     object-fit: contain;
-    border-radius: 8px;
     pointer-events: none;
 }
 
@@ -816,7 +828,7 @@ button:disabled {
     color: var(--muted);
     font-size: 12px;
     overflow: hidden;
-    cursor: grab;
+    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -825,6 +837,11 @@ button:disabled {
 
 .rail-fav {
     position: relative;
+}
+
+
+.rail-fav:active {
+    cursor: grab;
 }
 
 .rail-fav.dragging {
@@ -1658,6 +1675,7 @@ button:disabled {
 }
 
 .shot-thumb {
+    position: relative;
     display: block;
     width: 100%;
     aspect-ratio: 16 / 9;
@@ -1666,6 +1684,25 @@ button:disabled {
     background: #050508;
     overflow: hidden;
     cursor: pointer;
+}
+
+.shot-skeleton {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        100deg,
+        rgba(255, 255, 255, 0.045) 20%,
+        rgba(255, 255, 255, 0.12) 40%,
+        rgba(255, 255, 255, 0.045) 60%
+    );
+    background-size: 200% 100%;
+    animation: shot-shimmer 1.15s linear infinite;
+}
+
+@keyframes shot-shimmer {
+    to {
+        background-position: -200% 0;
+    }
 }
 
 .shot-thumb img {
@@ -2136,6 +2173,10 @@ button:disabled {
     transform: scale(1.02);
     outline: 4px solid color-mix(in srgb, var(--glow) 65%, transparent);
     outline-offset: -1px;
+}
+
+.game-card:active {
+    cursor: grab;
 }
 
 .game-card .cover {

@@ -6,6 +6,7 @@
 /.github
 /node_modules
 /src-tauri/target
+/src-tauri/overlay-layer/target
 /ui/dist/assets
 
 # Claves de las APIs
