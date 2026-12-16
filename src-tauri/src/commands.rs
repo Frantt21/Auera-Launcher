@@ -608,6 +608,27 @@ pub fn set_backdrop_view(state: State<Service>, id: String, x: f32, y: f32, zoom
 }
 
 #[tauri::command]
+pub fn set_banner_background(state: State<Service>, id: String, enabled: bool) {
+    let mut changed = false;
+    {
+        let mut lib = state.library.lock().unwrap();
+        if let Some(game) = lib.get_mut(&id) {
+            if game.banner_background != enabled {
+                game.banner_background = enabled;
+                game.art_rev = game.art_rev.wrapping_add(1);
+                changed = true;
+            }
+        }
+        if changed {
+            lib.save();
+        }
+    }
+    if changed {
+        state.emit_library();
+    }
+}
+
+#[tauri::command]
 pub fn update_game(state: State<Service>, game: Game) {
     let mut lib = state.library.lock().unwrap();
     if let Some(stored) = lib.get_mut(&game.id) {

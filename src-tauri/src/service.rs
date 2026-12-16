@@ -626,6 +626,12 @@ impl Service {
 
     pub fn backdrop_for(&self, id: &str) -> Option<String> {
         let game = self.library.lock().unwrap().get(id).cloned()?;
+        if game.banner_background {
+            if let Some(source) = game.art.hero.clone().filter(|p| p.is_file()) {
+                let path = backdrop::generate(&game.id, &source)?;
+                return Some(crate::media::url(&path, 0));
+            }
+        }
         if let Some(source) = game.art.background.clone().filter(|p| p.is_file()) {
             let path = backdrop::generate(&game.id, &source)?;
             return Some(crate::media::url(&path, 0));

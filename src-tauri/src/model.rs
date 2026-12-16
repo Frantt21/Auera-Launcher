@@ -178,6 +178,8 @@ pub struct Game {
     #[serde(default)]
     pub art_rev: u64,
     #[serde(default)]
+    pub banner_background: bool,
+    #[serde(default)]
     pub tier: Tier,
     /// Encuadre del fondo: desplazamiento normalizado (-1..1) y zoom (>= 1).
     #[serde(default)]
@@ -215,6 +217,7 @@ impl Game {
             sgdb_id: None,
             rawg_id: None,
             art_rev: 0,
+            banner_background: false,
             tier: Tier::Unknown,
             bg_x: 0.0,
             bg_y: 0.0,
@@ -313,5 +316,6 @@ mod tests {
         assert_eq!(game.bg_x, 0.0);
         assert_eq!(game.bg_y, 0.0);
         assert_eq!(game.bg_zoom, 1.0);
+        assert!(!game.banner_background);
     }
 }

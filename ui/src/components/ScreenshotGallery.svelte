@@ -215,7 +215,7 @@
     data-gamepad-label={$t("common.close")}
   >
     <div
-      class="modal glass shot-preview-modal"
+      class="modal glass shot-preview-modal has-head"
       role="dialog"
       aria-modal="true"
       tabindex="-1"
@@ -227,13 +227,26 @@
         }
       }}
     >
-      <div class="shot-preview-head">
-        <strong>{shotPreview.title}</strong>
-        <span>{shotDate(shotPreview.createdAt)}</span>
+      <header class="modal-head">
+        <div class="shot-preview-head">
+          <strong>{shotPreview.title}</strong>
+          <span>{shotDate(shotPreview.createdAt)}</span>
+        </div>
+        <button
+          type="button"
+          class="modal-close"
+          data-gamepad-skip
+          onclick={() => (shotPreview = null)}
+          aria-label={$t("common.close")}
+          title={$t("common.close")}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div class="modal-body">
+        <img src={mediaUrl(mediaBase, shotPreview.path)} alt={shotPreview.title} />
       </div>
-      <img src={mediaUrl(mediaBase, shotPreview.path)} alt={shotPreview.title} />
       <div class="side-footer">
-        <button class="ghost" onclick={() => (shotPreview = null)}>{$t("common.close")}</button>
         <button class="danger2" onclick={() => { shotToDelete = shotPreview; shotPreview = null; }}>
           {$t("common.delete")}
         </button>
