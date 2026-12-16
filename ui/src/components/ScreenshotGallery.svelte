@@ -4,6 +4,7 @@
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import Spinner from "./Spinner.svelte";
   import { mediaUrl } from "../lib/tauri";
   import { portal } from "../lib/portal";
   import { t } from "../lib/i18n";
@@ -142,7 +143,13 @@
     <p class="side-hint">{hint}</p>
   {/if}
   <div class="side-row" style="margin-top:10px;">
-    <button class="ghost" onclick={loadScreenshots} disabled={shotsBusy}>
+    <button
+      class="ghost btn-loading"
+      onclick={loadScreenshots}
+      disabled={shotsBusy}
+      aria-busy={shotsBusy}
+    >
+      {#if shotsBusy}<Spinner size={14} />{/if}
       {shotsBusy ? $t("settings.screenshotLoading") : $t("settings.screenshotRefresh")}
     </button>
     <button class="ghost" onclick={openFolder}>{$t("settings.screenshotOpenFolder")}</button>

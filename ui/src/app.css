@@ -29,6 +29,11 @@ body,
     user-select: none;
 }
 
+body {
+    background: var(--bg);
+    border-radius: var(--radius);
+}
+
 /* Recorta el contenido para dibujar las esquinas redondeadas de la ventana. */
 .shell {
     position: relative;
@@ -136,6 +141,13 @@ button.ghost.mc-remove:focus-visible {
 button:disabled {
     opacity: 0.55;
     cursor: default;
+}
+
+button.btn-loading {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
 }
 
 .dropdown {
@@ -1632,6 +1644,12 @@ button:disabled {
     color: var(--muted);
 }
 
+.art-loading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
 .art-games {
     display: flex;
     flex-wrap: wrap;
@@ -2286,6 +2304,7 @@ button:disabled {
 }
 
 .art-tile {
+    position: relative;
     padding: 0;
     border: 1px solid transparent;
     border-radius: 10px;
@@ -2293,6 +2312,19 @@ button:disabled {
     aspect-ratio: var(--tile-ratio, 16 / 9);
     overflow: hidden;
     cursor: pointer;
+}
+
+.art-tile.applying {
+    border-color: var(--accent);
+}
+
+.art-tile-busy {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(8, 8, 12, 0.55);
+    color: var(--accent);
 }
 
 .art-tile:hover {

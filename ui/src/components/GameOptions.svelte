@@ -8,6 +8,7 @@
   import Icon from "./Icon.svelte";
   import MinecraftPanel from "./MinecraftPanel.svelte";
   import ScreenshotGallery from "./ScreenshotGallery.svelte";
+  import Spinner from "./Spinner.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -40,6 +41,7 @@
   let artBusy = false;
   let artTab = "hero";
   let artApplied = null;
+  let artApplying = null;
   let artPreview = {};
   let previewKey = "";
   let backgroundFetched = false;
@@ -182,9 +184,15 @@
   }
 
   async function applyArt(asset) {
-    await invoke("art_apply", { id: game.id, slot: asset.slot, url: asset.url });
-    artApplied = asset.url;
-    onChanged();
+    if (artApplying) return;
+    artApplying = asset.url;
+    try {
+      await invoke("art_apply", { id: game.id, slot: asset.slot, url: asset.url });
+      artApplied = asset.url;
+      onChanged();
+    } finally {
+      artApplying = null;
+    }
   }
 
   // Imagen del disco para el tipo abierto; el backend la copia y la valida.
@@ -471,6 +479,7 @@
           <input
             bind:value={artQuery}
             placeholder={game.title}
+            disabled={artBusy}
             oninput={onArtInput}
             onkeydown={(e) => {
               if (e.key === "Enter") {
@@ -479,12 +488,21 @@
               }
             }}
           />
-          <button type="button" class="ghost" onclick={submitArtSearch}>{$t("common.search")}</button>
+          <button
+            type="button"
+            class="ghost btn-loading"
+            disabled={artBusy}
+            aria-busy={artBusy}
+            onclick={submitArtSearch}
+          >
+            {#if artBusy}<Spinner size={14} />{/if}
+            {$t("common.search")}
+          </button>
         </div>
       {/if}
 
       {#if artBusy}
-        <div class="art-hint">{$t("detail.loading")}</div>
+        <div class="art-hint art-loading"><Spinner size={14} />{$t("detail.loading")}</div>
       {:else if artTab !== "background" && artGames.length > 1}
         <div class="art-games">
           {#each artGames as [id, name]}
@@ -514,10 +532,16 @@
             <button
               class="art-tile"
               class:applied={asset.url === artApplied}
+              class:applying={asset.url === artApplying}
+              disabled={Boolean(artApplying)}
+              aria-busy={asset.url === artApplying}
               title={asset.width ? `${asset.source} · ${asset.width}×${asset.height}` : asset.source}
               onclick={() => applyArt(asset)}
             >
               <img src={asset.thumb} alt="" loading="lazy" />
+              {#if asset.url === artApplying}
+                <span class="art-tile-busy"><Spinner size={20} /></span>
+              {/if}
             </button>
           {/each}
         </div>

@@ -6,6 +6,7 @@
   import Icon from "./Icon.svelte";
   import GameOptions from "./GameOptions.svelte";
   import AchievementsDialog from "./AchievementsDialog.svelte";
+  import Spinner from "./Spinner.svelte";
   import { t } from "../lib/i18n";
 
   export let game;
@@ -298,6 +299,7 @@
         <button
           class="detail-play"
           class:in-game={isRunning}
+          class:btn-loading={busy || (isRunning && (running.launching || stopping))}
           style={`--glow:${glow};--glow-ink:${glowInk};`}
           disabled={busy || repairBusy || game.blocked || (isRunning
             ? stopping || running.launching
@@ -309,6 +311,7 @@
               : undefined}
           onclick={isRunning ? stop : play}
         >
+          {#if busy || (isRunning && (running.launching || stopping))}<Spinner size={16} />{/if}
           {isRunning
             ? running.launching
               ? $t("detail.launching")

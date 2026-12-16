@@ -1,5 +1,6 @@
 <script>
   import Icon from "./Icon.svelte";
+  import Spinner from "./Spinner.svelte";
   import { portal } from "../lib/portal";
   import { t } from "../lib/i18n";
 
@@ -57,10 +58,12 @@
         </button>
         <button
           type="button"
-          class={danger ? "danger2" : "primary"}
+          class={danger ? "danger2 btn-loading" : "primary btn-loading"}
           disabled={busy}
+          aria-busy={busy}
           onclick={onConfirm}
         >
+          {#if busy}<Spinner size={14} />{/if}
           {confirmLabel || $t("common.confirm")}
         </button>
       </div>
