@@ -6,6 +6,7 @@
   import Dropdown from "./Dropdown.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ScreenshotGallery from "./ScreenshotGallery.svelte";
+  import Spinner from "./Spinner.svelte";
   import steamPanel from "../assets/launchers/steam.png";
   import epicPanel from "../assets/launchers/epic-games.png";
   import heroicPanel from "../assets/launchers/heroic-games.png";
@@ -527,7 +528,13 @@
             </button>
           </div>
           <div class="side-row" style="margin-top:12px;">
-            <button class="primary" disabled={busy.scanning} onclick={onScan}>
+            <button
+              class="primary btn-loading"
+              disabled={busy.scanning}
+              aria-busy={busy.scanning}
+              onclick={onScan}
+            >
+              {#if busy.scanning}<Spinner size={14} />{/if}
               {busy.scanning ? $t("settings.scanning") : $t("settings.scanNow")}
             </button>
           </div>
@@ -712,7 +719,13 @@
             {$t("settings.downloadArt")}
           </label>
           <div class="side-row" style="margin-top:8px;">
-            <button class="ghost" disabled={busy.art} onclick={onFetchArt}>
+            <button
+              class="ghost btn-loading"
+              disabled={busy.art}
+              aria-busy={busy.art}
+              onclick={onFetchArt}
+            >
+              {#if busy.art}<Spinner size={14} />{/if}
               {busy.art ? $t("settings.syncing") : $t("settings.syncArt")}
             </button>
           </div>
@@ -725,7 +738,13 @@
             {$t("settings.checkCompat")}
           </label>
           <div class="side-row" style="margin-top:8px;">
-            <button class="ghost" disabled={busy.tiers} onclick={onFetchTiers}>
+            <button
+              class="ghost btn-loading"
+              disabled={busy.tiers}
+              aria-busy={busy.tiers}
+              onclick={onFetchTiers}
+            >
+              {#if busy.tiers}<Spinner size={14} />{/if}
               {busy.tiers ? $t("settings.syncing") : $t("settings.syncTiers")}
             </button>
           </div>
@@ -908,7 +927,14 @@
 
       <div class="side-footer">
         <button type="button" class="ghost" disabled={manualBusy} onclick={closeManualModal}>{$t("common.cancel")}</button>
-        <button type="button" class="primary" disabled={manualBusy || !manualExe.trim()} onclick={submitManualGame}>
+        <button
+          type="button"
+          class="primary btn-loading"
+          disabled={manualBusy || !manualExe.trim()}
+          aria-busy={manualBusy}
+          onclick={submitManualGame}
+        >
+          {#if manualBusy}<Spinner size={14} />{/if}
           {manualBusy ? $t("settings.addingGame") : $t("settings.addManualConfirm")}
         </button>
       </div>
