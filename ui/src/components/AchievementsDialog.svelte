@@ -61,7 +61,7 @@
   data-gamepad-label={$t("common.close")}
 >
   <div
-    class="modal glass achievements-modal"
+    class="modal glass achievements-modal has-head"
     role="dialog"
     aria-modal="true"
     aria-label={$t("detail.achievements.dialogTitle", { values: { name: game.title } })}
@@ -75,7 +75,7 @@
           <p>{game.title}</p>
         </div>
       </div>
-      <button class="ghost ach-close" onclick={onClose} aria-label={$t("common.close")} title={$t("common.close")}>
+      <button class="modal-close ach-close" data-gamepad-skip onclick={onClose} aria-label={$t("common.close")} title={$t("common.close")}>
         <Icon name="close" size={18} />
       </button>
     </header>
@@ -144,30 +144,24 @@
         {/if}
       {/if}
     </div>
-
-    <footer class="ach-dialog-foot">
-      <button class="ghost" onclick={onClose}>{$t("common.close")}</button>
-    </footer>
   </div>
 </div>
 
 <style>
   .achievements-modal {
     width: min(760px, 94vw);
+    height: min(720px, 86vh);
     max-height: 86vh;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
   }
 
   .ach-dialog-head {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
     padding: 18px 20px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .ach-dialog-title {
@@ -206,13 +200,12 @@
 
   .ach-close {
     flex: 0 0 auto;
-    padding: 8px;
-    border-radius: 50%;
   }
 
   .ach-body {
+    flex: 1 1 auto;
     min-height: 0;
-    padding: 14px 20px 4px;
+    padding: 14px 20px 16px;
     overflow: auto;
   }
 
@@ -356,12 +349,5 @@
 
   .ach-item.unlocked .ach-state {
     color: var(--accent);
-  }
-
-  .ach-dialog-foot {
-    display: flex;
-    justify-content: flex-end;
-    padding: 12px 20px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 </style>

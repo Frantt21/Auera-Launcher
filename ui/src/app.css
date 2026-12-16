@@ -1227,7 +1227,7 @@ button:disabled {
     justify-content: center;
     border: none;
     border-radius: 50%;
-    background: rgba(8, 8, 11, 0.58);
+    background: var(--glass);
     backdrop-filter: blur(18px);
     color: var(--text);
     cursor: pointer;
@@ -1613,9 +1613,9 @@ button:disabled {
 .art-search input {
     flex: 1;
     padding: 8px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
     border-radius: 10px;
-    background: var(--surface);
+    background: rgba(255, 255, 255, 0.1);
     color: var(--text);
     font: inherit;
     font-size: 13px;
