@@ -1026,6 +1026,31 @@ fn split_extra(value: &str) -> Vec<String> {
     value.split_whitespace().map(str::to_string).collect()
 }
 
+fn is_env_name(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn split_extra_env(value: &str, env: &mut Vec<(String, String)>) -> Vec<String> {
+    let mut args = Vec::new();
+    for token in split_extra(value) {
+        let assignment = token
+            .split_once('=')
+            .filter(|(key, _)| is_env_name(key));
+        if let Some((key, value)) = assignment {
+            if let Some(existing) = env.iter_mut().find(|(name, _)| name == key) {
+                existing.1 = value.to_string();
+            } else {
+                env.push((key.to_string(), value.to_string()));
+            }
+        } else {
+            args.push(token);
+        }
+    }
+    args
+}
+
 fn replace_placeholders(value: &str, vars: &HashMap<&str, String>) -> String {
     let mut out = value.to_string();
     for (key, replacement) in vars {
@@ -1045,6 +1070,7 @@ fn replace_placeholders(value: &str, vars: &HashMap<&str, String>) -> String {
 pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
     pub log_path: PathBuf,
     pub version: String,
@@ -1188,13 +1214,14 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
     vars.insert("quickPlayRealms", String::new());
 
     let mut args = Vec::new();
+    let mut env = Vec::new();
     for arg in resolved.jvm {
         let value = replace_placeholders(&arg, &vars);
         if !value.is_empty() {
             args.push(value);
         }
     }
-    args.extend(split_extra(&settings.jvm_args));
+    args.extend(split_extra_env(&settings.jvm_args, &mut env));
     if !args
         .iter()
         .any(|arg| arg.starts_with("-Djava.library.path="))
@@ -1212,7 +1239,7 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
     for arg in resolved.game {
         args.push(replace_placeholders(&arg, &vars));
     }
-    args.extend(split_extra(&settings.game_args));
+    args.extend(split_extra_env(&settings.game_args, &mut env));
 
     ensure_dir(&root.join("logs"))?;
     let stamp = std::time::SystemTime::now()
@@ -1225,6 +1252,7 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
     Ok(Launch {
         program: java,
         args,
+        env,
         cwd: root,
         log_path,
         version: resolved.id,
@@ -1244,6 +1272,9 @@ pub fn spawn(launch: &Launch) -> Result<Child, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (key, value) in &launch.env {
+        command.env(key, value);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -2432,6 +2463,49 @@ mod tests {
         assert!(downloads
             .iter()
             .all(|(_, url)| !url.ends_with("jinput-platform-2.0.5.jar")));
+    }
+
+    #[test]
+    fn argumentos_extra_extraen_variables_de_entorno() {
+        let mut env = Vec::new();
+        let args = split_extra_env(
+            "-Xmx4G DRI_PRIME=1 --fullscreen -Dfoo=bar vblank_mode=0",
+            &mut env,
+        );
+        assert_eq!(args, vec!["-Xmx4G", "--fullscreen", "-Dfoo=bar"]);
+        assert_eq!(
+            env,
+            vec![
+                ("DRI_PRIME".into(), "1".into()),
+                ("vblank_mode".into(), "0".into()),
+            ]
+        );
+        assert_eq!(split_extra_env("---junk=1", &mut env), vec!["---junk=1"]);
+        assert_eq!(env.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_aplica_variables_de_entorno() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("auera-mc-env-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("check.sh");
+        fs::write(&script, "#!/bin/sh\nprintf '%s' \"$DRI_PRIME\" > env.txt\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let launch = Launch {
+            program: script,
+            args: Vec::new(),
+            env: vec![("DRI_PRIME".into(), "1".into())],
+            cwd: dir.clone(),
+            log_path: dir.join("log.txt"),
+            version: "test".into(),
+        };
+        let mut child = spawn(&launch).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(fs::read_to_string(dir.join("env.txt")).unwrap(), "1");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
