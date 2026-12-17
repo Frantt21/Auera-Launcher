@@ -388,6 +388,10 @@ pub fn default_root() -> PathBuf {
         .unwrap_or_else(|| home.join(".minecraft"))
 }
 
+pub fn screenshots_dir() -> PathBuf {
+    MinecraftSettings::load().root().join("screenshots")
+}
+
 fn default_username() -> String {
     let raw = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))

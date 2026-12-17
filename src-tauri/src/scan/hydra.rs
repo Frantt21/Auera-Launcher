@@ -52,13 +52,24 @@ pub fn installed() -> Vec<HydraGame> {
 }
 
 pub fn launcher_dirs() -> Vec<PathBuf> {
-    let mut dirs = vec![home_dir().join(".config/hydralauncher")];
+    let mut dirs = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    };
+    push(home_dir().join(".config/hydralauncher"));
+    push(home_dir().join(".config/hydralauncher-native"));
+    if let Some(config) = dirs::config_dir() {
+        push(config.join("hydralauncher-native"));
+    }
     if let Some(data) = dirs::data_dir() {
-        dirs.push(data.join("hydralauncher"));
+        push(data.join("hydralauncher"));
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
-        dirs.push(PathBuf::from(&appdata).join("hydra"));
-        dirs.push(PathBuf::from(appdata).join("hydralauncher"));
+        push(PathBuf::from(&appdata).join("hydra"));
+        push(PathBuf::from(&appdata).join("hydralauncher"));
+        push(PathBuf::from(appdata).join("hydralauncher-native"));
     }
     dirs
 }
@@ -277,6 +288,11 @@ mod tests {
         format!(
             "{{{start}\"title\":\"Juego ñ\",\"objectId\":\"{id}\",\"shop\":\"custom\",\"executablePath\":\"{exe}\",\"playTimeInMilliseconds\":600000{extra}}}",
         )
+    }
+
+    #[test]
+    fn incluye_los_prefijos_del_cliente_nuevo() {
+        assert!(launcher_dirs().contains(&home_dir().join(".config/hydralauncher-native")));
     }
 
     #[test]
