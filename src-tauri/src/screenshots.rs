@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::config;
-use crate::model::Game;
+use crate::model::{Game, Source};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +47,20 @@ fn safe_name(value: &str) -> String {
 
 pub fn game_dir(game_id: &str) -> PathBuf {
     dir().join(safe_name(game_id))
+}
+
+pub fn folder_for(game_id: &str) -> PathBuf {
+    if game_id == crate::minecraft::GAME_ID {
+        return crate::minecraft::screenshots_dir();
+    }
+    game_dir(game_id)
+}
+
+pub fn is_minecraft_screenshot(path: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(crate::minecraft::screenshots_dir()) else {
+        return false;
+    };
+    path.starts_with(root)
 }
 
 fn now_millis() -> u128 {
@@ -209,8 +223,21 @@ fn capture_to(path: &Path) -> Result<(), String> {
 /// Capturas locales ordenadas de más reciente a más antigua. Si se indica
 /// `only`, solo se recorre la carpeta de ese juego.
 pub fn list(games: &[Game], only: Option<&str>) -> Vec<ScreenshotEntry> {
-    let root = dir();
-    let _ = std::fs::create_dir_all(&root);
+    list_from(
+        games,
+        only,
+        &dir(),
+        &crate::minecraft::screenshots_dir(),
+    )
+}
+
+fn list_from(
+    games: &[Game],
+    only: Option<&str>,
+    root: &Path,
+    minecraft: &Path,
+) -> Vec<ScreenshotEntry> {
+    let _ = std::fs::create_dir_all(root);
     let titles: HashMap<&str, &str> = games
         .iter()
         .map(|game| (game.id.as_str(), game.title.as_str()))
@@ -218,15 +245,23 @@ pub fn list(games: &[Game], only: Option<&str>) -> Vec<ScreenshotEntry> {
     let mut entries = Vec::new();
 
     if let Some(id) = only {
-        collect_dir(&game_dir(id), id, &titles, &mut entries);
-    } else if let Ok(dirs) = std::fs::read_dir(&root) {
-        for dir_entry in dirs.flatten() {
-            let path = dir_entry.path();
-            if !path.is_dir() {
-                continue;
+        collect_dir(&root.join(safe_name(id)), id, &titles, &mut entries);
+        if id == crate::minecraft::GAME_ID {
+            collect_dir(minecraft, id, &titles, &mut entries);
+        }
+    } else {
+        if let Ok(dirs) = std::fs::read_dir(root) {
+            for dir_entry in dirs.flatten() {
+                let path = dir_entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let fallback = dir_entry.file_name().to_string_lossy().to_string();
+                collect_dir(&path, &fallback, &titles, &mut entries);
             }
-            let fallback = dir_entry.file_name().to_string_lossy().to_string();
-            collect_dir(&path, &fallback, &titles, &mut entries);
+        }
+        if games.iter().any(|game| game.source == Source::Minecraft) {
+            collect_dir(minecraft, crate::minecraft::GAME_ID, &titles, &mut entries);
         }
     }
 
@@ -280,18 +315,59 @@ fn collect_dir(
 pub fn delete(path: &str) -> Result<(), String> {
     let root = std::fs::canonicalize(dir()).map_err(|error| error.to_string())?;
     let target = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
-    if !target.starts_with(&root) || !target.is_file() {
+    let in_app = target.starts_with(&root);
+    if (!in_app && !is_minecraft_screenshot(&target)) || !target.is_file() {
         return Err("La captura no pertenece a Auera".into());
     }
     std::fs::remove_file(&target).map_err(|error| error.to_string())?;
-    if let Some(parent) = target.parent() {
-        if parent != root
-            && std::fs::read_dir(parent)
-                .map(|mut dir| dir.next().is_none())
-                .unwrap_or(false)
-        {
-            let _ = std::fs::remove_dir(parent);
+    if in_app {
+        if let Some(parent) = target.parent() {
+            if parent != root
+                && std::fs::read_dir(parent)
+                    .map(|mut dir| dir.next().is_none())
+                    .unwrap_or(false)
+            {
+                let _ = std::fs::remove_dir(parent);
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incluye_capturas_de_minecraft() {
+        let base = std::env::temp_dir().join(format!("auera-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let app = base.join("app");
+        let mc = base.join("minecraft/screenshots");
+        std::fs::create_dir_all(app.join("minecraft")).unwrap();
+        std::fs::create_dir_all(&mc).unwrap();
+        std::fs::write(app.join("minecraft/shot-1.png"), b"").unwrap();
+        std::fs::write(mc.join("2026-01-01_00.00.00.png"), b"").unwrap();
+        std::fs::write(mc.join("2026-01-01_00.00.00.png~"), b"").unwrap();
+        let game = Game::new(
+            crate::minecraft::GAME_ID.into(),
+            "Minecraft".into(),
+            Source::Minecraft,
+            base.join("minecraft"),
+        );
+
+        let entries = list_from(&[game.clone()], Some(crate::minecraft::GAME_ID), &app, &mc);
+        assert_eq!(entries.len(), 2);
+        assert!(entries
+            .iter()
+            .all(|entry| entry.game_id == crate::minecraft::GAME_ID && entry.title == "Minecraft"));
+        assert!(entries.iter().any(|entry| entry.path.ends_with("shot-1.png")));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.path.ends_with("2026-01-01_00.00.00.png")));
+
+        let all = list_from(&[game], None, &app, &mc);
+        assert_eq!(all.len(), 2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

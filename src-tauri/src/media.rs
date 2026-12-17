@@ -67,7 +67,7 @@ pub fn respond(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
 
 fn inside(path: &Path) -> bool {
     let root = std::fs::canonicalize(crate::config::data_dir()).unwrap_or_else(|_| crate::config::data_dir());
-    path.starts_with(root)
+    path.starts_with(root) || crate::screenshots::is_minecraft_screenshot(path)
 }
 
 /// Solo se sirve y prepara arte dentro del directorio de datos de la app.

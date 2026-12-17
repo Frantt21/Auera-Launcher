@@ -168,7 +168,7 @@ pub fn delete_screenshot(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_screenshot_folder(id: Option<String>) -> Result<(), String> {
     let path = match id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
-        Some(id) => crate::screenshots::game_dir(id),
+        Some(id) => crate::screenshots::folder_for(id),
         None => crate::screenshots::dir(),
     };
     std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
