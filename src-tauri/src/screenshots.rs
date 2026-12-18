@@ -63,6 +63,15 @@ pub fn is_minecraft_screenshot(path: &Path) -> bool {
     path.starts_with(root)
 }
 
+pub fn allow_asset_dirs(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let scope = app.asset_protocol_scope();
+    for directory in [dir(), crate::minecraft::screenshots_dir()] {
+        let directory = std::fs::canonicalize(&directory).unwrap_or(directory);
+        let _ = scope.allow_directory(directory, true);
+    }
+}
+
 fn now_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

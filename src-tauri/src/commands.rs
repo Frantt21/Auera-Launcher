@@ -148,10 +148,12 @@ pub fn game_screenshots(app: AppHandle, id: String) {
 
 #[tauri::command]
 pub async fn list_screenshots(
+    app: AppHandle,
     state: State<'_, Service>,
     game_id: Option<String>,
 ) -> Result<Vec<crate::screenshots::ScreenshotEntry>, String> {
     let game_id = game_id.filter(|id| !id.trim().is_empty());
+    crate::screenshots::allow_asset_dirs(&app);
     let games = state.games();
     tauri::async_runtime::spawn_blocking(move || {
         crate::screenshots::list(&games, game_id.as_deref())
