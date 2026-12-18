@@ -404,12 +404,19 @@ fn hydra_prefix_of(entry: &hydra::HydraGame) -> Option<(PathBuf, Option<String>)
 
 fn hydra_convention_prefix(object_id: &str) -> Option<(PathBuf, Option<String>)> {
     for base in hydra::launcher_dirs() {
-        for folder in ["wine-prefixes", "prefixes"] {
-            let dir = base.join(folder).join(object_id);
-            for candidate in [dir.clone(), dir.join("pfx")] {
-                if looks_like_prefix(&candidate) {
-                    return Some((candidate.clone(), proton_label(&compat_dir(&candidate))));
-                }
+        if let Some(found) = hydra_prefix_in(&base, object_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn hydra_prefix_in(base: &Path, object_id: &str) -> Option<(PathBuf, Option<String>)> {
+    for folder in ["wine-prefixes", "prefixes"] {
+        let dir = base.join(folder).join(object_id);
+        for candidate in [dir.clone(), dir.join("pfx")] {
+            if looks_like_prefix(&candidate) {
+                return Some((candidate.clone(), proton_label(&compat_dir(&candidate))));
             }
         }
     }
@@ -896,6 +903,21 @@ mod tests {
         );
         game.platform = crate::model::Platform::Linux;
         let found = super::detect_in_root(&game, &base).map(|(path, _)| path);
+        assert_eq!(found, Some(prefix));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn encuentra_prefijo_del_cliente_nuevo_de_hydra() {
+        let base = std::env::temp_dir().join(format!(
+            "auera-hydra-native-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let prefix = base.join("wine-prefixes").join("1265920");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::write(prefix.join("system.reg"), "").unwrap();
+        let found = super::hydra_prefix_in(&base, "1265920").map(|(path, _)| path);
         assert_eq!(found, Some(prefix));
         let _ = std::fs::remove_dir_all(&base);
     }
