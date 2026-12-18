@@ -251,6 +251,7 @@
     "adjustHint": "Arrastra para mover · Rueda para zoom · Esc para cancelar"
   },
   "context": {
+    "play": "Iniciar",
     "settings": "Ajustes",
     "favorite": "Favorito",
     "removeFavorite": "Quitar favorito",

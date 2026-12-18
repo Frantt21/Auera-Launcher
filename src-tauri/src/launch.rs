@@ -38,6 +38,7 @@ impl Default for LaunchOptions {
 pub enum PlanKind {
     Direct,
     EpicUri,
+    SteamUri,
 }
 
 pub struct Plan {
@@ -59,6 +60,27 @@ impl Plan {
         let (program, args) = self.command();
         let mut command = Command::new(program);
         command.args(args).current_dir(&self.cwd);
+        if self.kind == PlanKind::SteamUri {
+            for key in [
+                "LD_PRELOAD",
+                "VK_ADD_IMPLICIT_LAYER_PATH",
+                "AUERA_OVERLAY",
+                "AUERA_OVERLAY_SOCKET",
+                "AUERA_OVERLAY_LOG",
+                "STEAM_COMPAT_DATA_PATH",
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+                "WINEPREFIX",
+                "SteamAppId",
+                "SteamGameId",
+                "PROTON_USE_XALIA",
+                "MANGOHUD",
+                "MANGOHUD_CONFIG",
+                "WINEDEBUG",
+                "WINEDLLOVERRIDES",
+            ] {
+                command.env_remove(key);
+            }
+        }
         for (key, value) in &self.env {
             command.env(key, value);
         }
@@ -116,6 +138,49 @@ fn which(program: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn steam_launcher() -> Option<(PathBuf, Vec<String>)> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(path) = which("steam") {
+            return Some((path, Vec::new()));
+        }
+        for root in crate::scan::steam_roots() {
+            for name in ["steam.sh", "steam"] {
+                let path = root.join(name);
+                if path.is_file() {
+                    return Some((path, Vec::new()));
+                }
+            }
+            if root.to_string_lossy().contains(".var/app/com.valvesoftware.Steam")
+                && which("flatpak").is_some()
+            {
+                return Some((
+                    PathBuf::from("flatpak"),
+                    vec!["run".into(), "com.valvesoftware.Steam".into()],
+                ));
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(path) = which("steam.exe") {
+            return Some((path, Vec::new()));
+        }
+        for root in crate::scan::steam_roots() {
+            let path = root.join("steam.exe");
+            if path.is_file() {
+                return Some((path, Vec::new()));
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        None
+    }
 }
 
 fn mangohud_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
@@ -196,6 +261,33 @@ fn overlay_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
     }
 }
 
+fn steam_plan(game: &Game, _options: &LaunchOptions) -> Option<Plan> {
+    if game.manual_exe || game.source != Source::Steam {
+        return None;
+    }
+    let app_id = game.app_id.or_else(|| {
+        game.id
+            .strip_prefix("steam:")
+            .and_then(|id| id.parse::<u32>().ok())
+    })?;
+    let (program, mut args) = steam_launcher()?;
+    if !crate::steam_config::steam_running() {
+        args.push("-silent".into());
+    }
+    args.push("-applaunch".into());
+    args.push(app_id.to_string());
+    let cwd = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    Some(Plan {
+        program,
+        args,
+        cwd,
+        env: Vec::new(),
+        gamemode: false,
+        mangohud: false,
+        kind: PlanKind::SteamUri,
+    })
+}
+
 fn epic_uri_plan(game: &Game, options: &LaunchOptions) -> Option<Plan> {
     if game.manual_exe || !cfg!(unix) || game.source != Source::Epic {
         return None;
@@ -217,6 +309,10 @@ fn epic_uri_plan(game: &Game, options: &LaunchOptions) -> Option<Plan> {
 
 /// Construye el comando de arranque, usando Proton para juegos de Windows en Linux.
 pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<Plan, String> {
+    if let Some(plan) = steam_plan(game, options) {
+        return Ok(plan);
+    }
+
     let executable = game
         .executable
         .clone()
@@ -391,13 +487,9 @@ mod tests {
         game.platform = Platform::Linux;
         game.executable = Some(PathBuf::from("/bin/true"));
 
-        let plan = plan(&game, &[], &LaunchOptions::default()).unwrap();
-        assert!(plan
-            .env
-            .contains(&("SteamAppId".into(), "252950".into())));
-        assert!(plan
-            .env
-            .contains(&("SteamGameId".into(), "252950".into())));
+        let env = source_env(&game);
+        assert!(env.contains(&("SteamAppId".into(), "252950".into())));
+        assert!(env.contains(&("SteamGameId".into(), "252950".into())));
     }
 
     #[test]

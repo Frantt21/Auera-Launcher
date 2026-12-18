@@ -65,6 +65,7 @@ pub struct Service {
     pub log: Mutex<Vec<String>>,
     pub scanning: AtomicBool,
     pub prefix_scanning: AtomicBool,
+    pub size_scanning: AtomicBool,
     pub art_fetching: AtomicBool,
     pub art_pending: AtomicBool,
     pub tier_fetching: AtomicBool,
@@ -114,6 +115,7 @@ impl Service {
             log: Mutex::new(Vec::new()),
             scanning: AtomicBool::new(false),
             prefix_scanning: AtomicBool::new(false),
+            size_scanning: AtomicBool::new(false),
             art_fetching: AtomicBool::new(false),
             art_pending: AtomicBool::new(false),
             tier_fetching: AtomicBool::new(false),
@@ -807,7 +809,10 @@ impl Service {
                 return Err(format!("{}: {e}", game.title));
             }
         };
-        let external = plan.kind() == crate::launch::PlanKind::EpicUri;
+        let external = matches!(
+            plan.kind(),
+            crate::launch::PlanKind::EpicUri | crate::launch::PlanKind::SteamUri
+        );
         let mut child = match plan.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -1158,6 +1163,7 @@ fn minimize_main_window(app: &AppHandle) {
 pub fn start_background(app: AppHandle) {
     start_asset_warmup(app.clone(), None);
     start_prefix_scan(app.clone());
+    start_size_scan(app.clone());
     start_missing_tiers(app.clone());
     start_gamepad(app);
 }
@@ -1274,6 +1280,7 @@ pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
     start_asset_warmup(app.clone(), None);
     start_tiers(app.clone());
     start_prefix_scan(app.clone());
+    start_size_scan(app.clone());
     Ok(service.games())
 }
 
@@ -1487,6 +1494,49 @@ pub fn start_prefix_scan(app: AppHandle) {
         service.emit_library();
         service.emit_busy();
         service.log("Prefijos detectados".into());
+    });
+}
+
+pub fn start_size_scan(app: AppHandle) {
+    let service = app.state::<Service>();
+    let pending: Vec<(String, PathBuf)> = {
+        let lib = service.library.lock().unwrap();
+        lib.games
+            .iter()
+            .filter(|game| game.size_bytes.is_none() && game.install_dir.is_dir())
+            .map(|game| (game.id.clone(), game.install_dir.clone()))
+            .collect()
+    };
+    if pending.is_empty() || service.size_scanning.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        for (id, path) in pending {
+            if !path.is_dir() {
+                continue;
+            }
+            let size = scan::dir_size(&path);
+            let service = app.state::<Service>();
+            let mut changed = false;
+            {
+                let mut lib = service.library.lock().unwrap();
+                if let Some(game) = lib.get_mut(&id) {
+                    if game.size_bytes.is_none() {
+                        game.size_bytes = Some(size);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    lib.save();
+                }
+            }
+            if changed {
+                service.emit_library();
+            }
+        }
+        let service = app.state::<Service>();
+        service.size_scanning.store(false, Ordering::SeqCst);
+        start_size_scan(app.clone());
     });
 }
 

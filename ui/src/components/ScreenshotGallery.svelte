@@ -1,11 +1,11 @@
 <script>
-  import { invoke } from "@tauri-apps/api/core";
+  import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Spinner from "./Spinner.svelte";
-  import { mediaUrl } from "../lib/tauri";
+  import { mediaUrl, warmMedia } from "../lib/tauri";
   import { portal } from "../lib/portal";
   import { t } from "../lib/i18n";
 
@@ -25,11 +25,15 @@
   let lazyObserver = null;
   let visibleShots = new Set();
   let loadedShots = new Set();
+  let thumbUrls = {};
+  let warmToken = 0;
 
   $: if (gameId !== loadedFor) {
     loadedFor = gameId;
     loadScreenshots();
   }
+
+  $: if (shots.length) warmVisible(shots, visibleShots);
 
   onMount(() => {
     let unlisten = null;
@@ -93,11 +97,29 @@
     try {
       const next = await invoke("list_screenshots", { gameId: gameId ?? null });
       if (token !== loadToken) return;
+      warmToken++;
+      thumbUrls = {};
+      loadedShots = new Set();
       shots = Array.isArray(next) ? next : [];
     } catch (error) {
       if (token === loadToken) onToast(String(error));
     } finally {
       if (token === loadToken) shotsBusy = false;
+    }
+  }
+
+  async function warmVisible(list, visible) {
+    const token = ++warmToken;
+    for (const shot of list) {
+      if (token !== warmToken) return;
+      if (!visible.has(shot.path) || thumbUrls[shot.path]) continue;
+      const ok = await warmMedia(shot.path, 360);
+      if (token !== warmToken) return;
+      if (ok) {
+        thumbUrls = { ...thumbUrls, [shot.path]: mediaUrl(mediaBase, shot.path, 360) };
+      } else {
+        markLoaded(shot.path);
+      }
     }
   }
 
@@ -165,11 +187,10 @@
             onclick={() => (shotPreview = shot)}
             title={shot.title}
           >
-            {#if visibleShots.has(shot.path)}
+            {#if visibleShots.has(shot.path) && thumbUrls[shot.path]}
               <img
-                src={mediaUrl(mediaBase, shot.path, 360)}
+                src={thumbUrls[shot.path]}
                 alt={shot.title}
-                loading="lazy"
                 decoding="async"
                 onload={() => markLoaded(shot.path)}
                 onerror={(event) => {
@@ -251,7 +272,7 @@
         </button>
       </header>
       <div class="modal-body">
-        <img src={mediaUrl(mediaBase, shotPreview.path)} alt={shotPreview.title} />
+        <img src={convertFileSrc(shotPreview.path)} alt={shotPreview.title} />
       </div>
       <div class="side-footer">
         <button class="danger2" onclick={() => { shotToDelete = shotPreview; shotPreview = null; }}>
