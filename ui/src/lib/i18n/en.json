@@ -251,6 +251,7 @@
     "adjustHint": "Drag to move · Wheel to zoom · Esc to cancel"
   },
   "context": {
+    "play": "Launch",
     "settings": "Settings",
     "favorite": "Favorite",
     "removeFavorite": "Remove favorite",

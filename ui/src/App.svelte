@@ -1443,6 +1443,12 @@
     await invoke("fetch_tiers");
   }
 
+  async function startContextGame() {
+    const game = contextMenu.game;
+    contextMenu = null;
+    await playGame(game);
+  }
+
   function openContext(e, game) {
     // En consola el menú es un panel fijo a la izquierda, no un emergente.
     const onConsole = Boolean(cfg?.console_mode);
@@ -2039,6 +2045,12 @@
               <div class="ctx-title">{contextMenu.game.title}</div>
             {/if}
           </div>
+        {/if}
+        {#if running?.id !== contextMenu.game.id}
+          <button
+            disabled={Boolean(running) || contextMenu.game.blocked}
+            onclick={startContextGame}
+          >{$t("context.play")}</button>
         {/if}
         <button onclick={openSettings}>{$t("context.settings")}</button>
         {#if running?.id === contextMenu.game.id && !running.launching}

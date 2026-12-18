@@ -58,6 +58,7 @@ pub fn run() {
         .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
+            screenshots::allow_asset_dirs(app.handle());
             service::start_background(app.handle().clone());
 
             if config::Config::load().gamepad_priority && !steam_config::steam_running() {
