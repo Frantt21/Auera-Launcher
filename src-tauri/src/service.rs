@@ -663,6 +663,32 @@ impl Service {
         if !game.compatible() {
             return Err(format!("{} no se puede lanzar en este sistema", game.title));
         }
+        if game.manual_exe
+            && game
+                .executable
+                .as_ref()
+                .map(|path| !path.is_file())
+                .unwrap_or(false)
+        {
+            let missing = game
+                .executable
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            return Err(format!(
+                "{}: No existe el ejecutable configurado: {}",
+                game.title, missing
+            ));
+        }
+        if game.sanitize_stale_paths() {
+            let mut lib = self.library.lock().unwrap();
+            if let Some(stored) = lib.get_mut(&game.id) {
+                stored.executable = game.executable.clone();
+                stored.prefix = game.prefix.clone();
+                stored.platform = game.platform;
+            }
+            lib.save();
+        }
         {
             let mut running = self.running.lock().unwrap();
             if let Some(current) = running.as_ref() {
@@ -970,13 +996,28 @@ impl Service {
             self.clear_running();
             return Err(format!("Minecraft: {error}"));
         }
-        let launch = match crate::minecraft::prepare(&settings, &version) {
+        let mut launch = match crate::minecraft::prepare(&settings, &version) {
             Ok(launch) => launch,
             Err(error) => {
                 self.clear_running();
                 return Err(format!("Minecraft: {error}"));
             }
         };
+        let options = {
+            let cfg = self.cfg.lock().unwrap();
+            crate::launch::LaunchOptions {
+                mangohud: cfg.mangohud,
+                mangohud_config: cfg.mangohud_config.clone(),
+                gamemode: cfg.gamemode,
+                ..Default::default()
+            }
+        };
+        crate::launch::apply_to_command(
+            &mut launch.program,
+            &mut launch.args,
+            &mut launch.env,
+            &options,
+        );
         let log_path = launch.log_path.clone();
         let mut child = match crate::minecraft::spawn(&launch) {
             Ok(child) => child,
@@ -1034,6 +1075,7 @@ fn finish_session(app: &AppHandle, id: &str, started: Instant) {
         if let Some(g) = lib.get_mut(id) {
             g.playtime_min += minutes;
             g.last_played = Some(unix_now());
+            g.last_session_min = minutes;
         }
         lib.save();
     }
@@ -1798,6 +1840,73 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
     service.toast("Ejecutable asignado".into());
 }
 
+fn find_game_executable(game: &Game) -> Result<std::path::PathBuf, &'static str> {
+    let dir = prefix::expand(&game.install_dir.to_string_lossy());
+    if !dir.is_dir() {
+        return Err("La carpeta de instalación no existe");
+    }
+    let mut hints = vec![game.title.clone()];
+    if let Some(name) = dir.file_name().and_then(|name| name.to_str()) {
+        if !name.trim().is_empty() && name != game.title {
+            hints.push(name.to_string());
+        }
+    }
+    scan::find_executable(&dir, &hints).ok_or("No se encontró un ejecutable en la carpeta de instalación")
+}
+
+/// Busca el ejecutable principal dentro de la carpeta de instalación actual y
+/// lo guarda como elección manual para que los escaneos no lo sobrescriban.
+pub fn detect_executable(app: AppHandle, id: String) {
+    let service = app.state::<Service>();
+    let game = service.games().into_iter().find(|game| game.id == id);
+    let Some(game) = game else { return; };
+    let path = match find_game_executable(&game) {
+        Ok(path) => path,
+        Err(message) => {
+            service.toast(message.into());
+            return;
+        }
+    };
+    let platform = scan::detect_platform(Some(&path));
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&id) {
+            stored.executable = Some(path);
+            stored.manual_exe = true;
+            stored.platform = platform;
+            stored.platform_locked = true;
+        }
+        lib.save();
+    }
+    service.emit_library();
+    service.toast("Ejecutable detectado".into());
+}
+
+/// Borra una ruta concreta del juego: ejecutable, carpeta o prefijo.
+pub fn clear_game_field(app: AppHandle, id: String, field: String) {
+    let service = app.state::<Service>();
+    let message = match field.as_str() {
+        "executable" => "Ejecutable limpiado",
+        "install_dir" => "Carpeta de instalación limpiada",
+        "prefix" => "Prefijo limpiado",
+        _ => return,
+    };
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(&id) {
+            match field.as_str() {
+                "executable" => stored.clear_executable(),
+                "install_dir" => stored.clear_install_dir(),
+                "prefix" => stored.clear_prefix(),
+                _ => {}
+            }
+        }
+        lib.save();
+    }
+    service.emit_library();
+    service.toast(message.into());
+}
+
 fn build_manual_game(
     existing: &[Game],
     title: &str,
@@ -2118,8 +2227,8 @@ pub fn start_gamepad(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::build_manual_game;
-    use crate::model::{Platform, Source};
+    use super::{build_manual_game, find_game_executable};
+    use crate::model::{Game, Platform, Source};
 
     #[test]
     fn manual_game_uses_defaults_and_blocks_duplicates() {
@@ -2146,6 +2255,33 @@ mod tests {
         assert_eq!(locked.platform, Platform::Linux);
         assert!(locked.platform_locked);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detecta_ejecutable_en_la_carpeta_de_instalacion() {
+        let dir = std::env::temp_dir().join(format!(
+            "auera_detect_exe_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("Mi Juego");
+        std::fs::write(&exe, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let game = Game::new(
+            "manual:prueba".into(),
+            "Mi Juego".into(),
+            Source::Manual,
+            dir.clone(),
+        );
+
+        assert_eq!(find_game_executable(&game), Ok(exe));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

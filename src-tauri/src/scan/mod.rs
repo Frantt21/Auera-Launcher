@@ -160,14 +160,24 @@ fn collect_executables(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             }
             continue;
         }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default();
-        if matches!(ext, "exe" | "sh" | "appimage" | "AppImage") && is_runnable(&path, ext) {
+        if is_launchable(&path) {
             out.push(path);
         }
     }
+}
+
+pub(super) fn is_launchable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    if matches!(ext, "exe" | "sh" | "appimage" | "AppImage") {
+        return is_runnable(path, ext);
+    }
+    is_native_executable(path)
 }
 
 fn is_runnable(path: &Path, ext: &str) -> bool {
@@ -176,13 +186,56 @@ fn is_runnable(path: &Path, ext: &str) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = std::fs::metadata(path) {
+            use std::os::unix::fs::PermissionsExt;
             return meta.permissions().mode() & 0o111 != 0;
         }
     }
     let _ = ext;
     false
+}
+
+/// Ejecutables nativos de Linux sin extensión: ELF o scripts con shebang.
+/// Se exige permiso de ejecución y se descartan bibliotecas compartidas.
+fn is_native_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".so")
+            || lower.contains(".so.")
+            || lower.ends_with(".dylib")
+            || lower.ends_with(".dll")
+            || lower.ends_with(".a")
+            || lower.ends_with(".o")
+        {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut magic = [0u8; 4];
+        if file.read_exact(&mut magic).is_err() {
+            return false;
+        }
+        magic == *b"\x7fELF" || magic.starts_with(b"#!")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 pub fn detect_platform(executable: Option<&PathBuf>) -> Platform {
@@ -261,4 +314,51 @@ pub fn dir_size(path: &Path) -> u64 {
             }
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn detecta_ejecutables_nativos_sin_extension() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "auera_native_scan_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let elf = root.join("Borderlands2");
+        std::fs::write(&elf, b"\x7fELF\x02\x01\x01\x00gamelogic").unwrap();
+        std::fs::set_permissions(&elf, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let script = root.join("run-game");
+        std::fs::write(&script, b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let data = root.join("datos");
+        std::fs::write(&data, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let library = root.join("libgame.so");
+        std::fs::write(&library, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut found = Vec::new();
+        collect_executables(&root, 0, &mut found);
+        assert!(found.contains(&elf));
+        assert!(found.contains(&script));
+        assert!(!found.contains(&data));
+        assert!(!found.contains(&library));
+        assert_eq!(
+            find_executable(&root, &["Borderlands 2".into()]),
+            Some(elf)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

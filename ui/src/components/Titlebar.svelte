@@ -26,8 +26,10 @@
   export let onCreateFolder = () => {};
   export let onDeleteFolder = () => {};
   export let running = null;
+  export let lastSession = null;
   export let mediaBase = "";
   export let onOpenRunning = () => {};
+  export let onOpenLastSession = () => {};
 
   $: battery = gamepadInfo?.battery ?? null;
   $: batteryPercent = typeof battery?.percent === "number"
@@ -80,6 +82,14 @@
     ? running.launching
       ? $t("titlebar.launchingTitle", { values: { name: running.title } })
       : $t("titlebar.inGameTitle", { values: { name: running.title } })
+    : "";
+  $: lastSessionTime = lastSession?.last_session_min
+    ? formatSession(lastSession.last_session_min * 60)
+    : "";
+  $: lastSessionTitle = lastSession
+    ? $t("titlebar.lastSessionTitle", {
+        values: { name: lastSession.title, time: lastSessionTime },
+      })
     : "";
   $: systemPercent = typeof systemBattery?.percent === "number"
     ? Math.max(0, Math.min(100, Math.round(systemBattery.percent)))
@@ -339,6 +349,22 @@
         {/if}
         <span class="title-running-name">{running.title}</span>
         <span class="title-running-time">{sessionTime}</span>
+      </button>
+    {:else if lastSession && lastSessionTime}
+      <button
+        class="title-running last-session"
+        data-tauri-drag-region="false"
+        onclick={onOpenLastSession}
+        title={lastSessionTitle}
+        aria-label={lastSessionTitle}
+      >
+        {#if lastSession.art?.icon}
+          <img src={mediaUrl(mediaBase, lastSession.art.icon, 72)} alt="" draggable="false" />
+        {:else}
+          <i class="running-dot"></i>
+        {/if}
+        <span class="title-running-name">{lastSession.title}</span>
+        <span class="title-running-time">{lastSessionTime}</span>
       </button>
     {/if}
 

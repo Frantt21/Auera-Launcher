@@ -60,26 +60,8 @@ impl Plan {
         let (program, args) = self.command();
         let mut command = Command::new(program);
         command.args(args).current_dir(&self.cwd);
-        if self.kind == PlanKind::SteamUri {
-            for key in [
-                "LD_PRELOAD",
-                "VK_ADD_IMPLICIT_LAYER_PATH",
-                "AUERA_OVERLAY",
-                "AUERA_OVERLAY_SOCKET",
-                "AUERA_OVERLAY_LOG",
-                "STEAM_COMPAT_DATA_PATH",
-                "STEAM_COMPAT_CLIENT_INSTALL_PATH",
-                "WINEPREFIX",
-                "SteamAppId",
-                "SteamGameId",
-                "PROTON_USE_XALIA",
-                "MANGOHUD",
-                "MANGOHUD_CONFIG",
-                "WINEDEBUG",
-                "WINEDLLOVERRIDES",
-            ] {
-                command.env_remove(key);
-            }
+        if is_external(self.kind) {
+            scrub_external_env(&mut command);
         }
         for (key, value) in &self.env {
             command.env(key, value);
@@ -94,30 +76,79 @@ impl Plan {
     }
 
     /// MangoHud y GameMode se aplican envolviendo el comando si sus binarios
-    /// están instalados; si no, se lanza el juego igualmente.
+    /// están instalados; si no, se lanza el juego igualmente. Steam y Epic
+    /// lanzan el juego desde su propio cliente, así que nunca se envuelven.
     fn command(&self) -> (PathBuf, Vec<String>) {
         let mut program = self.program.clone();
         let mut args = self.args.clone();
-        if self.gamemode && cfg!(unix) {
-            if let Some(gamemoderun) = which("gamemoderun") {
-                let mut wrapped = Vec::with_capacity(args.len() + 1);
-                wrapped.push(program.to_string_lossy().to_string());
-                wrapped.extend(args.iter().cloned());
-                program = gamemoderun;
-                args = wrapped;
-            }
-        }
-        if self.mangohud && cfg!(unix) {
-            if let Some(mangohud) = which("mangohud") {
-                let mut wrapped = Vec::with_capacity(args.len() + 1);
-                wrapped.push(program.to_string_lossy().to_string());
-                wrapped.extend(args.iter().cloned());
-                program = mangohud;
-                args = wrapped;
-            }
+        if !is_external(self.kind) {
+            wrap_command(&mut program, &mut args, self.gamemode, self.mangohud);
         }
         (program, args)
     }
+}
+
+fn is_external(kind: PlanKind) -> bool {
+    matches!(kind, PlanKind::SteamUri | PlanKind::EpicUri)
+}
+
+fn scrub_external_env(command: &mut Command) {
+    for key in [
+        "LD_PRELOAD",
+        "VK_ADD_IMPLICIT_LAYER_PATH",
+        "AUERA_OVERLAY",
+        "AUERA_OVERLAY_SOCKET",
+        "AUERA_OVERLAY_LOG",
+        "STEAM_COMPAT_DATA_PATH",
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+        "WINEPREFIX",
+        "SteamAppId",
+        "SteamGameId",
+        "PROTON_USE_XALIA",
+        "MANGOHUD",
+        "MANGOHUD_CONFIG",
+        "WINEDEBUG",
+        "WINEDLLOVERRIDES",
+    ] {
+        command.env_remove(key);
+    }
+}
+
+fn wrap_command(program: &mut PathBuf, args: &mut Vec<String>, gamemode: bool, mangohud: bool) {
+    if gamemode && cfg!(unix) {
+        if let Some(gamemoderun) = which("gamemoderun") {
+            let mut wrapped = Vec::with_capacity(args.len() + 1);
+            wrapped.push(program.to_string_lossy().to_string());
+            wrapped.extend(args.iter().cloned());
+            *program = gamemoderun;
+            *args = wrapped;
+        }
+    }
+    if mangohud && cfg!(unix) {
+        if let Some(mangohud) = which("mangohud") {
+            let mut wrapped = Vec::with_capacity(args.len() + 1);
+            wrapped.push(program.to_string_lossy().to_string());
+            wrapped.extend(args.iter().cloned());
+            *program = mangohud;
+            *args = wrapped;
+        }
+    }
+}
+
+/// Aplica MangoHud y GameMode a un comando lanzado fuera de `Plan` (Minecraft).
+pub fn apply_to_command(
+    program: &mut PathBuf,
+    args: &mut Vec<String>,
+    env: &mut Vec<(String, String)>,
+    options: &LaunchOptions,
+) {
+    mangohud_env(env, options);
+    wrap_command(
+        program,
+        args,
+        options.gamemode && cfg!(unix),
+        options.mangohud && cfg!(unix),
+    );
 }
 
 fn which(program: &str) -> Option<PathBuf> {
@@ -295,6 +326,10 @@ fn epic_uri_plan(game: &Game, options: &LaunchOptions) -> Option<Plan> {
     let app_name = crate::scan::epic::egl_app_name(game)?;
     let launcher = crate::scan::epic::launcher()?;
     let mut env = vec![("PROTON_USE_XALIA".into(), "0".into())];
+    // Epic pasa sus argumentos al juego sin interpretar `%command%`; envolver
+    // el lanzador con MangoHud/GameMode no llega al juego. MangoHud sí puede
+    // heredarse por entorno si Auera inicia EGL (no si ya estaba abierto).
+    mangohud_env(&mut env, options);
     overlay_env(&mut env, options);
     Some(Plan {
         program: launcher,
@@ -307,10 +342,52 @@ fn epic_uri_plan(game: &Game, options: &LaunchOptions) -> Option<Plan> {
     })
 }
 
+/// Steam lanza el juego desde su propio cliente, así que envolver el lanzador
+/// con MangoHud/GameMode no llega al juego. Si hay ejecutable (y, en juegos de
+/// Windows, prefijo y Proton) se prefiere el lanzamiento directo. Epic siempre
+/// conserva la URI de EGL para no perder autenticación y servicios del juego.
+fn prefer_direct(game: &Game, protons: &[Proton], options: &LaunchOptions) -> bool {
+    if !cfg!(unix)
+        || !(options.mangohud || options.gamemode)
+        || game.source != Source::Steam
+        || game.manual_exe
+    {
+        return false;
+    }
+    if !game
+        .executable
+        .as_ref()
+        .map(|path| path.is_file())
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if !game.needs_wine() {
+        return true;
+    }
+    let Some(prefix) = game.prefix.as_ref() else {
+        return false;
+    };
+    if !prefix::expand(&prefix.to_string_lossy()).is_dir() {
+        return false;
+    }
+    match game.proton.as_ref() {
+        Some(name) => protons.iter().any(|proton| &proton.name == name),
+        None => !protons.is_empty(),
+    }
+}
+
 /// Construye el comando de arranque, usando Proton para juegos de Windows en Linux.
 pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<Plan, String> {
-    if let Some(plan) = steam_plan(game, options) {
-        return Ok(plan);
+    let prefer_direct = prefer_direct(game, protons, options);
+
+    if !prefer_direct {
+        if let Some(plan) = steam_plan(game, options) {
+            return Ok(plan);
+        }
+        if let Some(plan) = epic_uri_plan(game, options) {
+            return Ok(plan);
+        }
     }
 
     let executable = game
@@ -321,10 +398,6 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
         .parent()
         .unwrap_or(&game.install_dir)
         .to_path_buf();
-
-    if let Some(plan) = epic_uri_plan(game, options) {
-        return Ok(plan);
-    }
 
     if cfg!(windows) || !game.needs_wine() {
         return native(game, executable, cwd, options);
@@ -540,5 +613,125 @@ mod tests {
             epic_uri("Sugar"),
             "com.epicgames.launcher://apps/Sugar?action=launch&silent=true"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn steam_prefiere_directo_y_epic_conserva_la_uri_de_servicios() {
+        let mut steam = Game::new(
+            "steam:252950".into(),
+            "Rocket League".into(),
+            Source::Steam,
+            PathBuf::from("/tmp"),
+        );
+        steam.app_id = Some(252950);
+        steam.platform = Platform::Linux;
+        steam.executable = Some(PathBuf::from("/bin/true"));
+        let options = LaunchOptions {
+            mangohud: true,
+            gamemode: true,
+            ..Default::default()
+        };
+        let steam_plan = plan(&steam, &[], &options).expect("plan de Steam");
+        assert_eq!(steam_plan.kind(), PlanKind::Direct);
+        assert!(steam_plan
+            .env
+            .contains(&("SteamAppId".into(), "252950".into())));
+
+        let mut epic = Game::new(
+            "epic:Sugar".into(),
+            "Sugar".into(),
+            Source::Epic,
+            PathBuf::from("/tmp"),
+        );
+        epic.platform = Platform::Linux;
+        epic.executable = Some(PathBuf::from("/bin/true"));
+        assert!(!prefer_direct(&epic, &[], &options));
+        if let Some(epic_plan) = epic_uri_plan(&epic, &options) {
+            assert_eq!(epic_plan.kind(), PlanKind::EpicUri);
+            assert!(epic_plan
+                .env
+                .contains(&("MANGOHUD".into(), "1".into())));
+            assert!(!epic_plan.gamemode);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn steam_de_windows_usa_proton_directo_con_overlays() {
+        let mut steam = Game::new(
+            "steam:1091500".into(),
+            "Cyberpunk 2077".into(),
+            Source::Steam,
+            PathBuf::from("/tmp"),
+        );
+        steam.app_id = Some(1091500);
+        steam.platform = Platform::Windows;
+        steam.executable = Some(PathBuf::from("/bin/true"));
+        steam.prefix = Some(PathBuf::from("/tmp"));
+        steam.proton = Some("Proton".into());
+        let protons = vec![Proton {
+            name: "Proton".into(),
+            dir: PathBuf::from("/tmp"),
+        }];
+        let options = LaunchOptions {
+            gamemode: true,
+            mangohud: true,
+            ..Default::default()
+        };
+        let plan = plan(&steam, &protons, &options).expect("plan directo con Proton");
+        assert_eq!(plan.kind(), PlanKind::Direct);
+        assert_eq!(plan.program, PathBuf::from("/tmp/proton"));
+        assert_eq!(plan.args.first().map(String::as_str), Some("run"));
+        assert!(plan.gamemode && plan.mangohud);
+        assert!(plan
+            .env
+            .contains(&("STEAM_COMPAT_DATA_PATH".into(), "/tmp".into())));
+    }
+
+    #[test]
+    fn lanzadores_externos_no_envuelven_mangohud_ni_gamemode() {
+        for kind in [PlanKind::SteamUri, PlanKind::EpicUri] {
+            let plan = Plan {
+                program: PathBuf::from("/bin/true"),
+                args: Vec::new(),
+                cwd: PathBuf::from("/tmp"),
+                env: Vec::new(),
+                gamemode: true,
+                mangohud: true,
+                kind,
+            };
+            let (program, args) = plan.command();
+            assert_eq!(program, PathBuf::from("/bin/true"));
+            assert!(args.is_empty());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn lanzadores_externos_no_heredan_entorno_de_mangohud() {
+        let mut command = Command::new("/bin/true");
+        for (key, value) in [
+            ("MANGOHUD", "1"),
+            ("MANGOHUD_CONFIG", "fps"),
+            ("LD_PRELOAD", "/tmp/overlay.so"),
+            ("SteamAppId", "252950"),
+        ] {
+            command.env(key, value);
+        }
+        scrub_external_env(&mut command);
+        let envs: Vec<_> = command.get_envs().collect();
+        for key in ["MANGOHUD", "MANGOHUD_CONFIG", "LD_PRELOAD", "SteamAppId"] {
+            assert!(
+                envs.iter().any(|(name, value)| *name == key && value.is_none()),
+                "no se limpió {key}"
+            );
+        }
+
+        let mut direct = Command::new("/bin/true");
+        direct.env("MANGOHUD", "1");
+        direct.env("SteamAppId", "252950");
+        let envs: Vec<_> = direct.get_envs().collect();
+        assert!(envs.iter().any(|(name, value)| *name == "MANGOHUD" && *value == Some("1".as_ref())));
     }
 }

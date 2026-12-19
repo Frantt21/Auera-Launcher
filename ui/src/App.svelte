@@ -106,6 +106,7 @@
   let contextMenu = null;
   let pendingDelete = null;
   let detailOptions = false;
+  let detailOptionsTab = null;
   let keyboardOpen = false;
   let keyboardValue = "";
   let keyboardCaret = 0;
@@ -134,6 +135,7 @@
   let consoleGalleryGameId = null;
   let consoleOptions = null;
   let consoleOptionsOpen = false;
+  let consoleOptionsTab = null;
   let systemMenuOpen = false;
   let lastHomeAt = 0;
   let folderModal = null;
@@ -160,6 +162,13 @@
   }
   $: runningGame = running ? games.find((g) => g.id === running.id) ?? null : null;
   $: runningInfo = running ? { ...running, art: runningGame?.art ?? null } : null;
+  $: lastSession = running
+    ? null
+    : games
+        .filter((g) => g.last_played && g.last_session_min > 0)
+        .reduce((best, g) => (!best || g.last_played > best.last_played ? g : best), null);
+  $: if (!detailOptions) detailOptionsTab = null;
+  $: if (!consoleOptionsOpen) consoleOptionsTab = null;
   $: folderGames = activeFolder
     ? games.filter((g) => (folders.find((folder) => folder.id === activeFolder)?.games ?? []).includes(g.id))
     : games;
@@ -1455,9 +1464,9 @@
     if (onConsole) consoleGalleryOpen = false;
     contextMenu = {
       game,
-      mode: "game",
       x: onConsole ? 0 : Math.min(e.clientX, window.innerWidth - 190),
       y: onConsole ? 0 : Math.min(e.clientY, window.innerHeight - 130),
+      flip: !onConsole && e.clientX > window.innerWidth * 0.55,
     };
   }
 
@@ -1493,17 +1502,32 @@
     if (activeFolder === folder.id) activeFolder = null;
   }
 
-  function openSettings() {
+  function openGameOptions(tab = null) {
     const game = contextMenu.game;
     contextMenu = null;
     if (cfg?.console_mode) {
       consoleOptions = game;
+      consoleOptionsTab = tab;
       consoleOptionsOpen = true;
       return;
     }
     selectedId = game.id;
     view = "detail";
+    detailOptionsTab = tab;
     detailOptions = true;
+  }
+
+  function openLastSession() {
+    if (!lastSession) return;
+    selectedId = lastSession.id;
+    detailOptions = false;
+    view = "detail";
+  }
+
+  async function createContextShortcut() {
+    const game = contextMenu.game;
+    contextMenu = null;
+    await invoke("create_shortcut", { id: game.id });
   }
 
   async function stopContextGame() {
@@ -1840,6 +1864,7 @@
     {systemBattery}
     {gamepadInfo}
     running={runningInfo}
+    {lastSession}
     {mediaBase}
     onOpenRunning={() => {
       if (!running) return;
@@ -1847,6 +1872,7 @@
       detailOptions = false;
       view = "detail";
     }}
+    onOpenLastSession={openLastSession}
     {folders}
     {activeFolder}
     onOpenFolder={(id) => (activeFolder = id)}
@@ -1960,6 +1986,7 @@
             onMinecraftChanged={(status) => { minecraft = status; }}
             onChanged={onChanged}
             onAdjustBackground={startAdjust}
+            optionsStartTab={detailOptionsTab}
             bind:optionsOpen={detailOptions}
           />
         </div>
@@ -2019,89 +2046,106 @@
       data-gamepad-action="back"
       data-gamepad-label={$t("common.close")}
     ></div>
-    <div class="context-menu glass" style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}>
-      {#if contextMenu.mode === "folders"}
-        <div class="ctx-title">{$t("folders.addToTitle")}</div>
-        {#each folders as folder (folder.id)}
-          <button
-            disabled={folder.games.includes(contextMenu.game.id)}
-            onclick={() => addToFolder(folder.id)}
-          >
-            <Icon name="folder" size={15} />
-            {folder.name}
-            {#if folder.games.includes(contextMenu.game.id)}
-              <span class="ctx-check"><Icon name="check" size={14} /></span>
-            {/if}
-          </button>
-        {/each}
-        <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>
-          <Icon name="plus" size={15} />
-          {$t("folders.new")}
-        </button>
-      {:else}
-        {#if cfg?.console_mode}
-          <div class="ctx-game-heading">
-            {#if contextMenu.game.art?.logo}
-              <img
-                src={mediaUrl(mediaBase, contextMenu.game.art.logo, 720)}
-                alt={contextMenu.game.title}
-                class="ctx-game-logo"
-              />
-            {:else}
-              <div class="ctx-title">{contextMenu.game.title}</div>
-            {/if}
-          </div>
-        {/if}
-        {#if running?.id !== contextMenu.game.id}
-          <button
-            disabled={Boolean(running) || contextMenu.game.blocked}
-            onclick={startContextGame}
-          >
-            <Icon name="play" size={15} />
-            {$t("context.play")}
-          </button>
-        {/if}
-        <button onclick={openSettings}>
-          <Icon name="settings" size={15} />
-          {$t("context.settings")}
-        </button>
-        {#if running?.id === contextMenu.game.id && !running.launching}
-          <button
-            class="danger"
-            title={$t("detail.closeGameTitle", { values: { name: contextMenu.game.title } })}
-            onclick={stopContextGame}
-          >
-            <Icon name="stop" size={15} />
-            {$t("detail.closeGame")}
-          </button>
-        {/if}
-        <button onclick={toggleFavorite}>
-          <Icon name="heart" size={15} />
-          {contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}
-        </button>
-        <button onclick={refreshBackdrop}>
-          <Icon name="image" size={15} />
-          {$t("context.refreshHover")}
-        </button>
-        <button onclick={() => (contextMenu = { ...contextMenu, mode: "folders" })}>
-          <Icon name="folder" size={15} />
-          {$t("folders.addTo")}
-        </button>
-        {#if activeFolder}
-          <button onclick={() => removeFromFolder(activeFolder)}>
-            <Icon name="folder" size={15} />
-            {$t("folders.removeFrom")}
-          </button>
-        {/if}
-        <button onclick={() => { folderModal = { name: "", gameId: null }; contextMenu = null; }}>
-          <Icon name="plus" size={15} />
-          {$t("folders.new")}
-        </button>
-        <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>
-          <Icon name="trash" size={15} />
-          {$t("common.delete")}
+    <div
+      class="context-menu"
+      class:flip={contextMenu.flip}
+      style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}
+    >
+      {#if cfg?.console_mode}
+        <div class="ctx-game-heading">
+          {#if contextMenu.game.art?.logo}
+            <img
+              src={mediaUrl(mediaBase, contextMenu.game.art.logo, 720)}
+              alt={contextMenu.game.title}
+              class="ctx-game-logo"
+            />
+          {:else}
+            <div class="ctx-title">{contextMenu.game.title}</div>
+          {/if}
+        </div>
+      {/if}
+      {#if running?.id !== contextMenu.game.id}
+        <button
+          disabled={Boolean(running) || contextMenu.game.blocked}
+          onclick={startContextGame}
+        >
+          <Icon name="play" size={15} />
+          {$t("context.play")}
         </button>
       {/if}
+      <div class="ctx-group">
+        <button class="ctx-parent" onclick={() => openGameOptions()}>
+          <Icon name="settings" size={15} />
+          {$t("context.settings")}
+          <span class="ctx-chevron"><Icon name="next" size={13} /></span>
+        </button>
+        <div class="ctx-submenu glass">
+          <button onclick={createContextShortcut}>
+            <Icon name="rocket" size={15} />
+            {$t("detail.createShortcut")}
+          </button>
+          <button onclick={() => openGameOptions("art")}>
+            <Icon name="image" size={15} />
+            {$t("context.customize")}
+          </button>
+        </div>
+      </div>
+      {#if running?.id === contextMenu.game.id && !running.launching}
+        <button
+          class="danger"
+          title={$t("detail.closeGameTitle", { values: { name: contextMenu.game.title } })}
+          onclick={stopContextGame}
+        >
+          <Icon name="stop" size={15} />
+          {$t("detail.closeGame")}
+        </button>
+      {/if}
+      <button onclick={toggleFavorite}>
+        <Icon name="heart" size={15} />
+        {contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}
+      </button>
+      <button onclick={refreshBackdrop}>
+        <Icon name="image" size={15} />
+        {$t("context.refreshHover")}
+      </button>
+      <div class="ctx-group">
+        <button class="ctx-parent">
+          <Icon name="folder" size={15} />
+          {$t("folders.addTo")}
+          <span class="ctx-chevron"><Icon name="next" size={13} /></span>
+        </button>
+        <div class="ctx-submenu glass">
+          <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>
+            <Icon name="plus" size={15} />
+            {$t("folders.new")}
+          </button>
+          <div class="ctx-separator"></div>
+          {#each folders as folder (folder.id)}
+            <button
+              disabled={folder.games.includes(contextMenu.game.id)}
+              onclick={() => addToFolder(folder.id)}
+            >
+              <Icon name="folder" size={15} />
+              {folder.name}
+              {#if folder.games.includes(contextMenu.game.id)}
+                <span class="ctx-check"><Icon name="check" size={14} /></span>
+              {/if}
+            </button>
+          {:else}
+            <div class="ctx-empty">{$t("folders.none")}</div>
+          {/each}
+        </div>
+      </div>
+      {#if activeFolder}
+        <button onclick={() => removeFromFolder(activeFolder)}>
+          <Icon name="folder" size={15} />
+          {$t("folders.removeFrom")}
+        </button>
+      {/if}
+      <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>
+        <Icon name="trash" size={15} />
+        {$t("common.delete")}
+      </button>
     </div>
   {/if}
 
@@ -2218,6 +2262,7 @@
       onToast={pushToast}
       onChanged={onChanged}
       onAdjustBackground={startAdjust}
+      startTab={consoleOptionsTab}
     />
   {/if}
 

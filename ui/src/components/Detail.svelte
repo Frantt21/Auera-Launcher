@@ -23,6 +23,7 @@
   export let onMinecraftChanged = () => {};
   // Se puede abrir desde el menú contextual de una tarjeta.
   export let optionsOpen = false;
+  export let optionsStartTab = null;
 
   const LOGO_WIDTH = 512;
   const LOGO_MAX_W = 320;
@@ -37,7 +38,15 @@
   let versionMenuOpen = false;
   let achievementsOpen = false;
   let optionsTab = null;
-  $: if (!optionsOpen) optionsTab = null;
+  let appliedOptionsTab = null;
+  $: if (optionsOpen && optionsStartTab && optionsStartTab !== appliedOptionsTab) {
+    appliedOptionsTab = optionsStartTab;
+    optionsTab = optionsStartTab;
+  }
+  $: if (!optionsOpen) {
+    optionsTab = null;
+    appliedOptionsTab = null;
+  }
 
   // Capturas de RAWG: se sirven desde la caché local del backend.
   let shots = [];

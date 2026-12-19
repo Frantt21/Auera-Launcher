@@ -109,6 +109,7 @@
     "settings": "Ajustes",
     "console": "Modo consola",
     "inGameTitle": "En juego: {name}",
+    "lastSessionTitle": "Última sesión: {name} · {time}",
     "launchingTitle": "Iniciando: {name}",
     "libraryTab": "Biblioteca",
     "favoritesTab": "Favoritos",
@@ -253,6 +254,7 @@
   "context": {
     "play": "Iniciar",
     "settings": "Ajustes",
+    "customize": "Personalizar",
     "favorite": "Favorito",
     "removeFavorite": "Quitar favorito",
     "refreshHover": "Recalcular hover"
@@ -422,6 +424,7 @@
     "namePlaceholder": "Nombre de la carpeta",
     "addTo": "Añadir a carpeta…",
     "addToTitle": "Añadir a…",
+    "none": "No hay carpetas",
     "removeFrom": "Quitar de la carpeta",
     "delete": "Eliminar carpeta",
     "deleteTitle": "Eliminar carpeta",

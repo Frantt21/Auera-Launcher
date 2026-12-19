@@ -10,11 +10,19 @@ pub struct Library {
 
 impl Library {
     pub fn load(db: Database) -> Self {
-        let games = db.load_games().unwrap_or_else(|error| {
+        let mut games = db.load_games().unwrap_or_else(|error| {
             eprintln!("No se pudo cargar la biblioteca: {error}");
             Vec::new()
         });
-        Self { games, db }
+        let mut changed = false;
+        for game in &mut games {
+            changed = game.sanitize_stale_paths() || changed;
+        }
+        let library = Self { games, db };
+        if changed {
+            library.save();
+        }
+        library
     }
 
     pub fn save(&self) {
@@ -61,16 +69,30 @@ impl Library {
                 Some(existing) => {
                     existing.title = fresh.title;
                     if !existing.manual_exe {
-                        existing.executable = fresh.executable.or(existing.executable.clone());
+                        existing.executable = fresh.executable.clone().or_else(|| {
+                            existing
+                                .executable
+                                .clone()
+                                .filter(|path| path.is_file())
+                        });
                     }
                     existing.install_dir = fresh.install_dir;
                     if !existing.platform_locked {
                         existing.platform = fresh.platform;
                     }
-                    if existing.prefix.is_none() {
-                        existing.prefix = fresh.prefix;
-                    }
-                    if existing.proton.is_none() {
+                    let prefix_valid = existing
+                        .prefix
+                        .as_ref()
+                        .map(|path| {
+                            crate::prefix::expand(&path.to_string_lossy()).is_dir()
+                        })
+                        .unwrap_or(false);
+                    if !prefix_valid {
+                        existing.prefix = fresh.prefix.clone();
+                        if fresh.proton.is_some() || existing.proton.is_none() {
+                            existing.proton = fresh.proton.clone().or(existing.proton.clone());
+                        }
+                    } else if existing.proton.is_none() {
                         existing.proton = fresh.proton;
                     }
                     if fresh.size_bytes.is_some() {
@@ -140,5 +162,75 @@ mod tests {
         assert_eq!(library.games.len(), 1);
         assert_eq!(library.games[0].title, "Rocket League");
         assert_eq!(library.games[0].source, Source::Epic);
+    }
+
+    #[test]
+    fn merge_descarta_ejecutable_y_prefijo_obsoletos() {
+        let stale = game(json!({
+            "id": "steam:413150",
+            "title": "Stardew Valley",
+            "source": "steam",
+            "app_id": 413150,
+            "executable": "/tmp/auera-no-existe/Stardew Valley.exe",
+            "install_dir": "/tmp/auera-no-existe",
+            "platform": "windows",
+            "prefix": "/tmp/auera-no-existe/pfx",
+            "proton": "UMU-Proton-10.0-4"
+        }));
+        let fresh = game(json!({
+            "id": "steam:413150",
+            "title": "Stardew Valley",
+            "source": "steam",
+            "app_id": 413150,
+            "executable": null,
+            "install_dir": "/tmp/auera-no-existe",
+            "platform": "linux"
+        }));
+        let db = Database::open_memory().unwrap();
+        let mut library = Library {
+            games: vec![stale],
+            db,
+        };
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        let game = &library.games[0];
+        assert_eq!(game.executable, None);
+        assert_eq!(game.platform, crate::model::Platform::Linux);
+        assert_eq!(game.prefix, None);
+    }
+
+    #[test]
+    fn merge_reemplaza_ejecutable_obsoleto_con_elf_nativo() {
+        let stale = game(json!({
+            "id": "steam:413150",
+            "title": "Stardew Valley",
+            "source": "steam",
+            "executable": "/tmp/auera-no-existe/Stardew Valley.exe",
+            "install_dir": "/tmp/auera-no-existe",
+            "platform": "windows"
+        }));
+        let native = std::env::temp_dir().join(format!(
+            "auera_native_{}",
+            std::process::id()
+        ));
+        std::fs::write(&native, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        let fresh = game(json!({
+            "id": "steam:413150",
+            "title": "Stardew Valley",
+            "source": "steam",
+            "executable": native.to_string_lossy(),
+            "install_dir": "/tmp/auera-no-existe",
+            "platform": "linux"
+        }));
+        let db = Database::open_memory().unwrap();
+        let mut library = Library {
+            games: vec![stale],
+            db,
+        };
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        assert_eq!(library.games[0].executable, Some(native.clone()));
+        assert_eq!(library.games[0].platform, crate::model::Platform::Linux);
+        let _ = std::fs::remove_file(native);
     }
 }
