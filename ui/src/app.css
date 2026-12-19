@@ -48,8 +48,8 @@ button {
 
 .glass {
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     border-radius: var(--radius);
 }
 
@@ -161,6 +161,7 @@ button.btn-loading {
     font-size: 13px;
     cursor: pointer;
     transition: border-color 0.12s ease;
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
 }
 
@@ -327,8 +328,8 @@ button.btn-loading {
     z-index: -1;
     border-radius: inherit;
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     pointer-events: none;
 }
 
@@ -618,8 +619,8 @@ button.btn-loading {
     align-items: stretch;
     background: rgba(0, 0, 0, 0.47);
     border-radius: 9px;
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     overflow: hidden;
 }
 
@@ -637,6 +638,7 @@ button.btn-loading {
     border: none;
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.47);
+    -webkit-backdrop-filter: blur(18px);
     backdrop-filter: blur(18px);
     color: var(--muted);
     line-height: 0;
@@ -709,8 +711,8 @@ button.btn-loading {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
 }
 
 .title-gamepad .title-battery {
@@ -743,8 +745,8 @@ button.btn-loading {
     white-space: nowrap;
     overflow: hidden;
     cursor: pointer;
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     transition:
         background 0.12s ease,
         color 0.12s ease;
@@ -832,8 +834,8 @@ button.btn-loading {
     padding: 0 12px;
     opacity: 1;
     pointer-events: auto;
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
 }
 
 .title-search input::placeholder { color: var(--muted); }
@@ -847,6 +849,7 @@ button.btn-loading {
     border: none;
     border-radius: 9px;
     background: rgba(0, 0, 0, 0.47);
+    -webkit-backdrop-filter: blur(18px);
     backdrop-filter: blur(18px);
     color: var(--muted);
     line-height: 0;
@@ -1356,6 +1359,7 @@ button.btn-loading {
     border: none;
     border-radius: 50%;
     background: var(--glass);
+    -webkit-backdrop-filter: blur(18px);
     backdrop-filter: blur(18px);
     color: var(--text);
     cursor: pointer;
@@ -1388,8 +1392,8 @@ button.btn-loading {
     padding: 14px 16px;
     border-radius: var(--radius);
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     width: 100%;
     box-sizing: border-box;
     white-space: nowrap;
@@ -1446,8 +1450,8 @@ button.btn-loading {
     background: rgba(255, 255, 255, 0.1);
     /* WebKitGTK pierde el blur del modal si un descendiente abre otro
        backdrop-filter; el desplegable ya tiene fondo suficiente. */
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     will-change: auto;
 }
 
@@ -1548,6 +1552,15 @@ button.btn-loading {
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 5px;
+}
+
+.side-section button.ghost.danger-tint {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.side-section button.ghost.danger-tint:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .side-select {
@@ -1878,8 +1891,8 @@ button.btn-loading {
     z-index: 0;
     border-radius: inherit;
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     pointer-events: none;
 }
 
@@ -1929,8 +1942,8 @@ button.btn-loading {
     z-index: 0;
     border-radius: inherit;
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     pointer-events: none;
 }
 
@@ -3020,6 +3033,7 @@ body.reorder-dragging * {
     padding: 6px 10px;
     border-radius: var(--radius);
     background: rgba(0, 0, 0, 0.47);
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     color: var(--muted);
     font-size: 12px;
@@ -3421,8 +3435,8 @@ body.reorder-dragging * {
     border: none;
     border-radius: 12px;
     background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     transform: translate(-50%, -50%);
     pointer-events: auto;
 }
@@ -3834,8 +3848,8 @@ body.reorder-dragging * {
     border-radius: 0;
     overflow-y: auto;
     background: var(--glass);
-    backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
 }
 
 .shell.console .context-menu::before {
@@ -3878,8 +3892,8 @@ body.reorder-dragging * {
     margin: 4px 0 4px 14px;
     padding: 2px;
     background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 
 .shell.console .library-empty {
@@ -3933,8 +3947,8 @@ body.reorder-dragging * {
     padding: 14px 16px;
     border-radius: 16px;
     background: rgba(8, 8, 11, 0.72);
-    backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
     pointer-events: auto;
 }
 

@@ -1615,6 +1615,11 @@
     const activeId = view === "detail" ? selectedId : bgKey;
     const before = artSource(games.find((g) => g.id === activeId));
     games = next;
+    const savedAccents = {};
+    for (const g of next) {
+      if (g.accent && !accentMap[g.id]) savedAccents[g.id] = g.accent;
+    }
+    if (Object.keys(savedAccents).length) accentMap = { ...accentMap, ...savedAccents };
     const after = artSource(next.find((g) => g.id === activeId));
     if (!activeId || after === before) return;
     const { [activeId]: _old, ...rest } = accentMap;

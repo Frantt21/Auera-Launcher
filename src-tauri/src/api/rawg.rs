@@ -31,6 +31,7 @@ pub fn background_dir(game_id: &str) -> PathBuf {
 pub struct Background {
     pub path: PathBuf,
     pub rawg_id: Option<u32>,
+    pub url: Option<String>,
 }
 
 /// Ancho mínimo para aceptar un fondo de RAWG. Si el `background_image` es una
@@ -59,34 +60,40 @@ pub fn background(game_id: &str, title: &str, known: Option<u32>) -> Option<Back
         return None;
     };
 
-    let mut fallback = None;
+    let mut fallback: Option<(Fetched, String)> = None;
     for url in urls {
         let Some(image) = fetch_background(&http, &url) else {
             continue;
         };
         if image.width >= MIN_BACKGROUND_WIDTH {
             if let Some(path) = store_background(&dir, &image) {
-                return Some(finish_background(&dir, rawg_id, path));
+                return Some(finish_background(&dir, rawg_id, path, url));
             }
         }
-        if fallback.as_ref().map(|best: &Fetched| image.width > best.width).unwrap_or(true) {
-            fallback = Some(image);
+        if fallback
+            .as_ref()
+            .map(|(best, _): &(Fetched, String)| image.width > best.width)
+            .unwrap_or(true)
+        {
+            fallback = Some((image, url));
         }
     }
-    if let Some(image) = fallback {
+    if let Some((image, url)) = fallback {
         if let Some(path) = store_background(&dir, &image) {
-            return Some(finish_background(&dir, rawg_id, path));
+            return Some(finish_background(&dir, rawg_id, path, url));
         }
     }
     mark_empty_background(&dir);
     None
 }
 
-fn finish_background(dir: &Path, rawg_id: u32, path: PathBuf) -> Background {
+fn finish_background(dir: &Path, rawg_id: u32, path: PathBuf, url: String) -> Background {
     let _ = std::fs::write(dir.join("id"), rawg_id.to_string());
+    let _ = std::fs::write(dir.join("url"), &url);
     Background {
         path,
         rawg_id: Some(rawg_id),
+        url: Some(url),
     }
 }
 
@@ -256,7 +263,11 @@ fn read_background(dir: &Path) -> Option<Background> {
     let rawg_id = std::fs::read_to_string(dir.join("id"))
         .ok()
         .and_then(|value| value.trim().parse().ok());
-    Some(Background { path, rawg_id })
+    let url = std::fs::read_to_string(dir.join("url"))
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    Some(Background { path, rawg_id, url })
 }
 
 fn resolve_background(

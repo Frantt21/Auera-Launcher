@@ -417,10 +417,10 @@
     "discardManualBody": "Hay datos sin guardar en el formulario. ¿Quieres cerrarlo y descartarlos?",
     "discardManualConfirm": "Descartar",
     "dangerZone": "Zona de riesgo",
-    "deleteDataHint": "Borra la base de datos local y los archivos JSON de configuración, caché y sesión. La biblioteca, las carpetas y los ajustes vuelven a sus valores predeterminados. Los juegos instalados, el arte y las capturas no se tocan.",
+    "deleteDataHint": "Borra la base de datos local, los archivos JSON de configuración, caché y sesión, y el arte y la caché descargados. La biblioteca, las carpetas y los ajustes vuelven a sus valores predeterminados. La copia en la nube de Supabase, los juegos instalados, los prefijos de Wine y las capturas no se tocan.",
     "deleteData": "Borrar datos locales…",
     "deleteDataTitle": "Borrar datos locales",
-    "deleteDataBody": "Se borrarán auera.db y los archivos JSON (configuración, caché, sesión y respaldos). La biblioteca, las carpetas, los ajustes y la sesión de la nube se restablecerán. Esta acción no se puede deshacer.",
+    "deleteDataBody": "Se borrarán auera.db, los archivos JSON (configuración, caché, sesión y respaldos), y el arte y la caché descargados. La biblioteca, las carpetas y los ajustes locales se restablecerán. La copia en la nube no se borra. Esta acción no se puede deshacer.",
     "deleteDataConfirm": "Borrar todo",
     "deleteDataError": "No se pudieron borrar los datos"
   },

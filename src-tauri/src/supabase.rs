@@ -993,6 +993,64 @@ fn merge_game(local: &Game, remote: &Game) -> Game {
     merged.favorite_updated_at = local
         .favorite_updated_at
         .max(remote.favorite_updated_at);
+    // El acento es un dato derivado del arte: si local no lo tiene, se adopta
+    // el de la nube para no recalcularlo en cada equipo.
+    if merged.accent.is_none() {
+        merged.accent = remote.accent.clone();
+    }
+    // El arte puede venir de otro equipo con rutas distintas. Se conserva la
+    // ruta local si existe y se completan las URLs de origen para poder
+    // volver a descargar la imagen que falte.
+    let merge_slot = |local_path: &Option<std::path::PathBuf>,
+                      local_url: &Option<String>,
+                      remote_path: &Option<std::path::PathBuf>,
+                      remote_url: &Option<String>|
+     -> (Option<std::path::PathBuf>, Option<String>) {
+        let path = local_path.clone().or_else(|| remote_path.clone());
+        let url = local_url.clone().or_else(|| remote_url.clone());
+        (path, url)
+    };
+    let (hero, hero_url) = merge_slot(
+        &local.art.hero,
+        &local.art.urls.hero,
+        &remote.art.hero,
+        &remote.art.urls.hero,
+    );
+    let (cover, cover_url) = merge_slot(
+        &local.art.cover,
+        &local.art.urls.cover,
+        &remote.art.cover,
+        &remote.art.urls.cover,
+    );
+    let (logo, logo_url) = merge_slot(
+        &local.art.logo,
+        &local.art.urls.logo,
+        &remote.art.logo,
+        &remote.art.urls.logo,
+    );
+    let (icon, icon_url) = merge_slot(
+        &local.art.icon,
+        &local.art.urls.icon,
+        &remote.art.icon,
+        &remote.art.urls.icon,
+    );
+    let (background, background_url) = merge_slot(
+        &local.art.background,
+        &local.art.urls.background,
+        &remote.art.background,
+        &remote.art.urls.background,
+    );
+    merged.art.hero = hero;
+    merged.art.cover = cover;
+    merged.art.logo = logo;
+    merged.art.icon = icon;
+    merged.art.background = background;
+    merged.art.urls.hero = hero_url;
+    merged.art.urls.cover = cover_url;
+    merged.art.urls.logo = logo_url;
+    merged.art.urls.icon = icon_url;
+    merged.art.urls.background = background_url;
+    merged.art_rev = local.art_rev.max(remote.art_rev);
     merged
 }
 
@@ -1153,5 +1211,54 @@ mod tests {
         assert_eq!(merged.folders[0].games, ["steam:2", "steam:1"]);
         assert!(!merged.prefs.favorites_only);
         assert_eq!(merged.prefs.sync_updated_at, 30);
+    }
+
+    #[test]
+    fn conserva_orden_manual_y_acento_al_fusionar() {
+        let mut local_game = game("steam:1", "Alpha", false, 0);
+        local_game.accent = None;
+        local_game.art.cover = Some(PathBuf::from("/art/local/cover.png"));
+        local_game.art.urls.cover = None;
+        let mut remote_game = game("steam:1", "Alpha", false, 0);
+        remote_game.accent = Some("#c49cff".into());
+        remote_game.art.urls.hero = Some("https://cdn.example/hero.jpg".into());
+        remote_game.art.urls.cover = Some("https://cdn.example/cover.png".into());
+
+        let local = CloudSnapshot {
+            games: vec![local_game],
+            prefs: Prefs {
+                sort: crate::prefs::Sort::Manual,
+                library_order: vec!["steam:1".into(), "steam:2".into()],
+                sync_updated_at: 40,
+                ..Prefs::default()
+            },
+            ..CloudSnapshot::default()
+        };
+        let remote = CloudSnapshot {
+            games: vec![remote_game],
+            prefs: Prefs {
+                sort: crate::prefs::Sort::Name,
+                library_order: vec!["steam:2".into(), "steam:1".into()],
+                sync_updated_at: 20,
+                ..Prefs::default()
+            },
+            ..CloudSnapshot::default()
+        };
+        let merged = merge_snapshots(&local, &remote);
+        assert_eq!(merged.prefs.sort, crate::prefs::Sort::Manual);
+        assert_eq!(merged.prefs.library_order, ["steam:1", "steam:2"]);
+        assert_eq!(merged.games[0].accent.as_deref(), Some("#c49cff"));
+        assert_eq!(
+            merged.games[0].art.cover.as_deref(),
+            Some(std::path::Path::new("/art/local/cover.png"))
+        );
+        assert_eq!(
+            merged.games[0].art.urls.cover.as_deref(),
+            Some("https://cdn.example/cover.png")
+        );
+        assert_eq!(
+            merged.games[0].art.urls.hero.as_deref(),
+            Some("https://cdn.example/hero.jpg")
+        );
     }
 }
