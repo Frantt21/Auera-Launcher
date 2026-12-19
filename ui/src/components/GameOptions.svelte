@@ -325,16 +325,43 @@
       <div class="side-layout">
         <nav class="side-nav">
           {#if isMinecraft}
-            <button class:active={tab === "general"} onclick={() => openTab("general")}>{$t("minecraft.tabGeneral")}</button>
-            <button class:active={tab === "versions"} onclick={() => openTab("versions")}>{$t("minecraft.tabVersions")}</button>
-            <button class:active={tab === "logs"} onclick={() => openTab("logs")}>{$t("minecraft.tabLogs")}</button>
-            <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
-            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>{$t("detail.tabScreenshots")}</button>
+            <button class:active={tab === "general"} onclick={() => openTab("general")}>
+              <Icon name="settings" size={16} />
+              {$t("minecraft.tabGeneral")}
+            </button>
+            <button class:active={tab === "versions"} onclick={() => openTab("versions")}>
+              <Icon name="layers" size={16} />
+              {$t("minecraft.tabVersions")}
+            </button>
+            <button class:active={tab === "logs"} onclick={() => openTab("logs")}>
+              <Icon name="scroll-text" size={16} />
+              {$t("minecraft.tabLogs")}
+            </button>
+            <button class:active={tab === "art"} onclick={() => openTab("art")}>
+              <Icon name="image" size={16} />
+              {$t("detail.tabArt")}
+            </button>
+            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>
+              <Icon name="camera" size={16} />
+              {$t("detail.tabScreenshots")}
+            </button>
           {:else}
-            <button class:active={tab === "compat"} onclick={() => openTab("compat")}>{$t("detail.tabCompat")}</button>
-            <button class:active={tab === "files"} onclick={() => openTab("files")}>{$t("detail.tabFiles")}</button>
-            <button class:active={tab === "art"} onclick={() => openTab("art")}>{$t("detail.tabArt")}</button>
-            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>{$t("detail.tabScreenshots")}</button>
+            <button class:active={tab === "compat"} onclick={() => openTab("compat")}>
+              <Icon name="wine" size={16} />
+              {$t("detail.tabCompat")}
+            </button>
+            <button class:active={tab === "files"} onclick={() => openTab("files")}>
+              <Icon name="folder" size={16} />
+              {$t("detail.tabFiles")}
+            </button>
+            <button class:active={tab === "art"} onclick={() => openTab("art")}>
+              <Icon name="image" size={16} />
+              {$t("detail.tabArt")}
+            </button>
+            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>
+              <Icon name="camera" size={16} />
+              {$t("detail.tabScreenshots")}
+            </button>
           {/if}
         </nav>
 

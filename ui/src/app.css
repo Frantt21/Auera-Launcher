@@ -319,6 +319,9 @@ button.btn-loading {
 }
 
 .context-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 7px 10px;
     border: none;
     border-radius: 8px;
@@ -327,6 +330,16 @@ button.btn-loading {
     font-size: 13px;
     text-align: left;
     cursor: pointer;
+}
+
+.context-menu button > svg {
+    flex: 0 0 auto;
+}
+
+.ctx-check {
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
 }
 
 .context-menu button:hover {
@@ -1352,6 +1365,9 @@ button.btn-loading {
 }
 
 .side-nav button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 8px 10px;
     border: none;
     border-radius: 9px;
@@ -1361,6 +1377,10 @@ button.btn-loading {
     font-size: 13px;
     text-align: left;
     cursor: pointer;
+}
+
+.side-nav button > svg {
+    flex: 0 0 auto;
 }
 
 .side-nav button:hover {
@@ -1911,6 +1931,13 @@ button.btn-loading {
     font-size: 10.5px;
 }
 
+.shot-card .shot-folder {
+    position: absolute;
+    top: 7px;
+    right: 36px;
+    background: rgba(0, 0, 0, 0.64);
+}
+
 .shot-card .shot-delete {
     position: absolute;
     top: 7px;
@@ -1920,6 +1947,7 @@ button.btn-loading {
 
 .modal.shot-preview-modal {
     width: min(960px, 94vw);
+    height: min(80vh, 720px);
 }
 
 .shot-preview-head {
@@ -1941,10 +1969,19 @@ button.btn-loading {
     font-size: 12px;
 }
 
+.shot-preview-modal .modal-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
 .shot-preview-modal .modal-body > img {
     display: block;
-    width: 100%;
-    max-height: 64vh;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
     border-radius: 10px;
     background: #050508;
     object-fit: contain;
