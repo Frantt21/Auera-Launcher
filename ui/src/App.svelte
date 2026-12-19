@@ -2027,11 +2027,17 @@
             disabled={folder.games.includes(contextMenu.game.id)}
             onclick={() => addToFolder(folder.id)}
           >
+            <Icon name="folder" size={15} />
             {folder.name}
-            {#if folder.games.includes(contextMenu.game.id)}<Icon name="check" size={14} />{/if}
+            {#if folder.games.includes(contextMenu.game.id)}
+              <span class="ctx-check"><Icon name="check" size={14} /></span>
+            {/if}
           </button>
         {/each}
-        <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>{$t("folders.new")}</button>
+        <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>
+          <Icon name="plus" size={15} />
+          {$t("folders.new")}
+        </button>
       {:else}
         {#if cfg?.console_mode}
           <div class="ctx-game-heading">
@@ -2050,26 +2056,51 @@
           <button
             disabled={Boolean(running) || contextMenu.game.blocked}
             onclick={startContextGame}
-          >{$t("context.play")}</button>
+          >
+            <Icon name="play" size={15} />
+            {$t("context.play")}
+          </button>
         {/if}
-        <button onclick={openSettings}>{$t("context.settings")}</button>
+        <button onclick={openSettings}>
+          <Icon name="settings" size={15} />
+          {$t("context.settings")}
+        </button>
         {#if running?.id === contextMenu.game.id && !running.launching}
           <button
             class="danger"
             title={$t("detail.closeGameTitle", { values: { name: contextMenu.game.title } })}
             onclick={stopContextGame}
           >
+            <Icon name="stop" size={15} />
             {$t("detail.closeGame")}
           </button>
         {/if}
-        <button onclick={toggleFavorite}>{contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}</button>
-        <button onclick={refreshBackdrop}>{$t("context.refreshHover")}</button>
-        <button onclick={() => (contextMenu = { ...contextMenu, mode: "folders" })}>{$t("folders.addTo")}</button>
+        <button onclick={toggleFavorite}>
+          <Icon name="heart" size={15} />
+          {contextMenu.game.favorite ? $t("context.removeFavorite") : $t("context.favorite")}
+        </button>
+        <button onclick={refreshBackdrop}>
+          <Icon name="image" size={15} />
+          {$t("context.refreshHover")}
+        </button>
+        <button onclick={() => (contextMenu = { ...contextMenu, mode: "folders" })}>
+          <Icon name="folder" size={15} />
+          {$t("folders.addTo")}
+        </button>
         {#if activeFolder}
-          <button onclick={() => removeFromFolder(activeFolder)}>{$t("folders.removeFrom")}</button>
+          <button onclick={() => removeFromFolder(activeFolder)}>
+            <Icon name="folder" size={15} />
+            {$t("folders.removeFrom")}
+          </button>
         {/if}
-        <button onclick={() => { folderModal = { name: "", gameId: null }; contextMenu = null; }}>{$t("folders.new")}</button>
-        <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>{$t("common.delete")}</button>
+        <button onclick={() => { folderModal = { name: "", gameId: null }; contextMenu = null; }}>
+          <Icon name="plus" size={15} />
+          {$t("folders.new")}
+        </button>
+        <button class="danger" onclick={() => { pendingDelete = contextMenu.game; contextMenu = null; }}>
+          <Icon name="trash" size={15} />
+          {$t("common.delete")}
+        </button>
       {/if}
     </div>
   {/if}

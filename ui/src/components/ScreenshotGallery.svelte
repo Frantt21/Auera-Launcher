@@ -209,6 +209,15 @@
           </div>
           <button
             type="button"
+            class="icon-btn shot-folder"
+            title={$t("settings.screenshotOpenFolder")}
+            aria-label={$t("settings.screenshotOpenFolder")}
+            onclick={openFolder}
+          >
+            <Icon name="folder" size={13} />
+          </button>
+          <button
+            type="button"
             class="icon-btn danger-icon shot-delete"
             title={$t("settings.screenshotDelete")}
             aria-label={$t("settings.screenshotDelete")}
@@ -275,6 +284,10 @@
         <img src={convertFileSrc(shotPreview.path)} alt={shotPreview.title} />
       </div>
       <div class="side-footer">
+        <button class="ghost" onclick={openFolder}>
+          <Icon name="folder" size={15} />
+          {$t("settings.screenshotOpenFolder")}
+        </button>
         <button class="danger2" onclick={() => { shotToDelete = shotPreview; shotPreview = null; }}>
           {$t("common.delete")}
         </button>
