@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::db::Database;
+use crate::model::unix_millis;
 
 /// Carpeta del usuario: agrupa ids de juegos de la biblioteca.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -10,6 +11,9 @@ pub struct Folder {
     pub name: String,
     #[serde(default)]
     pub games: Vec<String>,
+    /// Marca de la última modificación local de la carpeta.
+    #[serde(default)]
+    pub sync_updated_at: i64,
 }
 
 pub struct Folders {
@@ -43,6 +47,7 @@ impl Folders {
             id: format!("folder-{}", millis()),
             name: name.to_string(),
             games: Vec::new(),
+            sync_updated_at: unix_millis(),
         };
         self.folders.push(folder.clone());
         self.sort();
@@ -69,6 +74,7 @@ impl Folders {
             return false;
         }
         folder.games.push(game_id.to_string());
+        folder.sync_updated_at = unix_millis();
         self.save();
         true
     }
@@ -81,6 +87,10 @@ impl Folders {
         folder.games.retain(|entry| entry != game_id);
         let removed = folder.games.len() != before;
         if removed {
+            let Some(folder) = self.folders.iter_mut().find(|folder| folder.id == id) else {
+                return true;
+            };
+            folder.sync_updated_at = unix_millis();
             self.save();
         }
         removed
@@ -88,10 +98,18 @@ impl Folders {
 
     /// Quita el juego de todas las carpetas: se usa al borrarlo de la biblioteca.
     pub fn forget_game(&mut self, game_id: &str) {
+        let mut changed = false;
         for folder in &mut self.folders {
+            let before = folder.games.len();
             folder.games.retain(|entry| entry != game_id);
+            if folder.games.len() != before {
+                folder.sync_updated_at = unix_millis();
+                changed = true;
+            }
         }
-        self.save();
+        if changed {
+            self.save();
+        }
     }
 
     fn sort(&mut self) {

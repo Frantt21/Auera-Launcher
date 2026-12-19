@@ -9,6 +9,13 @@
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../ui/dist"
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["auera"]
+      }
+    }
+  },
   "app": {
     "windows": [
       {
@@ -23,7 +30,7 @@
         "fullscreen": false,
         "decorations": false,
         "transparent": true,
-        "shadow": true,
+        "shadow": false,
         "center": true,
         "visible": true
       },

@@ -171,6 +171,9 @@ pub struct Game {
     pub last_session_min: u64,
     #[serde(default)]
     pub favorite: bool,
+    /// Marca local de la última vez que cambió el favorito; se usa al sincronizar.
+    #[serde(default)]
+    pub favorite_updated_at: i64,
     #[serde(default)]
     pub art: Art,
     #[serde(default)]
@@ -216,6 +219,7 @@ impl Game {
             last_played: None,
             last_session_min: 0,
             favorite: false,
+            favorite_updated_at: 0,
             art: Art::default(),
             sgdb_id: None,
             rawg_id: None,
@@ -335,6 +339,13 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+pub fn unix_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or_default()
 }
 

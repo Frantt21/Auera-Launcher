@@ -19,6 +19,9 @@ use crate::model::{Game, Platform, Source, Tier, unix_now};
 use crate::prefix::{self, Proton};
 use crate::prefs::Prefs;
 use crate::scan;
+use crate::supabase::{
+    merge_snapshots, AuthCallbackOutcome, Cloud, CloudSnapshot, CloudStatus,
+};
 
 pub const DEFAULT_ACCENT: Rgb = Rgb { r: 230, g: 230, b: 236 };
 
@@ -72,6 +75,9 @@ pub struct Service {
     pub asset_queue: Mutex<Vec<String>>,
     pub asset_worker: AtomicBool,
     pub running: Mutex<Option<RunningGame>>,
+    pub cloud: Cloud,
+    pub cloud_sync_pending: AtomicBool,
+    pub cloud_sync_worker: AtomicBool,
 }
 
 impl Service {
@@ -122,7 +128,149 @@ impl Service {
             asset_queue: Mutex::new(Vec::new()),
             asset_worker: AtomicBool::new(false),
             running: Mutex::new(None),
+            cloud: Cloud::new(),
+            cloud_sync_pending: AtomicBool::new(false),
+            cloud_sync_worker: AtomicBool::new(false),
         }
+    }
+
+    pub fn cloud_status(&self) -> CloudStatus {
+        self.cloud.status()
+    }
+
+    pub fn emit_cloud_status(&self) -> CloudStatus {
+        let status = self.cloud.status();
+        let _ = self.app.emit("cloud-status", &status);
+        status
+    }
+
+    /// Sincroniza biblioteca, horas, favoritos, carpetas y preferencias con
+    /// Supabase. La fusión es no destructiva en ambos sentidos.
+    pub fn sync_cloud(&self) -> Result<CloudStatus, String> {
+        if !self.cloud.configured() {
+            return Err("Faltan SUPABASE_URL o PUBLISHABLE_KEY en .env".to_string());
+        }
+        if self.cloud.user().is_none() {
+            return Err("Inicia sesión para sincronizar".to_string());
+        }
+        if !self.cloud.begin_sync() {
+            return Ok(self.cloud.status());
+        }
+        let result = self.sync_cloud_inner();
+        self.cloud.finish_sync(result.clone());
+        let status = self.emit_cloud_status();
+        match result {
+            Ok(()) => Ok(status),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn complete_cloud_auth(&self, url: &str) -> AuthCallbackOutcome {
+        match self.cloud.complete_auth_callback(url) {
+            Ok(()) => {
+                if let Err(error) = self.sync_cloud() {
+                    self.log(format!("Sincronización tras verificar correo: {error}"));
+                }
+                AuthCallbackOutcome {
+                    status: self.emit_cloud_status(),
+                    confirmed: true,
+                    error: None,
+                }
+            }
+            Err(error) => {
+                self.cloud.set_error(error.clone());
+                AuthCallbackOutcome {
+                    status: self.emit_cloud_status(),
+                    confirmed: false,
+                    error: Some(error),
+                }
+            }
+        }
+    }
+
+    fn sync_cloud_inner(&self) -> Result<(), String> {
+        let token = self.cloud.access_token()?;
+        let user_id = self
+            .cloud
+            .user()
+            .map(|user| user.id)
+            .ok_or_else(|| "Inicia sesión para sincronizar".to_string())?;
+        let local = self.cloud_local_snapshot();
+        let remote = self.cloud.pull(&token, &user_id)?;
+        let merged = merge_snapshots(&local, &remote.unwrap_or_default());
+        let apply_result = self.apply_cloud_snapshot(merged);
+        self.cloud.push(&token, &user_id, &apply_result)?;
+        Ok(())
+    }
+
+    fn cloud_local_snapshot(&self) -> CloudSnapshot {
+        CloudSnapshot {
+            version: 1,
+            games: self.library.lock().unwrap().games.clone(),
+            folders: self.folders(),
+            prefs: self.prefs(),
+        }
+    }
+
+    fn apply_cloud_snapshot(&self, merged: CloudSnapshot) -> CloudSnapshot {
+        let live = self.cloud_local_snapshot();
+        let snapshot = merge_snapshots(&live, &merged);
+        {
+            let mut library = self.library.lock().unwrap();
+            library.games = snapshot.games.clone();
+            library.save();
+        }
+        {
+            let mut folders = self.folders.lock().unwrap();
+            folders.folders = snapshot.folders.clone();
+            folders.save();
+        }
+        {
+            let mut prefs = self.prefs.lock().unwrap();
+            if snapshot.prefs.sync_updated_at >= prefs.sync_updated_at {
+                *prefs = snapshot.prefs.clone();
+                prefs.save(&self.db);
+            }
+        }
+        self.emit_library();
+        self.emit_folders();
+        let _ = self.app.emit("prefs", self.prefs());
+        snapshot
+    }
+
+    pub fn queue_cloud_sync(&self) {
+        if self.cloud.user().is_none() {
+            return;
+        }
+        self.cloud_sync_pending.store(true, Ordering::SeqCst);
+        if self.cloud_sync_worker.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let app = self.app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(350));
+            let service = app.state::<Service>();
+            if !service.cloud_sync_pending.swap(false, Ordering::SeqCst) {
+                service.cloud_sync_worker.store(false, Ordering::SeqCst);
+                if service.cloud_sync_pending.load(Ordering::SeqCst)
+                    && !service.cloud_sync_worker.swap(true, Ordering::SeqCst)
+                {
+                    continue;
+                }
+                break;
+            }
+            if let Err(error) = service.sync_cloud() {
+                service.log(format!("Sincronización: {error}"));
+            }
+            let service = app.state::<Service>();
+            service.cloud_sync_worker.store(false, Ordering::SeqCst);
+            if !service.cloud_sync_pending.load(Ordering::SeqCst) {
+                break;
+            }
+            if service.cloud_sync_worker.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        });
     }
 
     pub fn running(&self) -> Option<RunningGame> {
@@ -402,6 +550,64 @@ impl Service {
     pub fn emit_folders(&self) {
         let folders = self.folders();
         let _ = self.app.emit("folders", folders);
+    }
+
+    /// Elimina la base de datos local y los JSON de configuración, caché y
+    /// sesión. Restablece biblioteca, carpetas, preferencias y ajustes en
+    /// memoria. No toca el arte, los backdrops ni las capturas descargadas.
+    pub fn delete_all_data(&self) -> Result<(), String> {
+        let _ = self.cloud.sign_out();
+        self.db.reset()?;
+        {
+            let mut library = self.library.lock().unwrap();
+            library.games.clear();
+            library.save();
+        }
+        {
+            let mut folders = self.folders.lock().unwrap();
+            folders.folders.clear();
+            folders.save();
+        }
+        {
+            let mut prefs = self.prefs.lock().unwrap();
+            *prefs = Prefs::default();
+            prefs.save(&self.db);
+        }
+        *self.cfg.lock().unwrap() = Config::default();
+        self.accents.lock().unwrap().clear();
+        self.protondb_cache.lock().unwrap().clear();
+
+        let mut first_error = None;
+        if let Ok(entries) = std::fs::read_dir(crate::config::data_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if !(name.ends_with(".json") || name.ends_with(".json.bak")) {
+                    continue;
+                }
+                if let Err(error) = std::fs::remove_file(&path) {
+                    if error.kind() != std::io::ErrorKind::NotFound && first_error.is_none() {
+                        first_error = Some(format!(
+                            "No se pudo eliminar {}: {error}",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+
+        self.emit_library();
+        self.emit_folders();
+        let _ = self.app.emit("prefs", self.prefs());
+        let status = self.cloud.status();
+        let _ = self.app.emit("cloud-status", &status);
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub fn log(&self, msg: String) {
@@ -1083,6 +1289,7 @@ fn finish_session(app: &AppHandle, id: &str, started: Instant) {
     show_main_window(app);
     service.log(format!("Sesión finalizada (+{minutes} min)"));
     service.emit_library();
+    service.queue_cloud_sync();
 }
 
 #[cfg(unix)]
@@ -1207,7 +1414,12 @@ pub fn start_background(app: AppHandle) {
     start_prefix_scan(app.clone());
     start_size_scan(app.clone());
     start_missing_tiers(app.clone());
-    start_gamepad(app);
+    start_gamepad(app.clone());
+    app.state::<Service>().queue_cloud_sync();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        app.state::<Service>().queue_cloud_sync();
+    });
 }
 
 /// Prepara arte, capturas y fondos de los juegos en segundo plano. Se usa al
@@ -1319,6 +1531,7 @@ pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
     service.scanning.store(false, Ordering::SeqCst);
     service.emit_library();
     service.emit_busy();
+    service.queue_cloud_sync();
     start_asset_warmup(app.clone(), None);
     start_tiers(app.clone());
     start_prefix_scan(app.clone());
@@ -1837,6 +2050,7 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
         lib.save();
     }
     service.emit_library();
+    service.queue_cloud_sync();
     service.toast("Ejecutable asignado".into());
 }
 
@@ -1879,6 +2093,7 @@ pub fn detect_executable(app: AppHandle, id: String) {
         lib.save();
     }
     service.emit_library();
+    service.queue_cloud_sync();
     service.toast("Ejecutable detectado".into());
 }
 
@@ -1904,6 +2119,7 @@ pub fn clear_game_field(app: AppHandle, id: String, field: String) {
         lib.save();
     }
     service.emit_library();
+    service.queue_cloud_sync();
     service.toast(message.into());
 }
 
@@ -1997,6 +2213,7 @@ pub fn add_manual_game(
         game
     };
     service.emit_library();
+    service.queue_cloud_sync();
     service.log(format!("Juego añadido manualmente: {}", game.title));
     compute_size(app.clone(), game.id.clone());
     start_asset_warmup(app.clone(), Some(game.id.clone()));
@@ -2054,6 +2271,7 @@ pub fn set_proton(app: AppHandle, id: String, label: String) {
         lib.save();
     }
     service.emit_library();
+    service.queue_cloud_sync();
     service.toast("Capa de compatibilidad actualizada".into());
 }
 
@@ -2081,6 +2299,7 @@ pub fn set_platform(app: AppHandle, id: String, platform: Option<String>) {
         lib.save();
     }
     service.emit_library();
+    service.queue_cloud_sync();
 }
 
 pub fn compute_size(app: AppHandle, id: String) {

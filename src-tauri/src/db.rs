@@ -14,7 +14,7 @@ use crate::minecraft::{CatalogEntry, InstalledVersion};
 use crate::model::Game;
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -45,7 +45,8 @@ CREATE INDEX IF NOT EXISTS idx_games_recent ON games(last_played DESC);
 
 CREATE TABLE IF NOT EXISTS folders (
     id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL COLLATE NOCASE
+    name TEXT NOT NULL COLLATE NOCASE,
+    updated_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS folder_games (
@@ -64,7 +65,8 @@ CREATE TABLE IF NOT EXISTS prefs (
     platform TEXT,
     favorites_only INTEGER NOT NULL DEFAULT 0 CHECK (favorites_only IN (0, 1)),
     library_order TEXT NOT NULL DEFAULT '[]',
-    rail_order TEXT NOT NULL DEFAULT '[]'
+    rail_order TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT OR IGNORE INTO prefs (id) VALUES (1);
@@ -126,6 +128,8 @@ impl Default for GameQuery {
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
+    /// Ruta del archivo local; `None` para bases de datos en memoria.
+    path: Option<PathBuf>,
 }
 
 impl Database {
@@ -144,6 +148,7 @@ impl Database {
         migrate_legacy(&conn, dir)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            path: Some(path.to_path_buf()),
         })
     }
 
@@ -153,6 +158,7 @@ impl Database {
         init_schema(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            path: None,
         })
     }
 
@@ -160,6 +166,51 @@ impl Database {
         self.conn
             .lock()
             .map_err(|_| "La base de datos quedó bloqueada".to_string())
+    }
+
+    /// Elimina la base de datos local y crea una vacía en su lugar.
+    ///
+    /// En Windows no se puede borrar un archivo abierto, así que la conexión
+    /// actual se sustituye por una en memoria antes de eliminar `auera.db`
+    /// (y sus archivos WAL/SHM) y se vuelve a abrir al final.
+    pub fn reset(&self) -> Result<(), String> {
+        let mut guard = self.lock()?;
+        let placeholder = Connection::open_in_memory().map_err(|error| error.to_string())?;
+        let previous = std::mem::replace(&mut *guard, placeholder);
+        drop(previous);
+
+        if let Some(path) = &self.path {
+            // Primero los auxiliares y el archivo principal al final: si algo
+            // falla, la base original sigue intacta y se puede reabrir.
+            for suffix in ["-wal", "-shm", ""] {
+                let target = sidecar(path, suffix);
+                match std::fs::remove_file(&target) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        let conn =
+                            Connection::open(path).map_err(|error| error.to_string())?;
+                        configure(&conn)?;
+                        *guard = conn;
+                        return Err(format!(
+                            "No se pudo eliminar {}: {error}",
+                            target.display()
+                        ));
+                    }
+                }
+            }
+        }
+
+        let conn = match &self.path {
+            Some(path) => Connection::open(path).map_err(|error| error.to_string())?,
+            None => Connection::open_in_memory().map_err(|error| error.to_string())?,
+        };
+        configure(&conn)?;
+        init_schema(&conn)?;
+        // Evita que un `library.json` antiguo se reimporte en el siguiente arranque.
+        mark_legacy_imported(&conn)?;
+        *guard = conn;
+        Ok(())
     }
 
     pub fn load_games(&self) -> Result<Vec<Game>, String> {
@@ -289,18 +340,27 @@ impl Database {
     pub fn load_folders(&self) -> Result<Vec<Folder>, String> {
         let conn = self.lock()?;
         let mut stmt = conn
-            .prepare("SELECT id, name FROM folders ORDER BY name COLLATE NOCASE")
+            .prepare("SELECT id, name, updated_at FROM folders ORDER BY name COLLATE NOCASE")
             .map_err(|error| error.to_string())?;
         let rows = stmt
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
             })
             .map_err(|error| error.to_string())?;
         let mut folders = Vec::new();
         for row in rows {
-            let (id, name) = row.map_err(|error| error.to_string())?;
+            let (id, name, sync_updated_at) = row.map_err(|error| error.to_string())?;
             let games = folder_games(&conn, &id)?;
-            folders.push(Folder { id, name, games });
+            folders.push(Folder {
+                id,
+                name,
+                games,
+                sync_updated_at,
+            });
         }
         Ok(folders)
     }
@@ -316,8 +376,8 @@ impl Database {
             .map_err(|error| error.to_string())?;
         for folder in folders {
             tx.execute(
-                "INSERT INTO folders (id, name) VALUES (?1, ?2)",
-                params![folder.id, folder.name],
+                "INSERT INTO folders (id, name, updated_at) VALUES (?1, ?2, ?3)",
+                params![folder.id, folder.name, folder.sync_updated_at],
             )
             .map_err(|error| error.to_string())?;
             for (position, game_id) in folder.games.iter().enumerate() {
@@ -336,7 +396,7 @@ impl Database {
         let conn = self.lock()?;
         let row = conn
             .query_row(
-                "SELECT sort, source, platform, favorites_only, library_order, rail_order
+                "SELECT sort, source, platform, favorites_only, library_order, rail_order, updated_at
                  FROM prefs WHERE id = 1",
                 [],
                 |row| {
@@ -347,12 +407,13 @@ impl Database {
                         row.get::<_, i64>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?,
                     ))
                 },
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        let Some((sort, source, platform, favorites_only, library_order, rail_order)) = row else {
+        let Some((sort, source, platform, favorites_only, library_order, rail_order, sync_updated_at)) = row else {
             return Ok(Prefs::default());
         };
         Ok(Prefs {
@@ -362,6 +423,7 @@ impl Database {
             favorites_only: favorites_only != 0,
             library_order: parse_list(&library_order),
             rail_order: parse_list(&rail_order),
+            sync_updated_at,
         })
     }
 
@@ -503,9 +565,31 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     }
     conn.execute_batch(SCHEMA)
         .map_err(|error| error.to_string())?;
+    migrate_schema(conn)?;
     if version != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn migrate_schema(conn: &Connection) -> Result<(), String> {
+    for (table, column) in [("folders", "updated_at"), ("prefs", "updated_at")] {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(|error| error.to_string())?;
+        let exists = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| error.to_string())?
+            .filter_map(Result::ok)
+            .any(|name| name == column);
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"),
+                [],
+            )
+            .map_err(|error| error.to_string())?;
+        }
     }
     Ok(())
 }
@@ -617,6 +701,23 @@ fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Ruta de un archivo auxiliar de SQLite (`-wal`, `-shm`, ...).
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn mark_legacy_imported(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('legacy_import', 'done')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn folder_games(conn: &Connection, folder_id: &str) -> Result<Vec<String>, String> {
     let mut stmt = conn
         .prepare("SELECT game_id FROM folder_games WHERE folder_id = ?1 ORDER BY position")
@@ -688,15 +789,16 @@ fn save_prefs_on(conn: &Connection, prefs: &Prefs) -> rusqlite::Result<()> {
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     conn.execute(
         "INSERT INTO prefs
-            (id, sort, source, platform, favorites_only, library_order, rail_order)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+            (id, sort, source, platform, favorites_only, library_order, rail_order, updated_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
             sort = excluded.sort,
             source = excluded.source,
             platform = excluded.platform,
             favorites_only = excluded.favorites_only,
             library_order = excluded.library_order,
-            rail_order = excluded.rail_order",
+            rail_order = excluded.rail_order,
+            updated_at = excluded.updated_at",
         params![
             sort,
             source,
@@ -704,6 +806,7 @@ fn save_prefs_on(conn: &Connection, prefs: &Prefs) -> rusqlite::Result<()> {
             prefs.favorites_only as i64,
             library_order,
             rail_order,
+            prefs.sync_updated_at,
         ],
     )?;
     Ok(())
@@ -799,6 +902,57 @@ mod tests {
     }
 
     #[test]
+    fn migra_esquema_v2_con_columnas_de_sincronizacion() {
+        let dir = std::env::temp_dir().join(format!(
+            "auera-db-v2-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auera.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE folders (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL COLLATE NOCASE
+                );
+                CREATE TABLE folder_games (
+                    folder_id TEXT NOT NULL,
+                    game_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    PRIMARY KEY (folder_id, game_id)
+                );
+                CREATE TABLE prefs (
+                    id INTEGER PRIMARY KEY,
+                    sort TEXT NOT NULL DEFAULT 'recent',
+                    source TEXT,
+                    platform TEXT,
+                    favorites_only INTEGER NOT NULL DEFAULT 0,
+                    library_order TEXT NOT NULL DEFAULT '[]',
+                    rail_order TEXT NOT NULL DEFAULT '[]'
+                );
+                INSERT INTO prefs (id) VALUES (1);
+                INSERT INTO folders (id, name) VALUES ('folder-1', 'Favoritos');
+                PRAGMA user_version = 2;
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = Database::open_at(&path).unwrap();
+        let folders = db.load_folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].sync_updated_at, 0);
+        assert_eq!(db.load_prefs().unwrap().sync_updated_at, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn consulta_se_deserializa_desde_la_interfaz() {
         let query: GameQuery = serde_json::from_value(json!({
             "text": "rocket",
@@ -870,6 +1024,7 @@ mod tests {
             id: "folder-1".to_string(),
             name: "Favoritos".to_string(),
             games: vec!["steam:1".to_string()],
+            sync_updated_at: 0,
         }])
         .unwrap();
 
@@ -970,8 +1125,48 @@ mod tests {
             favorites_only: true,
             library_order: vec!["steam:1".to_string()],
             rail_order: vec!["steam:2".to_string()],
+            sync_updated_at: 123,
         };
         db.save_prefs(&prefs).unwrap();
         assert_eq!(db.load_prefs().unwrap(), prefs);
+    }
+
+    #[test]
+    fn reset_borra_el_archivo_y_lo_recrea_vacio() {
+        let dir = std::env::temp_dir().join(format!(
+            "auera-db-reset-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auera.db");
+        let db = Database::open_at(&path).unwrap();
+        db.sync_games(&[sample("steam:1", "Alpha", "steam", false)])
+            .unwrap();
+        db.save_prefs(&Prefs {
+            sort: Sort::Manual,
+            ..Prefs::default()
+        })
+        .unwrap();
+        assert!(path.is_file());
+
+        db.reset().unwrap();
+
+        assert!(path.is_file());
+        assert!(db.load_games().unwrap().is_empty());
+        assert_eq!(db.load_prefs().unwrap(), Prefs::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reset_vacia_la_base_en_memoria() {
+        let db = Database::open_memory().unwrap();
+        db.sync_games(&[sample("steam:1", "Alpha", "steam", false)])
+            .unwrap();
+        db.reset().unwrap();
+        assert!(db.load_games().unwrap().is_empty());
     }
 }

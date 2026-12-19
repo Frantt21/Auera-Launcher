@@ -58,6 +58,8 @@
   let folderToRemove = null;
   let resetPrefixOpen = false;
   let discardManualOpen = false;
+  let deleteDataOpen = false;
+  let deleteDataBusy = false;
 
   onMount(async () => {
     try {
@@ -331,6 +333,19 @@
     resetPrefixOpen = false;
     patchCfg({ prefix_root: null });
     await save();
+  }
+
+  async function confirmDeleteData() {
+    if (deleteDataBusy) return;
+    deleteDataBusy = true;
+    try {
+      await invoke("delete_all_data");
+      location.reload();
+    } catch (error) {
+      deleteDataBusy = false;
+      deleteDataOpen = false;
+      onToast(typeof error === "string" ? error : $t("settings.deleteDataError"));
+    }
   }
 
   function inferTitleFromExe(path) {
@@ -818,6 +833,17 @@
         </section>
       {:else}
         <section class="side-section">
+          <h4><Icon name="trash" size={16} />{$t("settings.dangerZone")}</h4>
+          <p class="side-hint">{$t("settings.deleteDataHint")}</p>
+          <div class="side-row" style="margin-top:10px;">
+            <button type="button" class="danger btn-with-icon" onclick={() => (deleteDataOpen = true)}>
+              <Icon name="trash" size={14} />
+              {$t("settings.deleteData")}
+            </button>
+          </div>
+        </section>
+
+        <section class="side-section">
           <h4><Icon name="scroll-text" size={16} />{$t("settings.log")}</h4>
           {#if log.length}
             <div class="settings-log scroll">
@@ -849,6 +875,16 @@
   confirmLabel={$t("common.reset")}
   onConfirm={confirmClearPrefixRoot}
   onCancel={() => (resetPrefixOpen = false)}
+/>
+
+<ConfirmDialog
+  open={deleteDataOpen}
+  title={$t("settings.deleteDataTitle")}
+  message={$t("settings.deleteDataBody")}
+  confirmLabel={$t("settings.deleteDataConfirm")}
+  busy={deleteDataBusy}
+  onConfirm={confirmDeleteData}
+  onCancel={() => { if (!deleteDataBusy) deleteDataOpen = false; }}
 />
 
 {#if manualOpen}

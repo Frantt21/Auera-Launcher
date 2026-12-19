@@ -14,6 +14,9 @@
   export let onBack = () => {};
   export let settings = false;
   export let onSettings = () => {};
+  export let profile = false;
+  export let onProfile = () => {};
+  export let account = null;
   export let console = false;
   export let onConsole = () => {};
   export let consoleTab = "library";
@@ -91,6 +94,10 @@
         values: { name: lastSession.title, time: lastSessionTime },
       })
     : "";
+  $: accountInitial = (account?.user?.display_name || account?.user?.email || "?")
+    .trim()
+    .slice(0, 1)
+    .toUpperCase();
   $: systemPercent = typeof systemBattery?.percent === "number"
     ? Math.max(0, Math.min(100, Math.round(systemBattery.percent)))
     : null;
@@ -226,7 +233,7 @@
       <div class="console-tabs">
         <button
           class="console-tab"
-          class:active={!settings && consoleTab !== "favorites"}
+          class:active={!settings && !profile && consoleTab !== "favorites"}
           data-tauri-drag-region="false"
           onclick={() => onConsoleTab("library")}
         >
@@ -235,7 +242,7 @@
         </button>
         <button
           class="console-tab"
-          class:active={!settings && consoleTab === "favorites"}
+          class:active={!settings && !profile && consoleTab === "favorites"}
           data-tauri-drag-region="false"
           onclick={() => onConsoleTab("favorites")}
         >
@@ -278,6 +285,24 @@
             <Icon name="zap" size={10} />
           {/if}
         </div>
+        <button
+          class="title-profile console-profile"
+          class:active={profile}
+          data-tauri-drag-region="false"
+          onclick={onProfile}
+          aria-label={$t("titlebar.profile")}
+          title={$t("titlebar.profile")}
+        >
+          {#if account?.signed_in}
+            {#if account.user?.avatar_url}
+              <img class="title-profile-avatar" src={account.user.avatar_url} alt="" draggable="false" />
+            {:else}
+              <span class="title-profile-initial">{accountInitial}</span>
+            {/if}
+          {:else}
+            <Icon name="user" size={15} />
+          {/if}
+        </button>
         <div class="console-clock">{clock}</div>
       </div>
     </div>
@@ -367,6 +392,25 @@
         <span class="title-running-time">{lastSessionTime}</span>
       </button>
     {/if}
+
+    <button
+      class="title-profile"
+      class:active={profile}
+      data-tauri-drag-region="false"
+      onclick={onProfile}
+      aria-label={$t("titlebar.profile")}
+      title={$t("titlebar.profile")}
+    >
+      {#if account?.signed_in}
+        {#if account.user?.avatar_url}
+          <img class="title-profile-avatar" src={account.user.avatar_url} alt="" draggable="false" />
+        {:else}
+          <span class="title-profile-initial">{accountInitial}</span>
+        {/if}
+      {:else}
+        <Icon name="user" size={15} />
+      {/if}
+    </button>
 
     <button
       class="title-console"
