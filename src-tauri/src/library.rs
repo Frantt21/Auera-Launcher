@@ -32,7 +32,11 @@ impl Library {
     }
 
     pub fn query(&self, query: &GameQuery) -> Result<Vec<Game>, String> {
-        self.db.query_games(query)
+        let mut games = self.db.query_games(query)?;
+        for game in &mut games {
+            game.sanitize_stale_paths();
+        }
+        Ok(games)
     }
 
     pub fn get(&self, id: &str) -> Option<&Game> {
