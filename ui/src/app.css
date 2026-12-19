@@ -316,6 +316,20 @@ button.btn-loading {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    border-radius: var(--radius);
+}
+
+/* El blur va en un pseudo-elemento para no anidar backdrop-filter con los submenús. */
+.context-menu::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    pointer-events: none;
 }
 
 .context-menu button {
@@ -340,6 +354,58 @@ button.btn-loading {
     display: inline-flex;
     align-items: center;
     margin-left: auto;
+}
+
+.ctx-group {
+    position: relative;
+}
+
+.ctx-parent {
+    width: 100%;
+}
+
+.ctx-chevron {
+    display: inline-flex;
+    margin-left: auto;
+    opacity: 0.55;
+}
+
+.ctx-submenu {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 5px);
+    z-index: 97;
+    display: none;
+    min-width: 190px;
+    max-height: min(70vh, 360px);
+    padding: 6px;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+}
+
+.context-menu.flip .ctx-submenu {
+    right: calc(100% + 5px);
+    left: auto;
+}
+
+.ctx-separator {
+    height: 1px;
+    margin: 3px 4px;
+    flex: 0 0 auto;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.ctx-group:hover > .ctx-submenu,
+.ctx-group:focus-within > .ctx-submenu {
+    display: flex;
+}
+
+.ctx-empty {
+    padding: 8px 10px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
 }
 
 .context-menu button:hover {
@@ -690,6 +756,21 @@ button.btn-loading {
 
 .title-running.launching .title-running-time {
     color: var(--ok);
+}
+
+.title-running.last-session {
+    color: var(--muted);
+}
+
+.title-running.last-session .title-running-name {
+    color: var(--text);
+    opacity: 0.82;
+}
+
+.title-running.last-session .running-dot {
+    background: var(--muted);
+    box-shadow: none;
+    animation: none;
 }
 
 .title-search {
@@ -2447,6 +2528,46 @@ button.btn-loading {
 
 .game-card:hover .title { opacity: 1; }
 
+.game-card .card-stats {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px 16px;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.82), transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+}
+
+.game-card .card-playtime {
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.game-card .card-favorite {
+    color: #ffd166;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.game-card:hover .card-stats,
+.game-card.gp-focus .card-stats {
+    opacity: 1;
+}
+
+.game-card.in-game .card-stats {
+    top: 30px;
+}
+
 .game-card.dragging {
     opacity: 0.35;
     outline: none;
@@ -3674,6 +3795,13 @@ body.reorder-dragging * {
     gap: 6px;
     border-radius: 0;
     overflow-y: auto;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+}
+
+.shell.console .context-menu::before {
+    display: none;
 }
 
 .ctx-game-heading {
@@ -3702,6 +3830,18 @@ body.reorder-dragging * {
     letter-spacing: 0;
     text-transform: none;
     opacity: 0.9;
+}
+
+.shell.console .ctx-submenu {
+    position: static;
+    right: auto;
+    left: auto;
+    max-height: none;
+    margin: 4px 0 4px 14px;
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 .shell.console .library-empty {

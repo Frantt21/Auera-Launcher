@@ -168,6 +168,8 @@ pub struct Game {
     #[serde(default)]
     pub last_played: Option<i64>,
     #[serde(default)]
+    pub last_session_min: u64,
+    #[serde(default)]
     pub favorite: bool,
     #[serde(default)]
     pub art: Art,
@@ -212,6 +214,7 @@ impl Game {
             size_bytes: None,
             playtime_min: 0,
             last_played: None,
+            last_session_min: 0,
             favorite: false,
             art: Art::default(),
             sgdb_id: None,
@@ -254,6 +257,53 @@ impl Game {
         } else {
             true
         }
+    }
+
+    pub fn clear_executable(&mut self) {
+        self.executable = None;
+        self.manual_exe = false;
+        self.platform = Platform::current();
+        self.platform_locked = false;
+    }
+
+    pub fn clear_install_dir(&mut self) {
+        self.install_dir = PathBuf::new();
+    }
+
+    pub fn clear_prefix(&mut self) {
+        self.prefix = None;
+    }
+
+    /// Descarta ejecutable y prefijo de un juego automático cuando sus rutas
+    /// ya no existen. Si el ejecutable obsoleto determinaba la plataforma, la
+    /// recalcula para no forzar un prefijo de Wine innecesario.
+    pub fn sanitize_stale_paths(&mut self) -> bool {
+        if self.manual_exe {
+            return false;
+        }
+        let mut changed = false;
+        if self
+            .executable
+            .as_ref()
+            .map(|path| !path.is_file())
+            .unwrap_or(false)
+        {
+            self.executable = None;
+            if !self.platform_locked {
+                self.platform = crate::scan::detect_platform(None);
+            }
+            changed = true;
+        }
+        if self
+            .prefix
+            .as_ref()
+            .map(|path| !crate::prefix::expand(&path.to_string_lossy()).is_dir())
+            .unwrap_or(false)
+        {
+            self.prefix = None;
+            changed = true;
+        }
+        changed
     }
 
     pub fn playtime_label(&self) -> String {
@@ -301,6 +351,31 @@ mod tests {
 
         game.executable = Some(PathBuf::from("/tmp/juego.sh"));
         assert!(!game.needs_wine());
+    }
+
+    #[test]
+    fn limpiar_cada_ruta_solo_borra_la_suya() {
+        let mut game = Game::new("x".into(), "X".into(), Source::Steam, PathBuf::from("/tmp/juego"));
+        game.executable = Some(PathBuf::from("/tmp/juego/juego.exe"));
+        game.prefix = Some(PathBuf::from("/tmp/prefijo"));
+        game.manual_exe = true;
+        game.platform = Platform::Windows;
+        game.platform_locked = true;
+
+        game.clear_executable();
+        assert_eq!(game.executable, None);
+        assert_eq!(game.install_dir, PathBuf::from("/tmp/juego"));
+        assert_eq!(game.prefix, Some(PathBuf::from("/tmp/prefijo")));
+        assert!(!game.manual_exe);
+        assert_eq!(game.platform, Platform::current());
+        assert!(!game.platform_locked);
+
+        game.clear_prefix();
+        assert_eq!(game.prefix, None);
+        assert_eq!(game.install_dir, PathBuf::from("/tmp/juego"));
+
+        game.clear_install_dir();
+        assert_eq!(game.install_dir, PathBuf::new());
     }
 
     #[test]

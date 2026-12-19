@@ -109,6 +109,7 @@
     "settings": "Settings",
     "console": "Console mode",
     "inGameTitle": "In game: {name}",
+    "lastSessionTitle": "Last session: {name} · {time}",
     "launchingTitle": "Starting: {name}",
     "libraryTab": "Library",
     "favoritesTab": "Favorites",
@@ -253,6 +254,7 @@
   "context": {
     "play": "Launch",
     "settings": "Settings",
+    "customize": "Customize",
     "favorite": "Favorite",
     "removeFavorite": "Remove favorite",
     "refreshHover": "Refresh hover"
@@ -422,6 +424,7 @@
     "namePlaceholder": "Folder name",
     "addTo": "Add to folder…",
     "addToTitle": "Add to…",
+    "none": "No folders",
     "removeFrom": "Remove from folder",
     "delete": "Delete folder",
     "deleteTitle": "Delete folder",

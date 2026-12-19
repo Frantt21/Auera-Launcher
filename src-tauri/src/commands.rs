@@ -239,6 +239,16 @@ pub fn pick_executable(app: AppHandle, id: String, path: String) {
 }
 
 #[tauri::command]
+pub fn detect_executable(app: AppHandle, id: String) {
+    service::detect_executable(app, id);
+}
+
+#[tauri::command]
+pub fn clear_game_field(app: AppHandle, id: String, field: String) {
+    service::clear_game_field(app, id, field);
+}
+
+#[tauri::command]
 pub fn add_manual_game(
     app: AppHandle,
     title: String,

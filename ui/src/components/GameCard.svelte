@@ -21,6 +21,9 @@
   $: coverUrl = game.art.cover ? mediaUrl(mediaBase, game.art.cover, 336) : null;
   $: glow = /^#[0-9a-f]{6}$/i.test(accent) ? glowOf(accent) : accent;
   $: inGame = running?.id === game.id;
+  $: playtime = game.playtime_min < 60
+    ? `${game.playtime_min} min`
+    : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
 </script>
 
 <div
@@ -58,15 +61,18 @@
       <span style="opacity:.5;">{game.title.slice(0,2).toUpperCase()}</span>
     </div>
   {/if}
+  <div class="card-stats" aria-hidden="true">
+    <span class="card-playtime">{playtime}</span>
+    {#if game.favorite}
+      <span class="card-favorite">★</span>
+    {/if}
+  </div>
   <div class="title">
     <span class="title-name">{game.title}</span>
     <span class="title-platform">
       <SourceIcon source={game.source} size={12} />
     </span>
   </div>
-  {#if game.favorite}
-    <span style="position:absolute;top:8px;left:8px;color:#ffd166;">★</span>
-  {/if}
   {#if inGame}
     <span class="running-badge"><i class="running-dot"></i>{running.launching ? $t("card.launching") : $t("card.inGame")}</span>
   {/if}

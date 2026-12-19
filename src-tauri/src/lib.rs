@@ -147,6 +147,8 @@ pub fn run() {
             commands::detect_prefix,
             commands::pick_prefix,
             commands::pick_executable,
+            commands::detect_executable,
+            commands::clear_game_field,
             commands::add_manual_game,
             commands::play,
             commands::stop_game,

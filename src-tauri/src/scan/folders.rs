@@ -87,17 +87,7 @@ fn is_game_root(dir: &Path) -> bool {
             .map(|entries| {
                 entries.flatten().any(|entry| {
                     let path = entry.path();
-                    path.is_file()
-                        && path
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| matches!(ext, "exe" | "sh" | "appimage" | "AppImage"))
-                            .unwrap_or(false)
-                        && !is_skipped_exe(&path)
-                        && super::is_runnable(
-                            &path,
-                            path.extension().and_then(|ext| ext.to_str()).unwrap_or_default(),
-                        )
+                    path.is_file() && !is_skipped_exe(&path) && super::is_launchable(&path)
                 })
             })
             .unwrap_or(false)

@@ -283,6 +283,16 @@
     onChanged();
   }
 
+  async function detectExecutable() {
+    await invoke("detect_executable", { id: game.id });
+    onChanged();
+  }
+
+  async function clearField(field) {
+    await invoke("clear_game_field", { id: game.id, field });
+    onChanged();
+  }
+
   async function openTab(next) {
     tab = next;
     if (next === "art") await loadPreviews();
@@ -389,6 +399,9 @@
                 <button class="ghost" onclick={pickPrefix}>{$t("detail.choose")}</button>
                 <button class="ghost" onclick={detectPrefix}>{$t("detail.detect")}</button>
                 <button class="ghost" onclick={createPrefix}>{$t("detail.create")}</button>
+                <button class="ghost mc-remove" onclick={() => clearField("prefix")} disabled={!game.prefix}>
+                  {$t("common.delete")}
+                </button>
               </div>
             </section>
 
@@ -410,16 +423,25 @@
           {:else if tab === "files" && !isMinecraft}
             <section class="side-section">
               <h4><Icon name="file-terminal" size={16} />{$t("detail.executable")}</h4>
-              <p class="side-path" class:empty={!game.executable}>{game.executable ?? $t("common.notDetected")}</p>
-              <button class="ghost" onclick={pickExecutable}>{$t("detail.pickExecutable")}</button>
+              <p class="side-path" class:empty={!game.executable}>{game.executable || $t("common.notDetected")}</p>
+              <div class="side-row">
+                <button class="ghost" onclick={pickExecutable}>{$t("detail.pickExecutable")}</button>
+                <button class="ghost" onclick={detectExecutable} disabled={!game.install_dir}>{$t("detail.detect")}</button>
+                <button class="ghost mc-remove" onclick={() => clearField("executable")} disabled={!game.executable}>
+                  {$t("common.delete")}
+                </button>
+              </div>
             </section>
 
             <section class="side-section">
               <h4><Icon name="hard-drive" size={16} />{$t("detail.installFolder")}</h4>
-              <p class="side-path">{game.install_dir}</p>
+              <p class="side-path" class:empty={!game.install_dir}>{game.install_dir || $t("common.notDetected")}</p>
               <div class="side-row">
-                <button class="ghost" onclick={openFolder}>{$t("detail.openFolder")}</button>
-                <button class="ghost" onclick={createShortcut}>{$t("detail.createShortcut")}</button>
+                <button class="ghost" onclick={openFolder} disabled={!game.install_dir}>{$t("detail.openFolder")}</button>
+                <button class="ghost" onclick={createShortcut} disabled={!game.install_dir}>{$t("detail.createShortcut")}</button>
+                <button class="ghost mc-remove" onclick={() => clearField("install_dir")} disabled={!game.install_dir}>
+                  {$t("common.delete")}
+                </button>
               </div>
             </section>
 
