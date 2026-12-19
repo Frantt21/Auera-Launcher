@@ -4,6 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getCurrent as getCurrentDeepLink, onOpenUrl } from "@tauri-apps/plugin-deep-link";
   import Titlebar from "./components/Titlebar.svelte";
   import Rail from "./components/Rail.svelte";
   import Library from "./components/Library.svelte";
@@ -11,6 +12,7 @@
   import GameOptions from "./components/GameOptions.svelte";
   import Detail from "./components/Detail.svelte";
   import Settings from "./components/Settings.svelte";
+  import Profile from "./components/Profile.svelte";
   import Toasts from "./components/Toasts.svelte";
   import GamepadHints from "./components/GamepadHints.svelte";
   import VirtualKeyboard from "./components/VirtualKeyboard.svelte";
@@ -69,6 +71,7 @@
   let minecraft = null;
   let log = [];
   let toasts = [];
+  let cloud = null;
 
   let view = "library";
   let selectedId = null;
@@ -603,10 +606,7 @@
         const b = await invoke("bootstrap");
         cfg = b.cfg;
         locale.set(cfg.lang);
-        prefs =
-          b.prefs.source === "manual" || b.prefs.source === "desktop"
-            ? { ...b.prefs, source: "folders" }
-            : b.prefs;
+        prefs = withViewPrefs(b.prefs);
         games = b.games;
         folders = b.folders ?? [];
         accentMap = Object.fromEntries(
@@ -620,6 +620,7 @@
         running = b.running ?? null;
         minecraft = b.minecraft ?? null;
         log = b.log;
+        cloud = b.cloud ?? null;
         navLog("bootstrap", `games=${games.length} console=${Boolean(cfg?.console_mode)}`);
       } catch (e) {
         fatal = String(e);
@@ -631,6 +632,8 @@
         await Promise.all([
           bind("library", (e) => applyLibrary(e.payload)),
           bind("folders", (e) => { folders = e.payload ?? []; }),
+          bind("prefs", (e) => { if (e.payload) prefs = withViewPrefs(e.payload); }),
+          bind("cloud-status", (e) => { if (e.payload) cloud = e.payload; }),
           bind("busy", (e) => { busy = e.payload; }),
           bind("running", (e) => { running = e.payload ?? null; }),
           bind("log", (e) => { log = e.payload; }),
@@ -653,6 +656,31 @@
       disposed = true;
       for (const off of unlisteners) off();
       unlisteners.length = 0;
+    };
+  });
+
+  onMount(() => {
+    let disposed = false;
+    let unlisten = null;
+    (async () => {
+      try {
+        const off = await onOpenUrl((urls) => {
+          for (const url of urls ?? []) handleAuthUrl(url);
+        });
+        if (disposed) {
+          off();
+          return;
+        }
+        unlisten = off;
+        const current = await getCurrentDeepLink();
+        if (Array.isArray(current)) {
+          for (const url of current) handleAuthUrl(url);
+        }
+      } catch {}
+    })();
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
     };
   });
 
@@ -1609,7 +1637,57 @@
     const b = await invoke("bootstrap");
     running = b.running ?? null;
     minecraft = b.minecraft ?? null;
+    if (b.cloud) cloud = b.cloud;
     applyLibrary(b.games);
+  }
+
+  function withViewPrefs(p) {
+    if (!p) return p;
+    return p.source === "manual" || p.source === "desktop" ? { ...p, source: "folders" } : p;
+  }
+
+  async function refreshCloudData() {
+    const b = await invoke("bootstrap");
+    cloud = b.cloud ?? cloud;
+    prefs = withViewPrefs(b.prefs ?? prefs);
+    folders = b.folders ?? [];
+    running = b.running ?? null;
+    applyLibrary(b.games);
+  }
+
+  function toggleProfile() {
+    if (view === "profile") {
+      view = "library";
+      showBackdrop(null);
+      return;
+    }
+    view = "profile";
+    showBackdrop(null);
+    invoke("cloud_status").then((status) => { if (status) cloud = status; }).catch(() => {});
+  }
+
+  const seenAuthUrls = new Set();
+
+  async function handleAuthUrl(url) {
+    if (!url || !url.startsWith("auera://auth/callback") || seenAuthUrls.has(url)) return;
+    seenAuthUrls.add(url);
+    try {
+      const outcome = await invoke("cloud_complete_auth", { url });
+      if (outcome?.status) cloud = outcome.status;
+      view = "profile";
+      showBackdrop(null);
+      await refreshCloudData().catch(() => {});
+      if (outcome?.error) pushToast(outcome.error);
+      else if (outcome?.confirmed) pushToast($t("profile.emailConfirmed"));
+    } catch (error) {
+      pushToast(String(error));
+    }
+  }
+
+  function openProfileGame(game) {
+    selectedId = game.id;
+    detailOptions = false;
+    view = "detail";
   }
 
   function clearFilters() {
@@ -1853,10 +1931,13 @@
     onQuery={(q) => (query = q)}
     {prefs}
     onPrefsChange={(p) => applyPrefs(p)}
-    back={view === "detail"}
+    back={view === "detail" || view === "profile"}
     onBack={() => { view = "library"; showBackdrop(null); }}
     settings={view === "settings"}
     onSettings={() => { view = "settings"; }}
+    profile={view === "profile"}
+    onProfile={toggleProfile}
+    account={cloud}
     console={Boolean(cfg?.console_mode)}
     onConsole={toggleConsole}
     consoleTab={view === "settings" ? "settings" : consoleTab}
@@ -1912,7 +1993,7 @@
   <div
     class="content"
     class:library-view={view === "library" || view === "settings"}
-    class:settings-view={view === "settings"}
+    class:settings-view={view === "settings" || view === "profile"}
     data-gamepad-action={view !== "library" ? "back" : undefined}
     data-gamepad-label={view !== "library" ? $t("titlebar.back") : undefined}
   >
@@ -1991,6 +2072,20 @@
           />
         </div>
       {/key}
+    {:else if view === "profile"}
+      <div class="screen profile-screen">
+        <Profile
+          {cloud}
+          {games}
+          {mediaBase}
+          {running}
+          accentFor={(g) => accentMap[g.id] ?? DEFAULT_ACCENT}
+          onSelectGame={openProfileGame}
+          onStatus={(status) => (cloud = status)}
+          onSynced={refreshCloudData}
+          onToast={pushToast}
+        />
+      </div>
     {:else if view === "settings" && cfg}
       <div class="screen">
         <Settings

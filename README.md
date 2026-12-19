@@ -16,6 +16,7 @@
 - **Interfaz**: biblioteca con filtros y orden persistentes, fondos animados, ficha con el arte y el acento del juego, ajustes y español/inglés.
 - **Modo consola**: navegación completa con mando, carrusel y galería de capturas, ajustes adaptados y repetición al mantener las direcciones.
 - **Mandos**: XInput, DualShock y DualSense con mapeado configurable.
+- **Cuenta y sincronización**: perfil con Supabase Auth y unión no destructiva de biblioteca, horas, favoritos, carpetas y preferencias entre equipos.
 
 ## Tecnología
 
@@ -65,6 +66,14 @@ cargo test
 ## APIs
 
 Las claves se leen de `.env` al compilar (`STEAMGRIDDB_API_KEY`, `RAWG_API_KEY`). SteamGridDB también se puede configurar en Ajustes → Integraciones; la clave se guarda en `config.json`. Sin claves, el escaneo y el lanzamiento siguen funcionando, pero no se descargan arte ni capturas.
+
+## Cuenta y sincronización
+
+Define `SUPABASE_URL` y `PUBLISHABLE_KEY` en `.env` antes de compilar. La clave publicable se usa en el cliente; la clave secreta nunca se incluye en la aplicación. Ejecuta [`supabase/schema.sql`](supabase/schema.sql) en el editor SQL del proyecto para crear `public.auera_sync` con sus políticas RLS. Si ya la habías ejecutado antes de añadir `username` y `nickname`, vuelve a ejecutarlo: la tabla gana esas columnas, un índice único para el nombre de usuario y la función `auera_username_available`.
+
+La sincronización es no destructiva: une juegos y carpetas, conserva las horas máximas, resuelve favoritos y preferencias por su última modificación y sube el resultado. Las eliminaciones locales no se propagan a otros equipos. La sesión se guarda en `cloud_session.json` dentro de la carpeta de datos local.
+
+El registro pide correo, nombre de usuario (3-24 caracteres, letras/números/`_`), apodo, contraseña de al menos 8 caracteres con letras y números, y su confirmación; el nombre de usuario es único y se guarda junto al apodo en `auera_sync`. Añade `auera://auth/callback` en **Authentication → URL Configuration → Redirect URLs** de Supabase. El launcher registra el esquema `auera://` al iniciarse y procesa el enlace mediante PKCE: ábrelo en el mismo equipo donde creaste la cuenta. Si el enlace caduca o no se abre, solicita un correo nuevo.
 
 ## Datos locales
 

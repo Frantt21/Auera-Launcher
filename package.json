@@ -21,6 +21,7 @@
     "@lucide/svelte": "^1.86.0",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-deep-link": "^2.4.0",
     "svelte-i18n": "^4.0.1"
   }
 }

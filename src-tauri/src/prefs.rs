@@ -24,6 +24,9 @@ pub struct Prefs {
     pub favorites_only: bool,
     pub library_order: Vec<String>,
     pub rail_order: Vec<String>,
+    /// Marca de la última modificación local; decide qué filtros/orden ganan.
+    #[serde(default)]
+    pub sync_updated_at: i64,
 }
 
 impl Default for Prefs {
@@ -35,6 +38,7 @@ impl Default for Prefs {
             favorites_only: false,
             library_order: Vec::new(),
             rail_order: Vec::new(),
+            sync_updated_at: 0,
         }
     }
 }

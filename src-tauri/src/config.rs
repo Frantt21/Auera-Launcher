@@ -10,6 +10,19 @@ pub fn rawg_key() -> &'static str {
     option_env!("RAWG_API_KEY").unwrap_or("")
 }
 
+pub fn supabase_url() -> &'static str {
+    option_env!("SUPABASE_URL").unwrap_or("")
+}
+
+/// Clave pública (publishable/anon) para Auth y PostgREST. La clave secreta
+/// nunca se usa en el cliente distribuido.
+pub fn supabase_publishable_key() -> &'static str {
+    option_env!("PUBLISHABLE_KEY")
+        .or(option_env!("SUPABASE_PUBLISHABLE_KEY"))
+        .or(option_env!("SUPABASE_ANON_KEY"))
+        .unwrap_or("")
+}
+
 pub fn data_dir() -> PathBuf {
     dirs::config_dir()
         .or_else(dirs::data_dir)

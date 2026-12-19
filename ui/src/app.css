@@ -626,6 +626,7 @@ button.btn-loading {
 /* Búsqueda: icono pegado al card de ventana y campo que se despliega a su izquierda. */
 .title-settings,
 .title-console,
+.title-profile,
 .title-back {
     width: 28px;
     height: 28px;
@@ -647,23 +648,49 @@ button.btn-loading {
 
 .title-settings:hover,
 .title-console:hover,
+.title-profile:hover,
 .title-back:hover {
     background: rgba(255, 255, 255, 0.08);
     color: var(--text);
 }
 
 .title-settings.active,
-.title-console.active {
+.title-console.active,
+.title-profile.active {
     color: var(--accent);
 }
 
 .title-settings > svg,
 .title-console > svg,
+.title-profile > svg,
 .title-back > svg,
 .title-search-btn > svg,
 .detail-play-arrow > svg {
     display: block;
     flex: 0 0 auto;
+}
+
+.title-profile {
+    overflow: hidden;
+    padding: 0;
+}
+
+.title-profile-avatar {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.title-profile-initial {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
 }
 
 .title-gamepad {
@@ -3457,6 +3484,16 @@ body.reorder-dragging * {
     font-weight: 600;
 }
 
+.console-profile {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    padding: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.08);
+}
+
 .console-clock {
     min-width: 46px;
     color: var(--text);
@@ -3481,6 +3518,7 @@ body.reorder-dragging * {
 
 .shell.console .title-settings,
 .shell.console .title-console,
+.shell.console .title-profile,
 .shell.console .title-back {
     width: 34px;
     flex: 0 0 34px;

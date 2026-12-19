@@ -35,6 +35,12 @@ percent-encoding = "2"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+url = "2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 ab_glyph = "0.2"
 

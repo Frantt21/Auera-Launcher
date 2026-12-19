@@ -10,6 +10,7 @@ use crate::model::Game;
 use crate::prefix::Proton;
 use crate::prefs::Prefs;
 use crate::service::{self, Service};
+use crate::supabase::{AuthCallbackOutcome, CloudStatus, SignUpOutcome};
 
 #[derive(serde::Serialize)]
 pub struct Bootstrap {
@@ -26,6 +27,7 @@ pub struct Bootstrap {
     pub accents: std::collections::HashMap<String, Rgb>,
     pub os: String,
     pub minecraft: MinecraftStatus,
+    pub cloud: CloudStatus,
 }
 
 #[derive(serde::Serialize)]
@@ -90,7 +92,18 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         accents: state.accent_map(),
         os: std::env::consts::OS.to_string(),
         minecraft: state.minecraft_status(),
+        cloud: state.cloud_status(),
     }
+}
+
+/// Borra la base de datos local y los JSON de configuración, caché y sesión.
+#[tauri::command]
+pub async fn delete_all_data(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Service>().delete_all_data()
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -508,9 +521,11 @@ pub fn set_config(state: State<Service>, cfg: Config) {
 }
 
 #[tauri::command]
-pub fn set_prefs(state: State<Service>, prefs: Prefs) {
+pub fn set_prefs(state: State<Service>, mut prefs: Prefs) {
+    prefs.sync_updated_at = crate::model::unix_millis();
     prefs.save(&state.db);
     *state.prefs.lock().unwrap() = prefs;
+    state.queue_cloud_sync();
 }
 
 #[tauri::command]
@@ -617,6 +632,7 @@ pub fn set_backdrop_view(state: State<Service>, id: String, x: f32, y: f32, zoom
     lib.save();
     drop(lib);
     state.emit_library();
+    state.queue_cloud_sync();
 }
 
 #[tauri::command]
@@ -637,6 +653,7 @@ pub fn set_banner_background(state: State<Service>, id: String, enabled: bool) {
     }
     if changed {
         state.emit_library();
+        state.queue_cloud_sync();
     }
 }
 
@@ -652,12 +669,16 @@ pub fn update_game(state: State<Service>, game: Game) {
         stored.blocked = game.blocked;
         stored.proton = game.proton;
         stored.prefix = game.prefix;
-        stored.favorite = game.favorite;
+        if stored.favorite != game.favorite {
+            stored.favorite = game.favorite;
+            stored.favorite_updated_at = crate::model::unix_millis();
+        }
         stored.tier = game.tier;
     }
     lib.save();
     drop(lib);
     state.emit_library();
+    state.queue_cloud_sync();
 }
 
 #[tauri::command]
@@ -668,6 +689,7 @@ pub fn remove_game(state: State<Service>, id: String) {
     state.folders.lock().unwrap().forget_game(&id);
     state.emit_library();
     state.emit_folders();
+    state.queue_cloud_sync();
 }
 
 #[tauri::command]
@@ -679,6 +701,7 @@ pub fn create_folder(state: State<Service>, name: String) -> Result<Folder, Stri
         .create(&name)
         .ok_or_else(|| "Nombre de carpeta vacío".to_string())?;
     state.emit_folders();
+    state.queue_cloud_sync();
     Ok(folder)
 }
 
@@ -686,6 +709,7 @@ pub fn create_folder(state: State<Service>, name: String) -> Result<Folder, Stri
 pub fn remove_folder(state: State<Service>, id: String) -> Vec<Folder> {
     state.folders.lock().unwrap().remove(&id);
     state.emit_folders();
+    state.queue_cloud_sync();
     state.folders()
 }
 
@@ -693,6 +717,7 @@ pub fn remove_folder(state: State<Service>, id: String) -> Vec<Folder> {
 pub fn folder_add_game(state: State<Service>, id: String, game_id: String) -> Vec<Folder> {
     state.folders.lock().unwrap().add_game(&id, &game_id);
     state.emit_folders();
+    state.queue_cloud_sync();
     state.folders()
 }
 
@@ -700,6 +725,7 @@ pub fn folder_add_game(state: State<Service>, id: String, game_id: String) -> Ve
 pub fn folder_remove_game(state: State<Service>, id: String, game_id: String) -> Vec<Folder> {
     state.folders.lock().unwrap().remove_game(&id, &game_id);
     state.emit_folders();
+    state.queue_cloud_sync();
     state.folders()
 }
 
@@ -708,10 +734,94 @@ pub fn toggle_favorite(state: State<Service>, id: String) {
     let mut lib = state.library.lock().unwrap();
     if let Some(g) = lib.get_mut(&id) {
         g.favorite = !g.favorite;
+        g.favorite_updated_at = crate::model::unix_millis();
     }
     lib.save();
     drop(lib);
     state.emit_library();
+    state.queue_cloud_sync();
+}
+
+#[tauri::command]
+pub fn cloud_status(state: State<Service>) -> CloudStatus {
+    state.cloud_status()
+}
+
+#[tauri::command]
+pub async fn cloud_sign_in(
+    app: AppHandle,
+    email: String,
+    password: String,
+) -> Result<CloudStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        service.cloud.sign_in(&email, &password)?;
+        let _ = service.sync_cloud();
+        Ok(service.cloud_status())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn cloud_sign_up(
+    app: AppHandle,
+    email: String,
+    password: String,
+    password_confirm: String,
+    username: String,
+    nickname: String,
+) -> Result<SignUpOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let result = service
+            .cloud
+            .sign_up(&email, &password, &password_confirm, &username, &nickname)?;
+        if result.signed_in {
+            let _ = service.sync_cloud();
+        }
+        Ok(SignUpOutcome {
+            signed_in: result.signed_in,
+            needs_confirmation: result.needs_confirmation,
+            status: service.cloud_status(),
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn cloud_sign_out(app: AppHandle) -> Result<CloudStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        service.cloud.sign_out()?;
+        Ok(service.emit_cloud_status())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn cloud_complete_auth(
+    app: AppHandle,
+    url: String,
+) -> Result<AuthCallbackOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        Ok(service.complete_cloud_auth(&url))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn cloud_sync(app: AppHandle) -> Result<CloudStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        service.sync_cloud()
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 static NAV_LOG_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

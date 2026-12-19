@@ -20,6 +20,7 @@ pub mod scan;
 pub mod screenshots;
 pub mod shortcut;
 pub mod steam_config;
+pub mod supabase;
 pub mod vdf;
 
 mod commands;
@@ -28,20 +29,45 @@ mod service;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_deep_link::DeepLinkExt;
+
+fn play_id_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--play" {
+            return args.next();
+        }
+    }
+    None
+}
+
+fn launch_game_later(app: &AppHandle, id: String) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let service = handle.state::<service::Service>();
+        if let Err(error) = service.play(&id) {
+            service.toast(error);
+        }
+    });
+}
 
 /// `auera --play <id>` abre el juego directamente: es lo que ejecutan los
 /// atajos creados desde las opciones del juego.
 pub fn run() {
-    let mut args = std::env::args().skip(1);
-    let mut play_id = None;
-    while let Some(arg) = args.next() {
-        if arg == "--play" {
-            play_id = args.next();
-        }
-    }
+    let args: Vec<String> = std::env::args().collect();
+    let play_id = play_id_from_args(args.iter().cloned());
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(id) = play_id_from_args(argv.iter().cloned()) {
+                launch_game_later(app, id);
+            } else {
+                service::show_main_window(app);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -60,6 +86,12 @@ pub fn run() {
             app.manage(service);
             screenshots::allow_asset_dirs(app.handle());
             service::start_background(app.handle().clone());
+
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            if let Err(error) = app.deep_link().register_all() {
+                app.state::<service::Service>()
+                    .log(format!("No se pudo registrar el enlace auera://: {error}"));
+            }
 
             if config::Config::load().gamepad_priority && !steam_config::steam_running() {
                 if let Err(error) = steam_config::set_guide_focus(false) {
@@ -100,14 +132,7 @@ pub fn run() {
             app.manage(tray.build(app)?);
 
             if let Some(id) = play_id {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(900));
-                    let service = handle.state::<service::Service>();
-                    if let Err(error) = service.play(&id) {
-                        service.toast(error);
-                    }
-                });
+                launch_game_later(app.handle(), id);
             }
 
             if let Some(window) = app.get_webview_window("main") {
@@ -122,6 +147,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
+            commands::delete_all_data,
             commands::library_query,
             commands::game_achievements,
             commands::nav_log,
@@ -184,6 +210,12 @@ pub fn run() {
             commands::remove_folder,
             commands::folder_add_game,
             commands::folder_remove_game,
+            commands::cloud_status,
+            commands::cloud_sign_in,
+            commands::cloud_sign_up,
+            commands::cloud_sign_out,
+            commands::cloud_sync,
+            commands::cloud_complete_auth,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
