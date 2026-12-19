@@ -50,7 +50,6 @@
       class="cover"
       src={coverUrl}
       alt={game.title}
-      loading="lazy"
       decoding="async"
       draggable="false"
       onload={() => navLog("cover:load", game.id)}

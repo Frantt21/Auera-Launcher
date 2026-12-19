@@ -147,11 +147,15 @@
       .then(() => {
         if (token !== logoWarm) return;
         const url = cached ?? mediaUrl(mediaBase, path, LOGO_WIDTH);
+        logoUrl = url;
         return preloadImage(url, `${path}|${LOGO_WIDTH}`).then((box) => {
-          if (token !== logoWarm || !box.ok) return;
+          if (token !== logoWarm) return;
+          if (!box.ok) {
+            logoUrl = null;
+            return;
+          }
           logoSlot = fitBox(box, LOGO_MAX_W, LOGO_MAX_H) ?? logoSlot;
           navLog("logo:ready", `${(performance.now() - started).toFixed(0)}ms ${path.split("/").pop()}`);
-          logoUrl = url;
         });
       })
       .catch(() => {});

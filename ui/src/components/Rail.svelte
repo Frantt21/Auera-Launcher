@@ -184,7 +184,7 @@
         title={game.title}
       >
         {#if game.art.icon}
-          <img src={mediaUrl(mediaBase, game.art.icon, 104)} alt={game.title} loading="lazy" draggable="false" />
+          <img src={mediaUrl(mediaBase, game.art.icon, 104)} alt={game.title} draggable="false" />
         {:else}
           <span>{game.title.slice(0, 2).toUpperCase()}</span>
         {/if}

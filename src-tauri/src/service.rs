@@ -662,7 +662,19 @@ impl Service {
                 scale as f32,
             ) {
                 Ok(()) => return,
-                Err(error) => self.log(format!("Overlay: {error}")),
+                Err(error) => {
+                    self.log(format!("Overlay: {error}"));
+                    // El juego usa una API no soportada (por ejemplo DirectX 12):
+                    // no repetir el intento para que la caída sea inmediata.
+                    #[cfg(target_os = "windows")]
+                    if error.contains("no pudo dibujar") {
+                        if let Some(running) = self.running.lock().unwrap().as_mut() {
+                            if running.overlay_socket.as_deref() == Some(socket.as_str()) {
+                                running.overlay_socket = None;
+                            }
+                        }
+                    }
+                }
             }
         }
         if (image.is_none()
@@ -1081,7 +1093,7 @@ impl Service {
             }
         }
 
-        let overlay = if cfg!(target_os = "linux")
+        let overlay = if cfg!(any(target_os = "linux", target_os = "windows"))
             && game.source != Source::Minecraft
             && self.cfg.lock().unwrap().vulkan_overlay
         {
@@ -1100,6 +1112,7 @@ impl Service {
                 "Overlay preparado: {}",
                 layer.socket.display()
             ));
+            #[cfg(target_os = "linux")]
             if let Some(running) = self.running.lock().unwrap().as_mut() {
                 running.overlay_socket = Some(layer.socket.to_string_lossy().to_string());
             }
@@ -1146,6 +1159,55 @@ impl Service {
         }
         self.emit_running();
         self.apply_launch_behavior();
+
+        #[cfg(target_os = "windows")]
+        if let Some(layer) = overlay.as_ref() {
+            let app = self.app.clone();
+            let game_for_overlay = game.clone();
+            let id_for_overlay = id.to_string();
+            let direct_pid = if external { None } else { Some(pid) };
+            let library = layer.library.clone();
+            let socket = layer.socket.to_string_lossy().to_string();
+            std::thread::spawn(move || {
+                let target = match direct_pid {
+                    Some(pid) => Some(pid),
+                    None => {
+                        let deadline = Instant::now() + Duration::from_secs(120);
+                        loop {
+                            if !running_is(&app, &id_for_overlay) || Instant::now() >= deadline {
+                                break None;
+                            }
+                            let pids = game_processes(&game_for_overlay);
+                            if let Some(pid) = pids.first().copied() {
+                                break Some(pid);
+                            }
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                    }
+                };
+                let Some(pid) = target else {
+                    return;
+                };
+                match crate::overlay::inject(pid, &library) {
+                    Ok(()) => {
+                        let service = app.state::<Service>();
+                        {
+                            let mut running = service.running.lock().unwrap();
+                            if let Some(current) = running.as_mut() {
+                                if current.id == id_for_overlay {
+                                    current.overlay_socket = Some(socket);
+                                }
+                            }
+                        }
+                        service.log(format!("Overlay DirectX inyectado en PID {pid}"));
+                    }
+                    Err(error) => {
+                        let service = app.state::<Service>();
+                        service.log(format!("Overlay DirectX desactivado: {error}"));
+                    }
+                }
+            });
+        }
 
         if external {
             let app = self.app.clone();
@@ -1464,7 +1526,93 @@ fn game_processes(game: &Game) -> Vec<u32> {
     out
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn game_processes(game: &Game) -> Vec<u32> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    fn normalized(path: &str) -> String {
+        path.replace('/', "\\").to_ascii_lowercase()
+    }
+
+    let exe_name = game
+        .executable
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase());
+    let exe_path = game
+        .executable
+        .as_ref()
+        .map(|path| normalized(&path.to_string_lossy()));
+    let install = normalized(&game.install_dir.to_string_lossy());
+    let install_prefix = format!("{}\\", install.trim_end_matches('\\'));
+    let me = std::process::id();
+
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return Vec::new();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let pid = entry.th32ProcessID;
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+            if pid == 0 || pid == me {
+                continue;
+            }
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&value| value == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase();
+            if let Some(expected) = exe_name.as_deref() {
+                if name != expected {
+                    continue;
+                }
+            }
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                continue;
+            };
+            let mut buffer = [0u16; 1024];
+            let mut size = buffer.len() as u32;
+            let path = if QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut size,
+            )
+            .is_ok()
+            {
+                normalized(&String::from_utf16_lossy(&buffer[..size as usize]))
+            } else {
+                String::new()
+            };
+            let _ = CloseHandle(process);
+            let exact = exe_path.as_deref() == Some(path.as_str());
+            let inside_install = !install_prefix.is_empty() && path.starts_with(&install_prefix);
+            if exact || inside_install {
+                out.push(pid);
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        out
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn game_processes(_game: &Game) -> Vec<u32> {
     Vec::new()
 }

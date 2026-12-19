@@ -8,6 +8,7 @@
 /src-tauri/target
 /src-tauri/overlay-layer/target
 /src-tauri/overlay-gl/target
+/src-tauri/overlay-dx/target
 /ui/dist/assets
 
 # Claves de las APIs

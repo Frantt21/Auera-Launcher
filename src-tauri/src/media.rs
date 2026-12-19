@@ -5,6 +5,10 @@ use image::GenericImageView;
 use percent_encoding::percent_decode_str;
 use tauri::http::Response;
 
+// Las rutas de arte son estables por contenido: si la imagen cambia, cambia el
+// archivo. Se puede cachear para no volver a pedirla al cambiar de pantalla.
+const CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
+
 pub fn base() -> &'static str {
     if cfg!(windows) {
         "http://auera.localhost"
@@ -48,7 +52,7 @@ pub fn respond(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
             .status(200)
             .header("Content-Type", mime)
             .header("Access-Control-Allow-Origin", "*")
-            .header("Cache-Control", "no-store")
+            .header("Cache-Control", CACHE_CONTROL)
             .body(bytes)
             .unwrap_or_else(|_| not_found());
     }
@@ -58,7 +62,7 @@ pub fn respond(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
             .status(200)
             .header("Content-Type", mime)
             .header("Access-Control-Allow-Origin", "*")
-            .header("Cache-Control", "no-store")
+            .header("Cache-Control", CACHE_CONTROL)
             .body(bytes)
             .unwrap_or_else(|_| not_found()),
         Err(_) => not_found(),

@@ -103,10 +103,14 @@
     if (!cached) await warmMedia(path, LOGO_WIDTH);
     if (token !== logoToken) return;
     const url = cached ?? mediaUrl(mediaBase, path, LOGO_WIDTH);
-    const box = await preloadImage(url, `${path}|${LOGO_WIDTH}`);
-    if (token !== logoToken || !box.ok) return;
-    logoSlot = fitBox(box, LOGO_MAX_W, LOGO_MAX_H) ?? logoSlot;
     logoUrl = url;
+    const box = await preloadImage(url, `${path}|${LOGO_WIDTH}`);
+    if (token !== logoToken) return;
+    if (!box.ok) {
+      logoUrl = null;
+      return;
+    }
+    logoSlot = fitBox(box, LOGO_MAX_W, LOGO_MAX_H) ?? logoSlot;
   }
 
   function openOptions(tab = null) {
