@@ -155,6 +155,25 @@ impl Art {
             && self.background.is_none()
     }
 
+    /// Descarta rutas cuyo archivo ya no existe en disco. Las URLs de origen
+    /// se conservan para poder restaurar la imagen después.
+    pub fn prune_missing(&mut self) -> bool {
+        let mut changed = false;
+        for slot in [
+            &mut self.hero,
+            &mut self.cover,
+            &mut self.logo,
+            &mut self.icon,
+            &mut self.background,
+        ] {
+            if slot.as_ref().map(|path| !path.is_file()).unwrap_or(false) {
+                *slot = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Arte pendiente cuando falta alguna pieza o su archivo ya no existe.
     pub fn needs_download(&self) -> bool {
         let missing = |path: &Option<PathBuf>| path.as_ref().map(|p| !p.is_file()).unwrap_or(true);
@@ -317,10 +336,10 @@ impl Game {
     /// ya no existen. Si el ejecutable obsoleto determinaba la plataforma, la
     /// recalcula para no forzar un prefijo de Wine innecesario.
     pub fn sanitize_stale_paths(&mut self) -> bool {
+        let mut changed = self.art.prune_missing();
         if self.manual_exe {
-            return false;
+            return changed;
         }
-        let mut changed = false;
         if self
             .executable
             .as_ref()
@@ -422,6 +441,31 @@ mod tests {
 
         game.clear_install_dir();
         assert_eq!(game.install_dir, PathBuf::new());
+    }
+
+    #[test]
+    fn descarta_arte_inexistente_y_conserva_su_url() {
+        let existing = std::env::temp_dir().join(format!(
+            "auera-art-{}",
+            std::process::id()
+        ));
+        std::fs::write(&existing, b"png").unwrap();
+        let mut game = Game::new("x".into(), "X".into(), Source::Manual, PathBuf::from("/tmp"));
+        game.manual_exe = true;
+        game.art.cover = Some(existing.clone());
+        game.art.logo = Some(PathBuf::from("/tmp/auera-no-existe/logo.png"));
+        game.art.icon = Some(PathBuf::from("/tmp/auera-no-existe/icon.png"));
+        game.art.urls.logo = Some("https://cdn.example/logo.png".into());
+
+        assert!(game.sanitize_stale_paths());
+        assert_eq!(game.art.cover, Some(existing.clone()));
+        assert_eq!(game.art.logo, None);
+        assert_eq!(game.art.icon, None);
+        assert_eq!(
+            game.art.urls.logo.as_deref(),
+            Some("https://cdn.example/logo.png")
+        );
+        let _ = std::fs::remove_file(existing);
     }
 
     #[test]

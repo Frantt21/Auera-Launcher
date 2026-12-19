@@ -30,7 +30,8 @@ fn entry(game: &Game, exe: &std::path::Path) -> String {
         .art
         .icon
         .clone()
-        .or(game.art.cover.clone())
+        .filter(|path| path.is_file())
+        .or_else(|| game.art.cover.clone().filter(|path| path.is_file()))
         .unwrap_or(exe.to_path_buf());
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nComment=Jugar con Auera\nExec=\"{}\" --play \"{}\"\nIcon={}\nTerminal=false\nCategories=Game;\n",

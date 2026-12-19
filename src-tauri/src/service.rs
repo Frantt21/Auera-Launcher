@@ -935,7 +935,12 @@ impl Service {
                 return Some(crate::media::url(&path, 0));
             }
         }
-        let source = game.art.hero.clone().or(game.art.cover.clone())?;
+        let source = game
+            .art
+            .hero
+            .clone()
+            .filter(|path| path.is_file())
+            .or_else(|| game.art.cover.clone().filter(|path| path.is_file()))?;
         let path = backdrop::generate(&game.id, &source)?;
         Some(crate::media::url(&path, 0))
     }
