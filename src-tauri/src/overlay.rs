@@ -15,13 +15,46 @@ pub struct LayerConfig {
     pub dir: PathBuf,
     pub socket: PathBuf,
     pub gl_library: PathBuf,
+    /// Capa que se inyecta en el juego (Vulkan en Linux, DirectX en Windows).
+    pub library: PathBuf,
 }
 
 pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, String> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (app, game_id);
-        return Err("El overlay de capturas solo está disponible en Linux".into());
+        return Err("El overlay de capturas no está disponible en este sistema".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let library = dx_layer_library(app)?;
+        let dir = config::data_dir().join("overlay");
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        let runtime = dir.join("auera_overlay_dx.dll");
+        if std::fs::canonicalize(&library).ok() != std::fs::canonicalize(&runtime).ok() {
+            std::fs::copy(&library, &runtime).map_err(|error| {
+                format!("No se pudo preparar {}: {error}", runtime.display())
+            })?;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|error| format!("No se pudo abrir el puerto del overlay: {error}"))?;
+        let address = listener.local_addr().map_err(|error| error.to_string())?;
+        drop(listener);
+        let log = dir.join("auera-overlay.log");
+        let session = format!(
+            "socket={address}\nlog={}\n",
+            log.to_string_lossy()
+        );
+        std::fs::write(dir.join("session.txt"), session)
+            .map_err(|error| error.to_string())?;
+        let _ = game_id;
+        Ok(LayerConfig {
+            dir,
+            socket: PathBuf::from(address.to_string()),
+            gl_library: PathBuf::new(),
+            library: runtime,
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -75,6 +108,7 @@ pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, Str
             dir,
             socket,
             gl_library: gl_runtime,
+            library: runtime,
         })
     }
 }
@@ -141,6 +175,167 @@ fn gl_layer_library(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Err("No se encontró libauera_overlay_gl.so; compila src-tauri/overlay-gl".into())
 }
 
+#[cfg(target_os = "windows")]
+fn dx_layer_library(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+
+    if let Some(path) = std::env::var_os("AUERA_OVERLAY_DX_DLL").map(PathBuf::from) {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut candidates = Vec::new();
+    if cfg!(debug_assertions) {
+        candidates.push(manifest.join("overlay-dx/target/debug/auera_overlay_dx.dll"));
+        candidates.push(manifest.join("overlay-dx/target/release/auera_overlay_dx.dll"));
+    } else {
+        candidates.push(manifest.join("overlay-dx/target/release/auera_overlay_dx.dll"));
+        candidates.push(manifest.join("overlay-dx/target/debug/auera_overlay_dx.dll"));
+    }
+    if let Ok(resources) = app.path().resource_dir() {
+        candidates.push(resources.join("overlay-dx/auera_overlay_dx.dll"));
+        candidates.push(resources.join("auera_overlay_dx.dll"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("overlay-dx/auera_overlay_dx.dll"));
+            candidates.push(parent.join("auera_overlay_dx.dll"));
+        }
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return std::fs::canonicalize(candidate).map_err(|error| error.to_string());
+        }
+    }
+    Err("No se encontró auera_overlay_dx.dll; compila src-tauri/overlay-dx".into())
+}
+
+#[cfg(target_os = "windows")]
+pub fn inject(pid: u32, library: &Path) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows::core::{BOOL, PCSTR};
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::System::Memory::{
+        VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
+    };
+    use windows::Win32::System::Threading::{
+        CreateRemoteThread, GetExitCodeThread, IsWow64Process, OpenProcess, WaitForSingleObject,
+        LPTHREAD_START_ROUTINE, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION,
+        PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+    };
+
+    if !cfg!(target_pointer_width = "64") {
+        return Err("La capa DirectX requiere Auera de 64 bits".into());
+    }
+    let wide: Vec<u16> = library
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    if wide.len() <= 1 {
+        return Err("Ruta de la capa DirectX vacía".into());
+    }
+    let access = PROCESS_CREATE_THREAD
+        | PROCESS_VM_OPERATION
+        | PROCESS_VM_WRITE
+        | PROCESS_VM_READ
+        | PROCESS_QUERY_INFORMATION;
+    let process = unsafe { OpenProcess(access, false, pid) }
+        .map_err(|error| format!("OpenProcess({pid}): {error}"))?;
+
+    let result = (|| -> Result<(), String> {
+        let mut wow64 = BOOL(0);
+        unsafe {
+            let _ = IsWow64Process(process, &mut wow64);
+        }
+        if wow64.as_bool() {
+            return Err("Juego de 32 bits; se usará la notificación normal".into());
+        }
+        let bytes = wide.len() * std::mem::size_of::<u16>();
+        let remote = unsafe {
+            VirtualAllocEx(
+                process,
+                None,
+                bytes,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        };
+        if remote.is_null() {
+            return Err("VirtualAllocEx falló".into());
+        }
+        let cleanup = |process, remote| unsafe {
+            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        };
+        if let Err(error) = unsafe {
+            WriteProcessMemory(process, remote, wide.as_ptr() as *const c_void, bytes, None)
+        } {
+            cleanup(process, remote);
+            return Err(format!("WriteProcessMemory: {error}"));
+        }
+        let kernel = match unsafe { GetModuleHandleW(windows::core::w!("kernel32.dll")) } {
+            Ok(handle) => handle,
+            Err(error) => {
+                cleanup(process, remote);
+                return Err(format!("kernel32: {error}"));
+            }
+        };
+        let load_library = unsafe { GetProcAddress(kernel, PCSTR(b"LoadLibraryW\0".as_ptr())) };
+        let Some(load_library) = load_library else {
+            cleanup(process, remote);
+            return Err("LoadLibraryW no encontrada".into());
+        };
+        let start: LPTHREAD_START_ROUTINE = Some(unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(*mut c_void) -> u32>(load_library)
+        });
+        let thread = match unsafe {
+            CreateRemoteThread(
+                process,
+                None,
+                0,
+                start,
+                Some(remote as *const c_void),
+                0,
+                None,
+            )
+        } {
+            Ok(handle) => handle,
+            Err(error) => {
+                cleanup(process, remote);
+                return Err(format!("CreateRemoteThread: {error}"));
+            }
+        };
+        let wait = unsafe { WaitForSingleObject(thread, 5000) };
+        let mut exit_code = 0u32;
+        if wait == WAIT_OBJECT_0 {
+            unsafe {
+                let _ = GetExitCodeThread(thread, &mut exit_code);
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(thread);
+        }
+        cleanup(process, remote);
+        if wait != WAIT_OBJECT_0 {
+            return Err("LoadLibraryW no terminó a tiempo".into());
+        }
+        if exit_code == 0 {
+            return Err("LoadLibraryW falló en el juego".into());
+        }
+        Ok(())
+    })();
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    result
+}
+
 pub fn send_toast(
     socket: &Path,
     title: &str,
@@ -148,7 +343,60 @@ pub fn send_toast(
     image: Option<&Path>,
     scale: f32,
 ) -> Result<(), String> {
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::io::{Read, Write};
+        use std::net::{SocketAddr, TcpStream};
+
+        let scale = scale.clamp(1.0, 3.0);
+        let rgba = toast_image(title, message, image, scale)?;
+        let (width, height) = rgba.dimensions();
+        let data = rgba.into_raw();
+        let mut header = [0_u8; 28];
+        header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        header[4..8].copy_from_slice(&VERSION.to_le_bytes());
+        header[8..12].copy_from_slice(&width.to_le_bytes());
+        header[12..16].copy_from_slice(&height.to_le_bytes());
+        header[16..20].copy_from_slice(&3500_u32.to_le_bytes());
+        header[20..24].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        header[24..28].copy_from_slice(&scale.to_le_bytes());
+
+        let address: SocketAddr = socket
+            .to_string_lossy()
+            .parse()
+            .map_err(|error| format!("Dirección del overlay no válida: {error}"))?;
+        let mut stream = None;
+        for _ in 0..4 {
+            match TcpStream::connect_timeout(&address, Duration::from_millis(250)) {
+                Ok(value) => {
+                    stream = Some(value);
+                    break;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        let mut stream = stream.ok_or("El overlay del juego no está disponible")?;
+        stream
+            .set_write_timeout(Some(Duration::from_millis(800)))
+            .ok();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(800)))
+            .ok();
+        stream
+            .write_all(&header)
+            .and_then(|_| stream.write_all(&data))
+            .map_err(|error| error.to_string())?;
+        let mut ack = [0_u8; 1];
+        stream
+            .read_exact(&mut ack)
+            .map_err(|error| error.to_string())?;
+        if ack[0] != 1 {
+            return Err("El overlay del juego no pudo dibujar la notificación".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (socket, title, message, image, scale);
         return Err("El socket del overlay no está disponible en este sistema".into());
@@ -317,22 +565,44 @@ pub fn toast_image(
 }
 
 fn load_font(bold: bool) -> Result<FontVec, String> {
-    const REGULAR: &[&str] = &[
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ];
-    const BOLD: &[&str] = &[
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ];
-    for path in if bold { BOLD } else { REGULAR } {
-        if let Ok(bytes) = std::fs::read(path) {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        const REGULAR: &[&str] = &[
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ];
+        const BOLD: &[&str] = &[
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ];
+        for path in if bold { BOLD } else { REGULAR } {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let windir = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+        let fonts = windir.join("Fonts");
+        let names = if bold {
+            ["segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf"]
+        } else {
+            ["segoeui.ttf", "arial.ttf", "tahoma.ttf"]
+        };
+        for name in names {
+            candidates.push(fonts.join(name));
+        }
+    }
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(&path) {
             if let Ok(font) = FontVec::try_from_vec(bytes) {
                 return Ok(font);
             }

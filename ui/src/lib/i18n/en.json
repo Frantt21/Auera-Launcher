@@ -399,7 +399,7 @@
     "screenshotsHint": "F10 captures the screen while a game launched by Auera is running. The shortcut only exists during that session.",
     "screenshotHotkey": "Press F10 while in game",
     "vulkanOverlay": "In-game notifications (experimental)",
-    "vulkanOverlayHint": "Linux/Proton only. Shows the screenshot over the game instead of a desktop notification. Works with Vulkan and OpenGL.",
+    "vulkanOverlayHint": "Shows the screenshot over the game instead of a desktop notification. On Linux it works with Vulkan and OpenGL; on Windows with DirectX 11. If it cannot draw, the normal notification is used.",
     "screenshotLoading": "Loading…",
     "screenshotRefresh": "Refresh",
     "screenshotOpenFolder": "Open folder",

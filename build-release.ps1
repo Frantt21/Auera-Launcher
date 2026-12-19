@@ -44,11 +44,22 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+Write-Host "Compilando overlay DirectX..." -ForegroundColor Cyan
+& node scripts/build-overlay.mjs --release
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "overlay DirectX fallo con codigo de salida $LASTEXITCODE."
+    exit $LASTEXITCODE
+}
+
 Write-Host "Compilando Rust en release..." -ForegroundColor Cyan
 & cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 if ($LASTEXITCODE -ne 0) {
     Write-Error "cargo build --release fallo con codigo de salida $LASTEXITCODE."
     exit $LASTEXITCODE
 }
+
+$overlayTarget = Join-Path $PSScriptRoot 'src-tauri\target\release\overlay-dx'
+New-Item -ItemType Directory -Force -Path $overlayTarget | Out-Null
+Copy-Item -Path 'src-tauri\overlay-dx\target\release\auera_overlay_dx.dll' -Destination $overlayTarget -Force
 
 Write-Host "Build release completado." -ForegroundColor Green

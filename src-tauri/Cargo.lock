@@ -257,6 +257,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "url",
+ "windows",
  "zip",
 ]
 

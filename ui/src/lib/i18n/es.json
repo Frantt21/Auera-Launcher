@@ -399,7 +399,7 @@
     "screenshotsHint": "F10 captura la pantalla mientras se ejecuta un juego lanzado por Auera. El atajo solo existe durante esa sesión.",
     "screenshotHotkey": "Pulsa F10 durante el juego",
     "vulkanOverlay": "Notificaciones dentro del juego (experimental)",
-    "vulkanOverlayHint": "Solo Linux/Proton. Muestra la captura sobre el juego en lugar de usar una notificación del escritorio. Compatible con Vulkan y OpenGL.",
+    "vulkanOverlayHint": "Muestra la captura sobre el juego en lugar de usar una notificación del escritorio. En Linux funciona con Vulkan y OpenGL; en Windows con DirectX 11. Si no se puede dibujar, se usa la notificación normal.",
     "screenshotLoading": "Cargando…",
     "screenshotRefresh": "Actualizar",
     "screenshotOpenFolder": "Abrir carpeta",

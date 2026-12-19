@@ -765,6 +765,53 @@ fn collect_args(args: &[ArgValue]) -> Vec<String> {
     out
 }
 
+fn gc_family(arg: &str) -> Option<&'static str> {
+    match arg {
+        "-XX:+UseG1GC" => Some("g1"),
+        "-XX:+UseZGC" => Some("z"),
+        "-XX:+UseShenandoahGC" => Some("shenandoah"),
+        "-XX:+UseParallelGC" | "-XX:+UseParallelOldGC" => Some("parallel"),
+        "-XX:+UseSerialGC" => Some("serial"),
+        "-XX:+UseEpsilonGC" => Some("epsilon"),
+        _ => None,
+    }
+}
+
+fn gc_param_family(arg: &str) -> Option<&'static str> {
+    if arg.starts_with("-XX:G1") {
+        Some("g1")
+    } else if arg.starts_with("-XX:Z") {
+        Some("z")
+    } else if arg.starts_with("-XX:Shenandoah") {
+        Some("shenandoah")
+    } else {
+        None
+    }
+}
+
+/// El JVM rechaza arrancar si hay más de un recolector de basura seleccionado
+/// (por ejemplo G1GC y ZGC en el mismo perfil). Se conserva el último selector
+/// y se quitan los parámetros del recolector descartado.
+fn sanitize_gc_args(args: &mut Vec<String>) {
+    let Some(selected) = args
+        .iter()
+        .rev()
+        .find_map(|arg| gc_family(arg))
+        .map(str::to_string)
+    else {
+        return;
+    };
+    args.retain(|arg| {
+        if let Some(family) = gc_family(arg) {
+            family == selected
+        } else if let Some(family) = gc_param_family(arg) {
+            family == selected
+        } else {
+            true
+        }
+    });
+}
+
 fn load_chain(root: &Path, id: &str) -> Result<Vec<VersionJson>, String> {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
@@ -1226,6 +1273,7 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
         }
     }
     args.extend(split_extra_env(&settings.jvm_args, &mut env));
+    sanitize_gc_args(&mut args);
     if !args
         .iter()
         .any(|arg| arg.starts_with("-Djava.library.path="))
@@ -2467,6 +2515,32 @@ mod tests {
         assert!(downloads
             .iter()
             .all(|(_, url)| !url.ends_with("jinput-platform-2.0.5.jar")));
+    }
+
+    #[test]
+    fn conserva_un_solo_recolector_de_basura() {
+        let mut args = vec![
+            "-Xmx4G",
+            "-XX:+UseZGC",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:+UseG1GC",
+            "-XX:G1NewSizePercent=20",
+            "-XX:MaxGCPauseMillis=50",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        sanitize_gc_args(&mut args);
+        assert_eq!(
+            args,
+            vec![
+                "-Xmx4G",
+                "-XX:+UnlockExperimentalVMOptions",
+                "-XX:+UseG1GC",
+                "-XX:G1NewSizePercent=20",
+                "-XX:MaxGCPauseMillis=50",
+            ]
+        );
     }
 
     #[test]

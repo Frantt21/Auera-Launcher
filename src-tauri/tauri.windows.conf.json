@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run build && npm run overlay:build"
+  },
+  "bundle": {
+    "resources": {
+      "overlay-dx/target/release/auera_overlay_dx.dll": "overlay-dx/auera_overlay_dx.dll"
+    }
+  }
+}
