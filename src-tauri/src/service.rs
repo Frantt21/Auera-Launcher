@@ -479,8 +479,10 @@ impl Service {
         #[cfg(windows)]
         {
             let pid = pid.ok_or("El juego todavía se está iniciando")?;
-            let status = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
+            let mut command = std::process::Command::new("taskkill");
+            command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            crate::process::hide_console(&mut command);
+            let status = command
                 .status()
                 .map_err(|e| format!("No se pudo cerrar el juego: {e}"))?;
             if !status.success() {

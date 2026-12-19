@@ -19,7 +19,10 @@ pub fn steam_running() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        let Ok(output) = std::process::Command::new("tasklist").arg("/NH").output() else {
+        let mut command = std::process::Command::new("tasklist");
+        command.arg("/NH");
+        crate::process::hide_console(&mut command);
+        let Ok(output) = command.output() else {
             return false;
         };
         let text = String::from_utf8_lossy(&output.stdout).to_lowercase();
