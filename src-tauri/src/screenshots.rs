@@ -129,11 +129,14 @@ fn entry_for(path: &Path, game_id: &str, title: &str) -> ScreenshotEntry {
 }
 
 fn run(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    crate::process::hide_console(&mut command);
+    command
         .status()
         .map(|status| status.success())
         .unwrap_or(false)

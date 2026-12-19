@@ -1327,6 +1327,7 @@ pub fn spawn(launch: &Launch) -> Result<Child, String> {
     for (key, value) in &launch.env {
         command.env(key, value);
     }
+    crate::process::hide_console(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -2238,12 +2239,15 @@ fn install_installer(app: &AppHandle, root: &Path, request: &InstallRequest) -> 
     }
     let before = version_ids(root);
     emit_progress(app, "installer", 0, 1, "Ejecutando instalador".into());
-    let output = Command::new(&java)
+    let mut installer_command = Command::new(&java);
+    installer_command
         .arg("-jar")
         .arg(&installer)
         .arg("--installClient")
         .arg(root)
-        .current_dir(root)
+        .current_dir(root);
+    crate::process::hide_console(&mut installer_command);
+    let output = installer_command
         .output()
         .map_err(|e| format!("No se pudo ejecutar el instalador: {e}"))?;
     let log = root.join("logs").join(format!("auera-{}-installer.log", request.kind));

@@ -565,7 +565,10 @@ pub fn system_power(action: String) -> Result<(), String> {
 }
 
 fn spawn_detached(program: &str, args: &[&str]) -> std::io::Result<()> {
-    let mut child = std::process::Command::new(program).args(args).spawn()?;
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    crate::process::hide_console(&mut command);
+    let mut child = command.spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

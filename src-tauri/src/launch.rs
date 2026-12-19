@@ -66,6 +66,7 @@ impl Plan {
         for (key, value) in &self.env {
             command.env(key, value);
         }
+        crate::process::hide_console(&mut command);
         // Grupo propio para poder cerrar el juego (y sus hijos de Proton) de una vez.
         #[cfg(unix)]
         {

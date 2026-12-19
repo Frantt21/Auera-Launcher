@@ -16,6 +16,7 @@ pub mod model;
 pub mod overlay;
 pub mod prefix;
 pub mod prefs;
+pub mod process;
 pub mod scan;
 pub mod screenshots;
 pub mod shortcut;
