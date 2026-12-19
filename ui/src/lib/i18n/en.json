@@ -417,10 +417,10 @@
     "discardManualBody": "The form has unsaved data. Close it and discard the changes?",
     "discardManualConfirm": "Discard",
     "dangerZone": "Danger zone",
-    "deleteDataHint": "Deletes the local database and the JSON files for settings, cache and session. The library, folders and settings return to their defaults. Installed games, art and screenshots are not touched.",
+    "deleteDataHint": "Deletes the local database, the JSON files for settings, cache and session, and the downloaded art and cache. The library, folders and settings return to their defaults. The Supabase cloud copy, installed games, Wine prefixes and screenshots are not touched.",
     "deleteData": "Delete local data…",
     "deleteDataTitle": "Delete local data",
-    "deleteDataBody": "auera.db and the JSON files (settings, cache, session and backups) will be deleted. The library, folders, settings and cloud session will be reset. This action cannot be undone.",
+    "deleteDataBody": "auera.db, the JSON files (settings, cache, session and backups), and the downloaded art and cache will be deleted. The library, folders and local settings will be reset. The cloud copy is not deleted. This action cannot be undone.",
     "deleteDataConfirm": "Delete all",
     "deleteDataError": "Could not delete the data"
   },

@@ -85,6 +85,27 @@ pub fn slot_mut(art: &mut crate::model::Art, slot: Slot) -> &mut Option<PathBuf>
     }
 }
 
+/// URL de origen del hueco indicado.
+pub fn url_slot_mut(art: &mut crate::model::ArtUrls, slot: Slot) -> &mut Option<String> {
+    match slot {
+        Slot::Hero => &mut art.hero,
+        Slot::Cover => &mut art.cover,
+        Slot::Logo => &mut art.logo,
+        Slot::Icon => &mut art.icon,
+        Slot::Background => &mut art.background,
+    }
+}
+
+fn url_slot(art: &crate::model::ArtUrls, slot: Slot) -> Option<&String> {
+    match slot {
+        Slot::Hero => art.hero.as_ref(),
+        Slot::Cover => art.cover.as_ref(),
+        Slot::Logo => art.logo.as_ref(),
+        Slot::Icon => art.icon.as_ref(),
+        Slot::Background => art.background.as_ref(),
+    }
+}
+
 impl Client {
     pub fn new(key: &str) -> Option<Self> {
         Some(Self {
@@ -198,6 +219,10 @@ impl Client {
         std::fs::create_dir_all(target.parent()?).ok()?;
         std::fs::write(target, &bytes).ok()
     }
+
+    pub fn http(&self) -> &reqwest::blocking::Client {
+        &self.http
+    }
 }
 
 pub fn cache_dir(game_id: &str) -> PathBuf {
@@ -264,6 +289,68 @@ fn urlencode(value: &str) -> String {
         .collect()
 }
 
+fn download_to(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    target: &Path,
+    force: bool,
+) -> bool {
+    if target.is_file() && !force {
+        return true;
+    }
+    let Ok(response) = http.get(url).send() else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    let Ok(bytes) = response.bytes() else {
+        return false;
+    };
+    if bytes.is_empty() {
+        return false;
+    }
+    let Some(parent) = target.parent() else {
+        return false;
+    };
+    std::fs::create_dir_all(parent).is_ok() && std::fs::write(target, &bytes).is_ok()
+}
+
+/// Vuelve a descargar el arte que falte usando las URLs guardadas en el
+/// juego. No consulta las APIs y sirve para restaurar la caché local desde
+/// la nube o tras borrar las carpetas de arte.
+pub fn restore_from_urls(
+    http: &reqwest::blocking::Client,
+    game_id: &str,
+    art: &mut crate::model::Art,
+) -> bool {
+    let dir = cache_dir(game_id);
+    let mut changed = false;
+    for slot in Slot::PICKER {
+        let has_file = slot_mut(art, slot)
+            .as_ref()
+            .map(|path| path.is_file())
+            .unwrap_or(false);
+        if has_file {
+            continue;
+        }
+        let Some(url) = url_slot(&art.urls, slot).cloned() else {
+            continue;
+        };
+        let target = dir.join(asset_file(slot, &url));
+        let ok = if slot == Slot::Background {
+            super::rawg::download_background_to(&url, &target)
+        } else {
+            download_to(http, &url, &target, false)
+        };
+        if ok && target.is_file() {
+            *slot_mut(art, slot) = Some(target);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Descarga el arte que falte para un juego y devuelve las rutas locales
 /// junto al id de SteamGridDB resuelto (para no repetir la búsqueda).
 pub fn fetch_assets(
@@ -273,8 +360,12 @@ pub fn fetch_assets(
     force: bool,
 ) -> (crate::model::Art, Option<u32>) {
     let mut art = game.art.clone();
-    if !force && !art.needs_download() {
-        return (art, game.sgdb_id);
+    let http = client.http();
+    if !force {
+        restore_from_urls(http, game_id, &mut art);
+        if !art.needs_download() {
+            return (art, game.sgdb_id);
+        }
     }
 
     let sgdb_id = match game.sgdb_id {
@@ -296,37 +387,47 @@ pub fn fetch_assets(
     // Límite público de la API: 2 peticiones por segundo.
     std::thread::sleep(Duration::from_millis(350));
 
-    let urls = client.assets(sgdb_id);
+    let AssetUrls {
+        hero,
+        cover,
+        logo,
+        icon,
+    } = client.assets(sgdb_id);
     let dir = cache_dir(game_id);
-    let store = |url: Option<String>, name: &str, current: &mut Option<PathBuf>| -> bool {
+    let mut store = |slot: Slot, url: Option<String>| -> bool {
+        let current = slot_mut(&mut art, slot)
+            .as_ref()
+            .map(|path| path.is_file())
+            .unwrap_or(false);
+        if !force && current {
+            return true;
+        }
         let Some(url) = url else {
-            return false;
+            return current;
         };
-        let downloaded = current.as_ref().map(|path| path.is_file()).unwrap_or(false);
-        if !force && downloaded {
-            return true;
+        let target = dir.join(asset_file(slot, &url));
+        if download_to(http, &url, &target, force) {
+            *slot_mut(&mut art, slot) = Some(target);
+            *url_slot_mut(&mut art.urls, slot) = Some(url);
+            true
+        } else {
+            current
         }
-        let extension = if url.contains(".png") { "png" } else { "jpg" };
-        let target = dir.join(format!("{name}.{extension}"));
-        if client.download(&url, &target).is_some() {
-            *current = Some(target);
-            return true;
-        }
-        current.as_ref().map(|path| path.is_file()).unwrap_or(false)
     };
 
     // El hero 2x de Steam tiene más resolución que el de SteamGridDB; solo se
     // recurre a SteamGridDB cuando esa app no lo publica.
     let steam_hero = game
         .app_id
-        .map(|app_id| store(Some(super::steamart::large_hero(app_id)), "hero", &mut art.hero))
+        .map(|app_id| store(Slot::Hero, Some(super::steamart::large_hero(app_id))))
         .unwrap_or(false);
     if !steam_hero {
-        store(urls.hero, "hero", &mut art.hero);
+        store(Slot::Hero, hero);
     }
-    store(urls.cover, "cover", &mut art.cover);
-    store(urls.logo, "logo", &mut art.logo);
-    store(urls.icon, "icon", &mut art.icon);
+    store(Slot::Cover, cover);
+    store(Slot::Logo, logo);
+    store(Slot::Icon, icon);
+    drop(store);
     (art, Some(sgdb_id))
 }
 

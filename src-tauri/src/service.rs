@@ -552,9 +552,10 @@ impl Service {
         let _ = self.app.emit("folders", folders);
     }
 
-    /// Elimina la base de datos local y los JSON de configuración, caché y
-    /// sesión. Restablece biblioteca, carpetas, preferencias y ajustes en
-    /// memoria. No toca el arte, los backdrops ni las capturas descargadas.
+    /// Elimina la base de datos local, los JSON de configuración, caché y
+    /// sesión, y las carpetas de caché/arte regenerables. No toca la copia
+    /// en la nube de Supabase, las capturas, los prefijos de Wine ni los
+    /// juegos instalados.
     pub fn delete_all_data(&self) -> Result<(), String> {
         let _ = self.cloud.sign_out();
         self.db.reset()?;
@@ -577,6 +578,16 @@ impl Service {
         self.accents.lock().unwrap().clear();
         self.protondb_cache.lock().unwrap().clear();
 
+        // Las cachés son regenerables: si alguna no se puede borrar, se
+        // registra y el borrado sigue adelante.
+        for folder in ["art", "backdrops", "backgrounds", "shots", "ui-cache"] {
+            let path = crate::config::data_dir().join(folder);
+            if let Err(error) = std::fs::remove_dir_all(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    self.log(format!("No se pudo eliminar {}: {error}", path.display()));
+                }
+            }
+        }
         let mut first_error = None;
         if let Ok(entries) = std::fs::read_dir(crate::config::data_dir()) {
             for entry in entries.flatten() {
@@ -774,10 +785,35 @@ impl Service {
         false
     }
 
+    /// Guarda en el juego el acento recién calculado para no repetir el
+    /// análisis y para que se sincronice con la nube.
+    fn store_game_accent(&self, id: &str, color: Rgb) {
+        let hex = color.to_hex();
+        let changed = {
+            let mut lib = self.library.lock().unwrap();
+            match lib.get_mut(id) {
+                Some(game) if game.accent.as_deref() != Some(hex.as_str()) => {
+                    game.accent = Some(hex);
+                    lib.save();
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.queue_cloud_sync();
+        }
+    }
+
     pub fn accent_for(&self, id: &str, prefer_logo: bool) -> Rgb {
         let Some(game) = self.library.lock().unwrap().get(id).cloned() else {
             return DEFAULT_ACCENT;
         };
+        if !prefer_logo {
+            if let Some(color) = game.accent.as_deref().and_then(Rgb::from_hex) {
+                return color;
+            }
+        }
         let mut paths: Vec<PathBuf> = Vec::new();
         if prefer_logo {
             paths.extend(game.art.logo.clone());
@@ -790,6 +826,9 @@ impl Service {
             let cached = self.accents.lock().unwrap().get(&path).copied();
             if let Some(cached) = cached {
                 if let Some(color) = cached {
+                    if !prefer_logo {
+                        self.store_game_accent(id, color);
+                    }
                     return color;
                 }
                 continue;
@@ -802,6 +841,9 @@ impl Service {
             };
             accent::save_cache(&snapshot);
             if let Some(color) = color {
+                if !prefer_logo {
+                    self.store_game_accent(id, color);
+                }
                 return color;
             }
         }
@@ -811,22 +853,25 @@ impl Service {
     /// Tonos ya resueltos para el arranque de la interfaz: evita una petición por juego
     /// y que las tarjetas aparezcan sin acento mientras llegan.
     pub fn accent_map(&self) -> HashMap<String, Rgb> {
-        let arts: Vec<(String, Vec<PathBuf>)> = {
+        let arts: Vec<(String, Option<Rgb>, Vec<PathBuf>)> = {
             let lib = self.library.lock().unwrap();
             lib.games
                 .iter()
                 .map(|g| {
+                    let stored = g.accent.as_deref().and_then(Rgb::from_hex);
                     let paths = g.art.cover.iter().chain(g.art.logo.iter()).cloned().collect();
-                    (g.id.clone(), paths)
+                    (g.id.clone(), stored, paths)
                 })
                 .collect()
         };
         let accents = self.accents.lock().unwrap();
         arts.into_iter()
-            .filter_map(|(id, paths)| {
-                let color = paths
-                    .into_iter()
-                    .find_map(|path| accents.get(&path).copied().flatten())?;
+            .filter_map(|(id, stored, paths)| {
+                let color = stored.or_else(|| {
+                    paths
+                        .into_iter()
+                        .find_map(|path| accents.get(&path).copied().flatten())
+                })?;
                 Some((id, color))
             })
             .collect()
@@ -844,13 +889,47 @@ impl Service {
             let path = backdrop::generate(&game.id, &source)?;
             return Some(crate::media::url(&path, 0));
         }
+        if game.art.background.as_ref().map(|p| !p.is_file()).unwrap_or(true) {
+            if let Some(url) = game.art.urls.background.clone() {
+                let target = api::steamgrid::cache_dir(&game.id).join(
+                    api::steamgrid::asset_file(api::steamgrid::Slot::Background, &url),
+                );
+                if api::rawg::download_background_to(&url, &target) {
+                    let mut lib = self.library.lock().unwrap();
+                    if let Some(stored) = lib.get_mut(id) {
+                        stored.art.background = Some(target.clone());
+                    }
+                    lib.save();
+                    if let Some(path) = backdrop::generate(&game.id, &target) {
+                        return Some(crate::media::url(&path, 0));
+                    }
+                }
+            }
+        }
         if let Some(rawg) = api::rawg::background(&game.id, &game.title, game.rawg_id) {
-            if let Some(rawg_id) = rawg.rawg_id.filter(|rawg_id| game.rawg_id != Some(*rawg_id)) {
+            let mut changed = false;
+            {
                 let mut lib = self.library.lock().unwrap();
                 if let Some(stored) = lib.get_mut(id) {
-                    stored.rawg_id = Some(rawg_id);
+                    if let Some(rawg_id) = rawg.rawg_id.filter(|rawg_id| stored.rawg_id != Some(*rawg_id)) {
+                        stored.rawg_id = Some(rawg_id);
+                        changed = true;
+                    }
+                    if let Some(url) = rawg
+                        .url
+                        .as_deref()
+                        .filter(|url| stored.art.urls.background.as_deref() != Some(*url))
+                    {
+                        stored.art.urls.background = Some(url.to_string());
+                        changed = true;
+                    }
                 }
-                lib.save();
+                if changed {
+                    lib.save();
+                }
+            }
+            if changed {
+                self.queue_cloud_sync();
             }
             if let Some(path) = backdrop::generate(&game.id, &rawg.path) {
                 return Some(crate::media::url(&path, 0));
@@ -1551,22 +1630,11 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
     let cfg = service.cfg();
     let app2 = app.clone();
     std::thread::spawn(move || {
-        if !cfg.steamgrid_enabled {
-            let service = app2.state::<Service>();
-            service.log("SteamGridDB desactivado".into());
-            finish_art(&app2);
-            return;
-        }
-        let client = if cfg.steamgrid_key.trim().is_empty() {
-            None
-        } else {
+        let http = api::client();
+        let client = if cfg.steamgrid_enabled && !cfg.steamgrid_key.trim().is_empty() {
             api::steamgrid::Client::new(cfg.steamgrid_key.trim())
-        };
-        let Some(client) = client else {
-            let service = app2.state::<Service>();
-            service.log("SteamGridDB no configurado".into());
-            finish_art(&app2);
-            return;
+        } else {
+            None
         };
         let service = app2.state::<Service>();
         let force = only.is_some();
@@ -1580,28 +1648,85 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
             finish_art(&app2);
             return;
         }
+        let Some(client) = client else {
+            // Sin SteamGridDB solo se pueden recuperar las URLs ya guardadas.
+            let mut restored = false;
+            if let Some(http) = http.as_ref() {
+                for game in &games {
+                    let mut art = game.art.clone();
+                    if api::steamgrid::restore_from_urls(http, &game.id, &mut art) {
+                        apply_art(&app2, &game.id, &art, None);
+                        restored = true;
+                    }
+                }
+            }
+            let service = app2.state::<Service>();
+            if !cfg.steamgrid_enabled {
+                service.log("SteamGridDB desactivado".into());
+            } else if restored {
+                service.log("Arte restaurado desde las URLs guardadas".into());
+            } else {
+                service.log("SteamGridDB no configurado".into());
+            }
+            finish_art(&app2);
+            return;
+        };
         for game in games {
             if game.id.is_empty() { continue; }
             let (assets, sgdb_id) = api::steamgrid::fetch_assets(&client, &game.id, &game, force);
-            let service = app2.state::<Service>();
-            {
-                let mut lib = service.library.lock().unwrap();
-                if let Some(stored) = lib.get_mut(&game.id) {
-                    stored.art = assets;
-                    if let Some(id) = sgdb_id {
-                        stored.sgdb_id = Some(id);
-                    }
-                    backdrop::invalidate(&stored.id);
-                }
-                lib.save();
-            }
-            service.emit_library();
-            let _ = app2.emit("art-updated", &game.id);
+            apply_art(&app2, &game.id, &assets, sgdb_id);
         }
         let service = app2.state::<Service>();
         service.log("Arte sincronizado".into());
         finish_art(&app2);
     });
+}
+
+/// Guarda el arte resuelto de un juego, invalida el acento si cambió y encola
+/// la sincronización para que las URLs de origen suban a la nube.
+fn apply_art(app: &AppHandle, id: &str, art: &crate::model::Art, sgdb_id: Option<u32>) -> bool {
+    let service = app.state::<Service>();
+    let mut old_paths = Vec::new();
+    let mut changed = false;
+    {
+        let mut lib = service.library.lock().unwrap();
+        if let Some(stored) = lib.get_mut(id) {
+            if stored.art != *art {
+                old_paths = stored.art.paths().into_iter().cloned().collect();
+                stored.art = art.clone();
+                stored.art_rev = stored.art_rev.wrapping_add(1);
+                // El acento guardado dependía del arte anterior.
+                stored.accent = None;
+                changed = true;
+            }
+            if let Some(sgdb_id) = sgdb_id {
+                if stored.sgdb_id != Some(sgdb_id) {
+                    stored.sgdb_id = Some(sgdb_id);
+                    changed = true;
+                }
+            }
+            if changed {
+                backdrop::invalidate(&stored.id);
+            }
+        }
+        if changed {
+            lib.save();
+        }
+    }
+    if !changed {
+        return false;
+    }
+    if !old_paths.is_empty() {
+        let mut cache = service.accents.lock().unwrap();
+        for path in old_paths {
+            cache.remove(&path);
+        }
+        accent::save_cache(&cache);
+    }
+    service.emit_library();
+    let _ = app.emit("art-updated", id);
+    service.queue_cloud_sync();
+    true
 }
 
 fn finish_art(app: &AppHandle) {
@@ -1952,7 +2077,7 @@ pub fn art_file(app: AppHandle, id: String, slot: String, chosen: String) {
         service.toast("Esa imagen no se puede leer".into());
         return;
     }
-    set_art(&service, &id, slot, &target);
+    set_art(&service, &id, slot, &target, None);
     service.toast("Arte actualizado".into());
 }
 
@@ -1968,7 +2093,7 @@ pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
                 return;
             }
             let service = app.state::<Service>();
-            set_art(&service, &id, slot, &target);
+            set_art(&service, &id, slot, &target, Some(&url));
             service.toast("Fondo actualizado".into());
         });
         return;
@@ -1981,19 +2106,31 @@ pub fn art_apply(app: AppHandle, id: String, slot: String, url: String) {
             return;
         }
         let service = app.state::<Service>();
-        set_art(&service, &id, slot, &target);
+        set_art(&service, &id, slot, &target, Some(&url));
         service.toast("Arte actualizado".into());
     });
 }
 
 /// Guarda la imagen en su hueco y limpia lo que dependía del arte anterior.
-fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std::path::Path) {
+/// `url` es el origen de la imagen (None si se eligió a mano del disco).
+fn set_art(
+    service: &Service,
+    id: &str,
+    slot: api::steamgrid::Slot,
+    target: &std::path::Path,
+    url: Option<&str>,
+) {
     let mut previous = None;
+    let mut old_paths = Vec::new();
     {
         let mut lib = service.library.lock().unwrap();
         if let Some(stored) = lib.get_mut(id) {
+            old_paths = stored.art.paths().into_iter().cloned().collect();
             previous = api::steamgrid::slot_mut(&mut stored.art, slot).replace(target.to_path_buf());
+            *api::steamgrid::url_slot_mut(&mut stored.art.urls, slot) = url.map(str::to_string);
             stored.art_rev = stored.art_rev.wrapping_add(1);
+            // El acento guardado dependía del arte anterior.
+            stored.accent = None;
         }
         lib.save();
     }
@@ -2002,8 +2139,19 @@ fn set_art(service: &Service, id: &str, slot: api::steamgrid::Slot, target: &std
             let _ = std::fs::remove_file(previous);
         }
     }
+    {
+        let mut cache = service.accents.lock().unwrap();
+        let mut removed = false;
+        for path in old_paths {
+            removed = cache.remove(&path).is_some() || removed;
+        }
+        if removed {
+            accent::save_cache(&cache);
+        }
+    }
     backdrop::invalidate(id);
     service.emit_library();
+    service.queue_cloud_sync();
 }
 
 /// Prefijo elegido a mano en el diálogo del juego: se valida y se saca el

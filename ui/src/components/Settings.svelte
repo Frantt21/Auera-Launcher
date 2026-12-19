@@ -836,7 +836,7 @@
           <h4><Icon name="trash" size={16} />{$t("settings.dangerZone")}</h4>
           <p class="side-hint">{$t("settings.deleteDataHint")}</p>
           <div class="side-row" style="margin-top:10px;">
-            <button type="button" class="danger btn-with-icon" onclick={() => (deleteDataOpen = true)}>
+            <button type="button" class="ghost danger-tint btn-with-icon" onclick={() => (deleteDataOpen = true)}>
               <Icon name="trash" size={14} />
               {$t("settings.deleteData")}
             </button>

@@ -11,30 +11,52 @@ use crate::achievements::Achievements;
 use crate::config;
 use crate::folders::Folder;
 use crate::minecraft::{CatalogEntry, InstalledVersion};
-use crate::model::Game;
+use crate::model::{Art, ArtUrls, Game, Platform, Source, Tier};
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 5;
 
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT NOT NULL
-);
-
+/// Tabla de juegos con una columna por campo: sin blob JSON, se puede
+/// filtrar, ordenar e indexar directamente desde SQL.
+const GAMES_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS games (
     id TEXT PRIMARY KEY NOT NULL,
     title TEXT NOT NULL COLLATE NOCASE,
     source TEXT NOT NULL,
+    app_id INTEGER,
+    executable TEXT,
+    manual_exe INTEGER NOT NULL DEFAULT 0 CHECK (manual_exe IN (0, 1)),
+    install_dir TEXT NOT NULL,
     platform TEXT NOT NULL,
-    favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
+    platform_locked INTEGER NOT NULL DEFAULT 0 CHECK (platform_locked IN (0, 1)),
+    blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked IN (0, 1)),
+    prefix TEXT,
+    proton TEXT,
+    size_bytes INTEGER,
     playtime_min INTEGER NOT NULL DEFAULT 0,
     last_played INTEGER,
-    size_bytes INTEGER,
+    last_session_min INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
+    favorite_updated_at INTEGER NOT NULL DEFAULT 0,
+    art_hero TEXT,
+    art_cover TEXT,
+    art_logo TEXT,
+    art_icon TEXT,
+    art_background TEXT,
+    sgdb_id INTEGER,
+    rawg_id INTEGER,
+    art_rev INTEGER NOT NULL DEFAULT 0,
+    banner_background INTEGER NOT NULL DEFAULT 0 CHECK (banner_background IN (0, 1)),
     tier TEXT NOT NULL DEFAULT 'unknown',
-    install_dir TEXT NOT NULL,
-    executable TEXT,
-    payload TEXT NOT NULL
+    bg_x REAL NOT NULL DEFAULT 0,
+    bg_y REAL NOT NULL DEFAULT 0,
+    bg_zoom REAL NOT NULL DEFAULT 1,
+    accent TEXT,
+    art_hero_url TEXT,
+    art_cover_url TEXT,
+    art_logo_url TEXT,
+    art_icon_url TEXT,
+    art_background_url TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_games_source ON games(source);
@@ -42,6 +64,20 @@ CREATE INDEX IF NOT EXISTS idx_games_platform ON games(platform);
 CREATE INDEX IF NOT EXISTS idx_games_favorite ON games(favorite);
 CREATE INDEX IF NOT EXISTS idx_games_title ON games(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_games_recent ON games(last_played DESC);
+"#;
+
+const GAME_COLUMNS: &str = "id, title, source, app_id, executable, manual_exe, install_dir, \
+    platform, platform_locked, blocked, prefix, proton, size_bytes, playtime_min, \
+    last_played, last_session_min, favorite, favorite_updated_at, art_hero, art_cover, \
+    art_logo, art_icon, art_background, sgdb_id, rawg_id, art_rev, banner_background, \
+    tier, bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url, art_logo_url, \
+    art_icon_url, art_background_url";
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS folders (
     id TEXT PRIMARY KEY NOT NULL,
@@ -215,19 +251,14 @@ impl Database {
 
     pub fn load_games(&self) -> Result<Vec<Game>, String> {
         let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare("SELECT payload FROM games")
-            .map_err(|error| error.to_string())?;
+        let sql = format!("SELECT {GAME_COLUMNS} FROM games");
+        let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], game_from_row)
             .map_err(|error| error.to_string())?;
         let mut games = Vec::new();
         for row in rows {
-            let raw = row.map_err(|error| error.to_string())?;
-            match serde_json::from_str::<Game>(&raw) {
-                Ok(game) => games.push(game),
-                Err(error) => eprintln!("No se pudo leer un juego de la base de datos: {error}"),
-            }
+            games.push(row.map_err(|error| error.to_string())?);
         }
         games.sort_by_key(|game| game.title.to_lowercase());
         Ok(games)
@@ -265,10 +296,9 @@ impl Database {
 
     pub fn query_games(&self, query: &GameQuery) -> Result<Vec<Game>, String> {
         let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                r#"
-                SELECT payload FROM games
+        let sql = format!(
+            r#"
+                SELECT {GAME_COLUMNS} FROM games
                 WHERE (?1 = '' OR title LIKE '%' || ?1 || '%')
                   AND (
                     ?2 IS NULL
@@ -291,9 +321,9 @@ impl Database {
                   CASE WHEN ?7 = 'playtime' THEN playtime_min END DESC,
                   CASE WHEN ?7 = 'size' THEN COALESCE(size_bytes, 0) END DESC,
                   title COLLATE NOCASE ASC
-                "#,
-            )
-            .map_err(|error| error.to_string())?;
+                "#
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
         let text = query.text.trim();
         let source = query.source.as_deref();
         let platform = query.platform.as_deref();
@@ -309,16 +339,12 @@ impl Database {
                     query.include_minecraft as i64,
                     query.sort.as_str(),
                 ],
-                |row| row.get::<_, String>(0),
+                game_from_row,
             )
             .map_err(|error| error.to_string())?;
         let mut games = Vec::new();
         for row in rows {
-            let raw = row.map_err(|error| error.to_string())?;
-            match serde_json::from_str::<Game>(&raw) {
-                Ok(game) => games.push(game),
-                Err(error) => eprintln!("No se pudo leer un juego de la base de datos: {error}"),
-            }
+            games.push(row.map_err(|error| error.to_string())?);
         }
         if query.sort == "manual" && !query.library_order.is_empty() {
             let positions: std::collections::HashMap<&str, usize> = query
@@ -565,6 +591,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     }
     conn.execute_batch(SCHEMA)
         .map_err(|error| error.to_string())?;
+    conn.execute_batch(GAMES_SCHEMA)
+        .map_err(|error| error.to_string())?;
     migrate_schema(conn)?;
     if version != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -573,25 +601,93 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn migrate_schema(conn: &Connection) -> Result<(), String> {
-    for (table, column) in [("folders", "updated_at"), ("prefs", "updated_at")] {
-        let mut stmt = conn
-            .prepare(&format!("PRAGMA table_info({table})"))
-            .map_err(|error| error.to_string())?;
-        let exists = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|error| error.to_string())?
-            .filter_map(Result::ok)
-            .any(|name| name == column);
-        if !exists {
-            conn.execute(
-                &format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"),
-                [],
-            )
-            .map_err(|error| error.to_string())?;
-        }
+fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    declaration: &str,
+) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|error| error.to_string())?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    if !exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {declaration}"),
+            [],
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+fn migrate_schema(conn: &Connection) -> Result<(), String> {
+    for table in ["folders", "prefs"] {
+        ensure_column(conn, table, "updated_at", "INTEGER NOT NULL DEFAULT 0")?;
+    }
+    migrate_games_table(conn)?;
+    for column in [
+        "art_hero_url",
+        "art_cover_url",
+        "art_logo_url",
+        "art_icon_url",
+        "art_background_url",
+    ] {
+        ensure_column(conn, "games", column, "TEXT")?;
+    }
+    Ok(())
+}
+
+/// Reconstruye la tabla `games` del esquema antiguo (columna `payload` con el
+/// juego en JSON) al esquema de columnas. Conserva todos los juegos.
+fn migrate_games_table(conn: &Connection) -> Result<(), String> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(games)")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| error.to_string())?
+    };
+    if !columns.iter().any(|name| name == "payload") {
+        return Ok(());
+    }
+
+    let legacy = {
+        let mut stmt = conn
+            .prepare("SELECT payload FROM games")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut games = Vec::new();
+        for row in rows {
+            let raw = row.map_err(|error| error.to_string())?;
+            match serde_json::from_str::<Game>(&raw) {
+                Ok(game) => games.push(game),
+                Err(error) => eprintln!(
+                    "No se pudo migrar un juego del formato antiguo: {error}"
+                ),
+            }
+        }
+        games
+    };
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    tx.execute_batch("DROP TABLE games;").map_err(|error| error.to_string())?;
+    tx.execute_batch(GAMES_SCHEMA).map_err(|error| error.to_string())?;
+    for game in &legacy {
+        upsert_game(&tx, game).map_err(|error| error.to_string())?;
+    }
+    tx.commit().map_err(|error| error.to_string())
 }
 
 fn migrate_legacy(conn: &Connection, dir: &Path) -> Result<(), String> {
@@ -729,51 +825,172 @@ fn folder_games(conn: &Connection, folder_id: &str) -> Result<Vec<String>, Strin
         .map_err(|error| error.to_string())
 }
 
+fn path_text(path: &Option<PathBuf>) -> Option<String> {
+    path.as_ref().map(|p| p.to_string_lossy().into_owned())
+}
+
+fn game_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
+    let path = |index: usize| -> rusqlite::Result<Option<PathBuf>> {
+        Ok(row.get::<_, Option<String>>(index)?.map(PathBuf::from))
+    };
+    let source_raw: String = row.get(2)?;
+    let platform_raw: String = row.get(7)?;
+    let tier_raw: String = row.get(27)?;
+    Ok(Game {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        source: decode_key(&source_raw).unwrap_or(Source::Manual),
+        app_id: row.get::<_, Option<i64>>(3)?.map(|value| value.max(0) as u32),
+        executable: path(4)?,
+        manual_exe: row.get::<_, i64>(5)? != 0,
+        install_dir: PathBuf::from(row.get::<_, String>(6)?),
+        platform: decode_key(&platform_raw).unwrap_or_else(Platform::current),
+        platform_locked: row.get::<_, i64>(8)? != 0,
+        blocked: row.get::<_, i64>(9)? != 0,
+        prefix: path(10)?,
+        proton: row.get(11)?,
+        size_bytes: row.get::<_, Option<i64>>(12)?.map(|value| value.max(0) as u64),
+        playtime_min: row.get::<_, i64>(13)?.max(0) as u64,
+        last_played: row.get(14)?,
+        last_session_min: row.get::<_, i64>(15)?.max(0) as u64,
+        favorite: row.get::<_, i64>(16)? != 0,
+        favorite_updated_at: row.get(17)?,
+        art: Art {
+            hero: path(18)?,
+            cover: path(19)?,
+            logo: path(20)?,
+            icon: path(21)?,
+            background: path(22)?,
+            urls: ArtUrls {
+                hero: row.get(32)?,
+                cover: row.get(33)?,
+                logo: row.get(34)?,
+                icon: row.get(35)?,
+                background: row.get(36)?,
+            },
+        },
+        sgdb_id: row.get::<_, Option<i64>>(23)?.map(|value| value.max(0) as u32),
+        rawg_id: row.get::<_, Option<i64>>(24)?.map(|value| value.max(0) as u32),
+        art_rev: row.get::<_, i64>(25)?.max(0) as u64,
+        banner_background: row.get::<_, i64>(26)? != 0,
+        tier: decode_key(&tier_raw).unwrap_or(Tier::Unknown),
+        accent: row.get(31)?,
+        bg_x: row.get::<_, f64>(28)? as f32,
+        bg_y: row.get::<_, f64>(29)? as f32,
+        bg_zoom: row.get::<_, f64>(30)? as f32,
+    })
+}
+
 fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
-    let payload = serde_json::to_string(game)
-        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     let source = encode_key(&game.source);
     let platform = encode_key(&game.platform);
     let tier = encode_key(&game.tier);
     let install_dir = game.install_dir.to_string_lossy().into_owned();
-    let executable = game
-        .executable
-        .as_ref()
-        .map(|path| path.to_string_lossy().into_owned());
+    let executable = path_text(&game.executable);
+    let prefix = path_text(&game.prefix);
+    let art_hero = path_text(&game.art.hero);
+    let art_cover = path_text(&game.art.cover);
+    let art_logo = path_text(&game.art.logo);
+    let art_icon = path_text(&game.art.icon);
+    let art_background = path_text(&game.art.background);
+    let art_hero_url = game.art.urls.hero.as_deref();
+    let art_cover_url = game.art.urls.cover.as_deref();
+    let art_logo_url = game.art.urls.logo.as_deref();
+    let art_icon_url = game.art.urls.icon.as_deref();
+    let art_background_url = game.art.urls.background.as_deref();
     let playtime = game.playtime_min.min(i64::MAX as u64) as i64;
+    let last_session = game.last_session_min.min(i64::MAX as u64) as i64;
+    let art_rev = game.art_rev.min(i64::MAX as u64) as i64;
     let size = game
         .size_bytes
         .map(|value| value.min(i64::MAX as u64) as i64);
     conn.execute(
         "INSERT INTO games
-            (id, title, source, platform, favorite, playtime_min, last_played,
-             size_bytes, tier, install_dir, executable, payload)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            (id, title, source, app_id, executable, manual_exe, install_dir,
+             platform, platform_locked, blocked, prefix, proton, size_bytes,
+             playtime_min, last_played, last_session_min, favorite,
+             favorite_updated_at, art_hero, art_cover, art_logo, art_icon,
+             art_background, sgdb_id, rawg_id, art_rev, banner_background, tier,
+             bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url,
+             art_logo_url, art_icon_url, art_background_url)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
+                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             source = excluded.source,
+            app_id = excluded.app_id,
+            executable = excluded.executable,
+            manual_exe = excluded.manual_exe,
+            install_dir = excluded.install_dir,
             platform = excluded.platform,
-            favorite = excluded.favorite,
+            platform_locked = excluded.platform_locked,
+            blocked = excluded.blocked,
+            prefix = excluded.prefix,
+            proton = excluded.proton,
+            size_bytes = excluded.size_bytes,
             playtime_min = excluded.playtime_min,
             last_played = excluded.last_played,
-            size_bytes = excluded.size_bytes,
+            last_session_min = excluded.last_session_min,
+            favorite = excluded.favorite,
+            favorite_updated_at = excluded.favorite_updated_at,
+            art_hero = excluded.art_hero,
+            art_cover = excluded.art_cover,
+            art_logo = excluded.art_logo,
+            art_icon = excluded.art_icon,
+            art_background = excluded.art_background,
+            sgdb_id = excluded.sgdb_id,
+            rawg_id = excluded.rawg_id,
+            art_rev = excluded.art_rev,
+            banner_background = excluded.banner_background,
             tier = excluded.tier,
-            install_dir = excluded.install_dir,
-            executable = excluded.executable,
-            payload = excluded.payload",
+            bg_x = excluded.bg_x,
+            bg_y = excluded.bg_y,
+            bg_zoom = excluded.bg_zoom,
+            accent = excluded.accent,
+            art_hero_url = excluded.art_hero_url,
+            art_cover_url = excluded.art_cover_url,
+            art_logo_url = excluded.art_logo_url,
+            art_icon_url = excluded.art_icon_url,
+            art_background_url = excluded.art_background_url",
         params![
             game.id,
             game.title,
             source,
+            game.app_id.map(|value| value as i64),
+            executable,
+            game.manual_exe as i64,
+            install_dir,
             platform,
-            game.favorite as i64,
+            game.platform_locked as i64,
+            game.blocked as i64,
+            prefix,
+            game.proton,
+            size,
             playtime,
             game.last_played,
-            size,
+            last_session,
+            game.favorite as i64,
+            game.favorite_updated_at,
+            art_hero,
+            art_cover,
+            art_logo,
+            art_icon,
+            art_background,
+            game.sgdb_id.map(|value| value as i64),
+            game.rawg_id.map(|value| value as i64),
+            art_rev,
+            game.banner_background as i64,
             tier,
-            install_dir,
-            executable,
-            payload,
+            game.bg_x as f64,
+            game.bg_y as f64,
+            game.bg_zoom as f64,
+            game.accent,
+            art_hero_url,
+            art_cover_url,
+            art_logo_url,
+            art_icon_url,
+            art_background_url,
         ],
     )?;
     Ok(())
@@ -1168,5 +1385,148 @@ mod tests {
             .unwrap();
         db.reset().unwrap();
         assert!(db.load_games().unwrap().is_empty());
+    }
+
+    #[test]
+    fn juego_ida_y_vuelta_con_todas_las_columnas() {
+        let db = Database::open_memory().unwrap();
+        let mut original = sample("steam:1", "Alpha", "steam", true);
+        original.app_id = Some(730);
+        original.executable = Some("/games/Alpha/alpha.exe".into());
+        original.manual_exe = true;
+        original.platform = Platform::Windows;
+        original.platform_locked = true;
+        original.blocked = true;
+        original.prefix = Some("/prefixes/alpha".into());
+        original.proton = Some("GE-Proton9-20".into());
+        original.size_bytes = Some(12_345_678_901);
+        original.playtime_min = 321;
+        original.last_played = Some(123456);
+        original.last_session_min = 45;
+        original.favorite_updated_at = 999;
+        original.art.hero = Some("/art/hero.png".into());
+        original.art.cover = Some("/art/cover.png".into());
+        original.art.logo = Some("/art/logo.png".into());
+        original.art.icon = Some("/art/icon.png".into());
+        original.art.background = Some("/art/background.png".into());
+        original.art.urls.hero = Some("https://cdn.example/hero.jpg".into());
+        original.art.urls.cover = Some("https://cdn.example/cover.png".into());
+        original.art.urls.logo = Some("https://cdn.example/logo.png".into());
+        original.art.urls.icon = Some("https://cdn.example/icon.png".into());
+        original.art.urls.background = Some("https://cdn.example/bg.jpg".into());
+        original.sgdb_id = Some(55);
+        original.rawg_id = Some(66);
+        original.art_rev = 7;
+        original.banner_background = true;
+        original.tier = Tier::Gold;
+        original.bg_x = 0.25;
+        original.bg_y = -0.5;
+        original.bg_zoom = 1.75;
+        original.accent = Some("#c49cff".into());
+
+        db.sync_games(&[original.clone()]).unwrap();
+        let loaded = db.load_games().unwrap();
+        assert_eq!(loaded.len(), 1);
+        let game = &loaded[0];
+        assert_eq!(game.id, original.id);
+        assert_eq!(game.title, original.title);
+        assert_eq!(game.source, original.source);
+        assert_eq!(game.app_id, Some(730));
+        assert_eq!(game.executable, original.executable);
+        assert!(game.manual_exe);
+        assert_eq!(game.install_dir, original.install_dir);
+        assert_eq!(game.platform, Platform::Windows);
+        assert!(game.platform_locked);
+        assert!(game.blocked);
+        assert_eq!(game.prefix, original.prefix);
+        assert_eq!(game.proton, original.proton);
+        assert_eq!(game.size_bytes, original.size_bytes);
+        assert_eq!(game.playtime_min, original.playtime_min);
+        assert_eq!(game.last_played, original.last_played);
+        assert_eq!(game.last_session_min, original.last_session_min);
+        assert!(game.favorite);
+        assert_eq!(game.favorite_updated_at, 999);
+        assert_eq!(game.art, original.art);
+        assert_eq!(game.sgdb_id, Some(55));
+        assert_eq!(game.rawg_id, Some(66));
+        assert_eq!(game.art_rev, 7);
+        assert!(game.banner_background);
+        assert_eq!(game.tier, Tier::Gold);
+        assert_eq!(game.bg_x, 0.25);
+        assert_eq!(game.bg_y, -0.5);
+        assert_eq!(game.bg_zoom, 1.75);
+        assert_eq!(game.accent.as_deref(), Some("#c49cff"));
+    }
+
+    #[test]
+    fn migra_tabla_de_juegos_con_payload_json() {
+        let dir = std::env::temp_dir().join(format!(
+            "auera-db-games-v3-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auera.db");
+        let game = sample("steam:1", "Alpha", "steam", true);
+        let payload = serde_json::to_string(&game).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE games (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    title TEXT NOT NULL COLLATE NOCASE,
+                    source TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0,
+                    playtime_min INTEGER NOT NULL DEFAULT 0,
+                    last_played INTEGER,
+                    size_bytes INTEGER,
+                    tier TEXT NOT NULL DEFAULT 'unknown',
+                    install_dir TEXT NOT NULL,
+                    executable TEXT,
+                    payload TEXT NOT NULL
+                );
+                PRAGMA user_version = 3;
+                "#,
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO games (id, title, source, platform, favorite, playtime_min,
+                 install_dir, payload) VALUES (?1, ?2, 'steam', 'linux', 1, 10, '/games/steam:1', ?3)",
+                params!["steam:1", "Alpha", payload],
+            )
+            .unwrap();
+        }
+
+        let db = Database::open_at(&path).unwrap();
+        let games = db.load_games().unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].title, "Alpha");
+        assert!(games[0].favorite);
+        assert_eq!(games[0].playtime_min, 10);
+        assert_eq!(games[0].source, Source::Steam);
+        assert_eq!(games[0].accent, None);
+        let conn = db.lock().unwrap();
+        let mut stmt = conn.prepare("PRAGMA table_info(games)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(!columns.iter().any(|name| name == "payload"));
+        assert!(columns.iter().any(|name| name == "accent"));
+        assert!(columns.iter().any(|name| name == "art_hero_url"));
+        assert!(columns.iter().any(|name| name == "art_background_url"));
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(stmt);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

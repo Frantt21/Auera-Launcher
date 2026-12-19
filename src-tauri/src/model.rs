@@ -106,7 +106,33 @@ impl Tier {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// URL de origen de cada pieza de arte. Se guarda para reconstruir el arte
+/// en otro equipo sin volver a buscar en las APIs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtUrls {
+    #[serde(default)]
+    pub hero: Option<String>,
+    #[serde(default)]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub logo: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub background: Option<String>,
+}
+
+impl ArtUrls {
+    pub fn is_empty(&self) -> bool {
+        self.hero.is_none()
+            && self.cover.is_none()
+            && self.logo.is_none()
+            && self.icon.is_none()
+            && self.background.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Art {
     pub hero: Option<PathBuf>,
     pub cover: Option<PathBuf>,
@@ -114,6 +140,10 @@ pub struct Art {
     pub icon: Option<PathBuf>,
     #[serde(default)]
     pub background: Option<PathBuf>,
+    /// URLs de origen del arte descargado; las imágenes elegidas a mano no
+    /// tienen URL.
+    #[serde(default)]
+    pub urls: ArtUrls,
 }
 
 impl Art {
@@ -186,6 +216,10 @@ pub struct Game {
     pub banner_background: bool,
     #[serde(default)]
     pub tier: Tier,
+    /// Color de acento del arte, en formato `#rrggbb`. Se guarda para no
+    /// recalcularlo en cada inicio y para sincronizarlo con la nube.
+    #[serde(default)]
+    pub accent: Option<String>,
     /// Encuadre del fondo: desplazamiento normalizado (-1..1) y zoom (>= 1).
     #[serde(default)]
     pub bg_x: f32,
@@ -226,6 +260,7 @@ impl Game {
             art_rev: 0,
             banner_background: false,
             tier: Tier::Unknown,
+            accent: None,
             bg_x: 0.0,
             bg_y: 0.0,
             bg_zoom: 1.0,
