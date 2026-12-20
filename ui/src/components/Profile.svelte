@@ -541,7 +541,7 @@
     align-items: center;
     gap: 4px 10px;
     background: var(--glass);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    border: none;
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
   }
@@ -572,7 +572,7 @@
     padding: 18px 18px 20px;
     border-radius: var(--radius);
     background: var(--glass);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: none;
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
   }
