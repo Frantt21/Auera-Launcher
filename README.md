@@ -16,7 +16,7 @@
 - **Interfaz**: biblioteca con filtros y orden persistentes, fondos animados, ficha con el arte y el acento del juego, ajustes y español/inglés.
 - **Modo consola**: navegación completa con mando, carrusel y galería de capturas, ajustes adaptados y repetición al mantener las direcciones.
 - **Mandos**: XInput, DualShock y DualSense con mapeado configurable.
-- **Cuenta y sincronización**: perfil con Supabase Auth y unión no destructiva de biblioteca, horas, favoritos, carpetas y preferencias entre equipos.
+- **Cuenta y sincronización**: perfil con Supabase Auth y sincronización de biblioteca, horas, favoritos, nombres personalizados, borrados, carpetas y preferencias entre equipos.
 
 ## Tecnología
 

@@ -32,6 +32,8 @@
 
   let tab = "compat";
   let lastOpen = false;
+  let titleDraft = "";
+  let titleSaving = false;
 
   let artOpen = false;
   let artQuery = "";
@@ -78,6 +80,7 @@
         ? startTab
         : null;
       tab = isMinecraft ? (requested ?? "general") : "compat";
+      titleDraft = game.title;
     }
   }
 
@@ -293,6 +296,21 @@
     onChanged();
   }
 
+  async function renameGame() {
+    const title = titleDraft.trim();
+    if (!title || title === game.title || titleSaving) return;
+    titleSaving = true;
+    try {
+      titleDraft = await invoke("rename_game", { id: game.id, title });
+      await onChanged();
+      onToast($t("detail.nameSaved"));
+    } catch (error) {
+      onToast(String(error));
+    } finally {
+      titleSaving = false;
+    }
+  }
+
   async function openTab(next) {
     tab = next;
     if (next === "art") await loadPreviews();
@@ -421,6 +439,31 @@
               <p class="side-hint">{$t("detail.platformHint")}</p>
             </section>
           {:else if tab === "files" && !isMinecraft}
+            <section class="side-section">
+              <h4><Icon name="sliders" size={16} />{$t("detail.gameName")}</h4>
+              <div class="side-row">
+                <input
+                  class="settings-input"
+                  style="flex:1;min-width:180px;width:auto;"
+                  bind:value={titleDraft}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      renameGame();
+                    }
+                  }}
+                />
+                <button
+                  class="ghost"
+                  onclick={renameGame}
+                  disabled={titleSaving || !titleDraft.trim() || titleDraft.trim() === game.title}
+                >
+                  {$t("common.save")}
+                </button>
+              </div>
+              <p class="side-hint">{$t("detail.gameNameHint")}</p>
+            </section>
+
             <section class="side-section">
               <h4><Icon name="file-terminal" size={16} />{$t("detail.executable")}</h4>
               <p class="side-path" class:empty={!game.executable}>{game.executable || $t("common.notDetected")}</p>

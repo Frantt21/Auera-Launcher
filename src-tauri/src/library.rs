@@ -91,7 +91,9 @@ impl Library {
         for fresh in scanned {
             match self.games.iter_mut().find(|g| g.id == fresh.id) {
                 Some(existing) => {
-                    existing.title = fresh.title;
+                    if !existing.custom_title {
+                        existing.title = fresh.title;
+                    }
                     if !existing.manual_exe {
                         existing.executable = fresh.executable.clone().or_else(|| {
                             existing
@@ -290,6 +292,29 @@ mod tests {
         let reloaded = Library::load(db);
         assert!(reloaded.games.is_empty());
         assert!(reloaded.deleted.get("steam:99").copied().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn el_nombre_personalizado_sobrevive_al_escaneo() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db);
+        let mut existing = Game::new(
+            "steam:7".into(),
+            "Mi nombre".into(),
+            Source::Steam,
+            "/tmp/auera-nombre".into(),
+        );
+        existing.custom_title = true;
+        library.games.push(existing);
+        let fresh = Game::new(
+            "steam:7".into(),
+            "Nombre de la tienda".into(),
+            Source::Steam,
+            "/tmp/auera-nombre".into(),
+        );
+        assert_eq!(library.merge(vec![fresh]), 0);
+        assert_eq!(library.games[0].title, "Mi nombre");
+        assert!(library.games[0].custom_title);
     }
 
 }

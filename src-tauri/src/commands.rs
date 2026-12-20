@@ -668,7 +668,11 @@ pub fn set_banner_background(state: State<Service>, id: String, enabled: bool) {
 pub fn update_game(state: State<Service>, game: Game) {
     let mut lib = state.library.lock().unwrap();
     if let Some(stored) = lib.get_mut(&game.id) {
-        stored.title = game.title;
+        if stored.title != game.title {
+            stored.title = game.title;
+            stored.custom_title = true;
+            stored.sync_updated_at = crate::model::unix_millis();
+        }
         stored.executable = game.executable;
         stored.install_dir = game.install_dir;
         stored.platform = game.platform;
@@ -686,6 +690,29 @@ pub fn update_game(state: State<Service>, game: Game) {
     drop(lib);
     state.emit_library();
     state.queue_cloud_sync();
+}
+
+#[tauri::command]
+pub fn rename_game(state: State<Service>, id: String, title: String) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("El nombre no puede estar vacío".into());
+    }
+    let mut lib = state.library.lock().unwrap();
+    let stored = lib
+        .get_mut(&id)
+        .ok_or_else(|| "Juego no encontrado".to_string())?;
+    if stored.title == title {
+        return Ok(title.to_string());
+    }
+    stored.title = title.to_string();
+    stored.custom_title = true;
+    stored.sync_updated_at = crate::model::unix_millis();
+    lib.save();
+    drop(lib);
+    state.emit_library();
+    state.queue_cloud_sync();
+    Ok(title.to_string())
 }
 
 #[tauri::command]
