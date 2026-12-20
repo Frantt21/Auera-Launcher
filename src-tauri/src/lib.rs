@@ -219,6 +219,16 @@ pub fn run() {
             commands::cloud_sync,
             commands::cloud_complete_auth,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                if let Some(service) = app.try_state::<service::Service>() {
+                    service.clear_presence_before_exit();
+                }
+            }
+        });
 }

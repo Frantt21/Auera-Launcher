@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,6 +38,16 @@ pub struct CloudUser {
     pub created_at: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CloudPlaying {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub since: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CloudStatus {
     pub configured: bool,
@@ -45,6 +56,7 @@ pub struct CloudStatus {
     pub last_sync_at: Option<i64>,
     pub syncing: bool,
     pub error: Option<String>,
+    pub playing: Option<CloudPlaying>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -126,6 +138,9 @@ struct CloudInner {
     pending_path: PathBuf,
     session: Mutex<Option<Session>>,
     sync: Mutex<SyncInfo>,
+    presence: Mutex<Option<CloudPlaying>>,
+    presence_io: Mutex<()>,
+    presence_closed: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -152,6 +167,30 @@ struct RemoteRow {
     username: Option<String>,
     #[serde(default)]
     nickname: Option<String>,
+    #[serde(default)]
+    playing_game_id: Option<String>,
+    #[serde(default)]
+    playing_game_title: Option<String>,
+    #[serde(default)]
+    playing_since: Option<i64>,
+    #[serde(default)]
+    presence_updated_at: Option<i64>,
+}
+
+impl RemoteRow {
+    fn playing(&self) -> Option<CloudPlaying> {
+        let id = self
+            .playing_game_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())?;
+        Some(CloudPlaying {
+            id: id.to_string(),
+            title: self.playing_game_title.clone().unwrap_or_default(),
+            since: self.playing_since.unwrap_or(0),
+            updated_at: self.presence_updated_at.unwrap_or(0),
+        })
+    }
 }
 
 impl Cloud {
@@ -182,6 +221,9 @@ impl Cloud {
                     last_sync_at,
                     error: None,
                 }),
+                presence: Mutex::new(None),
+                presence_io: Mutex::new(()),
+                presence_closed: AtomicBool::new(false),
             }),
         }
     }
@@ -202,6 +244,7 @@ impl Cloud {
                 .or_else(|| session.as_ref().and_then(|session| session.last_sync_at)),
             syncing: sync.syncing,
             error: sync.error.clone(),
+            playing: self.inner.presence.lock().unwrap().clone(),
         }
     }
 
@@ -418,6 +461,7 @@ impl Cloud {
     pub fn sign_out(&self) -> Result<(), String> {
         let session = self.inner.session.lock().unwrap().clone();
         if let Some(session) = session {
+            let _ = self.set_presence(None);
             let _ = self.auth_post_with_token(
                 "/auth/v1/logout",
                 &session.access_token,
@@ -425,6 +469,7 @@ impl Cloud {
             );
         }
         *self.inner.session.lock().unwrap() = None;
+        *self.inner.presence.lock().unwrap() = None;
         let _ = fs::remove_file(&self.inner.session_path);
         let mut sync = self.inner.sync.lock().unwrap();
         sync.syncing = false;
@@ -474,7 +519,7 @@ impl Cloud {
 
     pub fn pull(&self, token: &str, user_id: &str) -> Result<Option<CloudSnapshot>, String> {
         let path = format!(
-            "/rest/v1/{SYNC_TABLE}?select=payload,username,nickname&user_id=eq.{}",
+            "/rest/v1/{SYNC_TABLE}?select=payload,username,nickname,playing_game_id,playing_game_title,playing_since,presence_updated_at&user_id=eq.{}",
             user_id
         );
         let (status, text) = self.rest_get(&path, token)?;
@@ -484,8 +529,11 @@ impl Cloud {
         let rows: Vec<RemoteRow> = serde_json::from_str(&text)
             .map_err(|error| format!("Respuesta remota no válida: {error}"))?;
         let Some(row) = rows.into_iter().next() else {
+            *self.inner.presence.lock().unwrap() = None;
             return Ok(None);
         };
+        let playing = row.playing();
+        *self.inner.presence.lock().unwrap() = playing;
         self.apply_remote_profile(user_id, row.username.as_deref(), row.nickname.as_deref());
         Ok(row.payload)
     }
@@ -518,6 +566,52 @@ impl Cloud {
         if let Some(session) = updated {
             let _ = write_session(&self.inner.session_path, &session);
         }
+    }
+
+    /// La salida ordenada deja la presencia limpia aunque un pulso en vuelo
+    /// intente escribir después; la base también limpia estados huérfanos.
+    pub fn close_presence(&self) -> Result<(), String> {
+        self.inner.presence_closed.store(true, Ordering::SeqCst);
+        self.set_presence(None)
+    }
+
+    pub fn set_presence(&self, playing: Option<CloudPlaying>) -> Result<(), String> {
+        let _guard = self.inner.presence_io.lock().unwrap();
+        let playing = if self.inner.presence_closed.load(Ordering::SeqCst) {
+            None
+        } else {
+            playing
+        };
+        self.ensure_configured()?;
+        let token = self.access_token()?;
+        let user_id = self
+            .user()
+            .map(|user| user.id)
+            .ok_or_else(|| "Inicia sesión para sincronizar".to_string())?;
+        let body = if let Some(playing) = &playing {
+            json!({
+                "user_id": user_id,
+                "playing_game_id": playing.id,
+                "playing_game_title": playing.title,
+                "playing_since": playing.since,
+                "presence_updated_at": playing.updated_at,
+            })
+        } else {
+            json!({
+                "user_id": user_id,
+                "playing_game_id": Value::Null,
+                "playing_game_title": Value::Null,
+                "playing_since": Value::Null,
+                "presence_updated_at": unix_millis(),
+            })
+        };
+        let path = format!("/rest/v1/{SYNC_TABLE}?on_conflict=user_id");
+        let (status, text) = self.rest_post(&path, &token, &body)?;
+        if !is_success(status) {
+            return Err(rest_error(status, &text));
+        }
+        *self.inner.presence.lock().unwrap() = playing;
+        Ok(())
     }
 
     pub fn push(
@@ -564,7 +658,15 @@ impl Cloud {
 
     fn store_session(&self, session: Session) -> Result<(), String> {
         write_session(&self.inner.session_path, &session)?;
-        *self.inner.session.lock().unwrap() = Some(session);
+        let mut current = self.inner.session.lock().unwrap();
+        if current
+            .as_ref()
+            .map(|previous| previous.user.id != session.user.id)
+            .unwrap_or(false)
+        {
+            *self.inner.presence.lock().unwrap() = None;
+        }
+        *current = Some(session);
         Ok(())
     }
 
@@ -1390,6 +1492,29 @@ mod tests {
             },
         );
         assert_eq!(merged.games[0].title, "Nombre local");
+    }
+
+    #[test]
+    fn lee_el_juego_en_ejecucion_de_la_fila_remota() {
+        let row: RemoteRow = serde_json::from_value(json!({
+            "playing_game_id": "steam:10",
+            "playing_game_title": "Alpha",
+            "playing_since": 1700000000,
+            "presence_updated_at": 1700000123
+        }))
+        .unwrap();
+        let playing = row.playing().unwrap();
+        assert_eq!(playing.id, "steam:10");
+        assert_eq!(playing.title, "Alpha");
+        assert_eq!(playing.since, 1700000000);
+        assert_eq!(playing.updated_at, 1700000123);
+
+        let idle: RemoteRow = serde_json::from_value(json!({
+            "playing_game_id": null,
+            "presence_updated_at": 1700000123
+        }))
+        .unwrap();
+        assert_eq!(idle.playing(), None);
     }
 
 }

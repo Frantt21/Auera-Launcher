@@ -29,6 +29,13 @@
 
   $: signedIn = Boolean(cloud?.signed_in && cloud?.user);
   $: user = cloud?.user ?? null;
+  $: playingNow = user
+    ? running
+      ? { title: running.title, launching: running.launching }
+      : cloud?.playing?.id
+        ? { title: cloud.playing.title || cloud.playing.id, launching: false }
+        : null
+    : null;
   $: initial = (user?.nickname || user?.display_name || user?.username || user?.email || "?")
     .trim()
     .slice(0, 1)
@@ -185,7 +192,7 @@
 
 <div class="profile">
   {#if signedIn}
-    <div class="profile-scroll">
+    <div class="profile-scroll scroll">
       <section
         class="profile-banner"
         style={bannerUrl ? `--banner-image:url("${bannerUrl}");` : ""}
@@ -206,6 +213,13 @@
               {#if user.username && user.email} · {/if}
               {user.email}
             </p>
+            {#if playingNow}
+              <div class="profile-playing" role="status">
+                <i class="running-dot"></i>
+                <span>{playingNow.launching ? $t("profile.launchingNow") : $t("profile.playingNow")}</span>
+                <strong>{playingNow.title}</strong>
+              </div>
+            {/if}
           </div>
         </div>
         <div class="profile-actions">
@@ -374,7 +388,7 @@
   .profile {
     height: 100%;
     min-height: 0;
-    padding: 8px 10px 6px 2px;
+    padding: 0;
     box-sizing: border-box;
     color: var(--text);
   }
@@ -382,7 +396,6 @@
   .profile-scroll {
     height: 100%;
     overflow-y: auto;
-    padding-right: 4px;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -395,7 +408,7 @@
     padding: 26px;
     border-radius: var(--radius);
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 20px;
     background:
@@ -483,10 +496,39 @@
     overflow-wrap: anywhere;
   }
 
+  .profile-playing {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 10px;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    color: rgba(255, 255, 255, 0.82);
+    font-size: 12px;
+    max-width: 100%;
+  }
+
+  .profile-playing :global(.running-dot) {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
+  }
+
+  .profile-playing strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #fff;
+    font-weight: 600;
+  }
+  
   .profile-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+      display: flex;
+      flex-direction: row;
+      justify-content: flex-end;
     gap: 8px;
   }
 
