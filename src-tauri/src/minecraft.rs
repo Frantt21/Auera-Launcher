@@ -451,6 +451,9 @@ fn ensure_minecraft_game(lib: &mut Library) {
             game.art.icon = art;
         }
     } else {
+        if lib.deleted.contains_key(GAME_ID) {
+            return;
+        }
         let mut game = Game::new(
             GAME_ID.into(),
             "Minecraft".into(),

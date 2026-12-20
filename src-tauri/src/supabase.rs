@@ -19,7 +19,7 @@ use crate::model::{unix_millis, unix_now, Game};
 use crate::prefs::Prefs;
 
 const SYNC_TABLE: &str = "auera_sync";
-const SYNC_VERSION: u32 = 1;
+const SYNC_VERSION: u32 = 2;
 pub const AUTH_REDIRECT_URL: &str = "auera://auth/callback";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +77,9 @@ pub struct CloudSnapshot {
     pub folders: Vec<Folder>,
     #[serde(default)]
     pub prefs: Prefs,
+    /// Borrados locales que deben propagarse a otros equipos.
+    #[serde(default)]
+    pub deleted_games: HashMap<String, i64>,
 }
 
 impl Default for CloudSnapshot {
@@ -86,6 +89,7 @@ impl Default for CloudSnapshot {
             games: Vec::new(),
             folders: Vec::new(),
             prefs: Prefs::default(),
+            deleted_games: HashMap::new(),
         }
     }
 }
@@ -935,12 +939,40 @@ fn write_session(path: &PathBuf, session: &Session) -> Result<(), String> {
 /// Fusión no destructiva: conserva la unión de biblioteca y carpetas y
 /// resuelve los campos de progreso con reglas monotónicas o de última fecha.
 pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSnapshot {
+    let mut deleted = local.deleted_games.clone();
+    for (id, deleted_at) in &remote.deleted_games {
+        let entry = deleted.entry(id.clone()).or_insert(0);
+        *entry = (*entry).max(*deleted_at);
+    }
+
     let mut games = local.games.clone();
+    games.retain(|game| {
+        deleted
+            .get(&game.id)
+            .map(|deleted_at| *deleted_at <= game.sync_updated_at)
+            .unwrap_or(true)
+    });
     for remote_game in &remote.games {
+        if deleted
+            .get(&remote_game.id)
+            .map(|deleted_at| *deleted_at > remote_game.sync_updated_at)
+            .unwrap_or(false)
+        {
+            continue;
+        }
         if let Some(local_game) = games.iter_mut().find(|game| game.id == remote_game.id) {
             *local_game = merge_game(local_game, remote_game);
         } else {
             games.push(remote_game.clone());
+        }
+    }
+    for game in &games {
+        if deleted
+            .get(&game.id)
+            .map(|deleted_at| game.sync_updated_at >= *deleted_at)
+            .unwrap_or(false)
+        {
+            deleted.remove(&game.id);
         }
     }
     games.sort_by_key(|game| game.title.to_lowercase());
@@ -966,6 +998,7 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
         games,
         folders,
         prefs,
+        deleted_games: deleted,
     }
 }
 
@@ -1051,6 +1084,9 @@ fn merge_game(local: &Game, remote: &Game) -> Game {
     merged.art.urls.icon = icon_url;
     merged.art.urls.background = background_url;
     merged.art_rev = local.art_rev.max(remote.art_rev);
+    merged.sync_updated_at = local
+        .sync_updated_at
+        .max(remote.sync_updated_at);
     merged
 }
 
@@ -1261,4 +1297,54 @@ mod tests {
             Some("https://cdn.example/hero.jpg")
         );
     }
+    #[test]
+    fn un_borrado_local_no_se_resucita_con_el_remoto() {
+        let mut local_game = game("steam:1", "Alpha", false, 0);
+        local_game.sync_updated_at = 500;
+        let mut remote_game = game("steam:1", "Alpha", false, 0);
+        remote_game.sync_updated_at = 500;
+        let mut local = CloudSnapshot {
+            games: vec![local_game],
+            ..CloudSnapshot::default()
+        };
+        local.deleted_games.insert("steam:1".into(), 600);
+        let remote = CloudSnapshot {
+            games: vec![remote_game],
+            ..CloudSnapshot::default()
+        };
+        let merged = merge_snapshots(&local, &remote);
+        assert!(merged.games.is_empty());
+        assert_eq!(merged.deleted_games.get("steam:1"), Some(&600));
+    }
+
+    #[test]
+    fn un_juego_nuevo_posterior_al_borrado_se_conserva() {
+        let mut local = CloudSnapshot::default();
+        local.deleted_games.insert("steam:1".into(), 100);
+        let mut remote_game = game("steam:1", "Alpha", false, 0);
+        remote_game.sync_updated_at = 200;
+        let remote = CloudSnapshot {
+            games: vec![remote_game],
+            ..CloudSnapshot::default()
+        };
+        let merged = merge_snapshots(&local, &remote);
+        assert_eq!(merged.games.len(), 1);
+        assert!(!merged.deleted_games.contains_key("steam:1"));
+    }
+
+    #[test]
+    fn propaga_el_borrado_remoto_y_elimina_el_juego_local_antiguo() {
+        let mut local_game = game("steam:1", "Alpha", false, 0);
+        local_game.sync_updated_at = 50;
+        let local = CloudSnapshot {
+            games: vec![local_game],
+            ..CloudSnapshot::default()
+        };
+        let mut remote = CloudSnapshot::default();
+        remote.deleted_games.insert("steam:1".into(), 100);
+        let merged = merge_snapshots(&local, &remote);
+        assert!(merged.games.is_empty());
+        assert_eq!(merged.deleted_games.get("steam:1"), Some(&100));
+    }
+
 }

@@ -442,6 +442,8 @@ pub async fn minecraft_install(
     let service = app.state::<Service>();
     {
         let mut library = service.library.lock().unwrap();
+        library.deleted.remove(minecraft::GAME_ID);
+        library.save_deleted();
         minecraft::game_entry(&mut library);
     }
     service.emit_library();
@@ -509,6 +511,8 @@ pub fn set_config(state: State<Service>, cfg: Config) {
     *state.cfg.lock().unwrap() = cfg;
     if minecraft_changed && minecraft_enabled {
         let mut library = state.library.lock().unwrap();
+        library.deleted.remove(minecraft::GAME_ID);
+        library.save_deleted();
         minecraft::game_entry(&mut library);
     }
     if prefix_root_changed {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use crate::minecraft::{CatalogEntry, InstalledVersion};
 use crate::model::{Art, ArtUrls, Game, Platform, Source, Tier};
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Tabla de juegos con una columna por campo: sin blob JSON, se puede
 /// filtrar, ordenar e indexar directamente desde SQL.
@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS games (
     art_cover_url TEXT,
     art_logo_url TEXT,
     art_icon_url TEXT,
-    art_background_url TEXT
+    art_background_url TEXT,
+    sync_updated_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_games_source ON games(source);
@@ -71,7 +72,7 @@ const GAME_COLUMNS: &str = "id, title, source, app_id, executable, manual_exe, i
     last_played, last_session_min, favorite, favorite_updated_at, art_hero, art_cover, \
     art_logo, art_icon, art_background, sgdb_id, rawg_id, art_rev, banner_background, \
     tier, bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url, art_logo_url, \
-    art_icon_url, art_background_url";
+    art_icon_url, art_background_url, sync_updated_at";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -458,6 +459,35 @@ impl Database {
         save_prefs_on(&conn, prefs).map_err(|error| error.to_string())
     }
 
+    pub fn load_deleted_games(&self) -> Result<HashMap<String, i64>, String> {
+        let conn = self.lock()?;
+        let raw = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'deleted_games'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        match raw {
+            Some(raw) => serde_json::from_str(&raw)
+                .map_err(|error| format!("Borrados locales no válidos: {error}")),
+            None => Ok(HashMap::new()),
+        }
+    }
+
+    pub fn save_deleted_games(&self, deleted: &HashMap<String, i64>) -> Result<(), String> {
+        let raw = serde_json::to_string(deleted).map_err(|error| error.to_string())?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('deleted_games', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![raw],
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn load_achievements(&self, app_id: u32) -> Result<Option<Achievements>, String> {
         let conn = self.lock()?;
         let raw = conn
@@ -639,6 +669,12 @@ fn migrate_schema(conn: &Connection) -> Result<(), String> {
     ] {
         ensure_column(conn, "games", column, "TEXT")?;
     }
+    ensure_column(
+        conn,
+        "games",
+        "sync_updated_at",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
 }
 
@@ -878,6 +914,7 @@ fn game_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
         bg_x: row.get::<_, f64>(28)? as f32,
         bg_y: row.get::<_, f64>(29)? as f32,
         bg_zoom: row.get::<_, f64>(30)? as f32,
+        sync_updated_at: row.get(37)?,
     })
 }
 
@@ -912,10 +949,10 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
              favorite_updated_at, art_hero, art_cover, art_logo, art_icon,
              art_background, sgdb_id, rawg_id, art_rev, banner_background, tier,
              bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url,
-             art_logo_url, art_icon_url, art_background_url)
+             art_logo_url, art_icon_url, art_background_url, sync_updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
-                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)
+                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             source = excluded.source,
@@ -952,7 +989,8 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_cover_url = excluded.art_cover_url,
             art_logo_url = excluded.art_logo_url,
             art_icon_url = excluded.art_icon_url,
-            art_background_url = excluded.art_background_url",
+            art_background_url = excluded.art_background_url,
+            sync_updated_at = excluded.sync_updated_at",
         params![
             game.id,
             game.title,
@@ -991,6 +1029,7 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_logo_url,
             art_icon_url,
             art_background_url,
+            game.sync_updated_at,
         ],
     )?;
     Ok(())
@@ -1528,5 +1567,16 @@ mod tests {
         drop(stmt);
         drop(conn);
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn persiste_los_juegos_borrados_en_meta() {
+        let db = Database::open_memory().unwrap();
+        assert!(db.load_deleted_games().unwrap().is_empty());
+        let mut deleted = HashMap::new();
+        deleted.insert("steam:1".to_string(), 1234);
+        db.save_deleted_games(&deleted).unwrap();
+        assert_eq!(db.load_deleted_games().unwrap(), deleted);
+        db.save_deleted_games(&HashMap::new()).unwrap();
+        assert!(db.load_deleted_games().unwrap().is_empty());
     }
 }

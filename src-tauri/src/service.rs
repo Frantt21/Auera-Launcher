@@ -204,11 +204,13 @@ impl Service {
     }
 
     fn cloud_local_snapshot(&self) -> CloudSnapshot {
+        let library = self.library.lock().unwrap();
         CloudSnapshot {
-            version: 1,
-            games: self.library.lock().unwrap().games.clone(),
+            version: 2,
+            games: library.games.clone(),
             folders: self.folders(),
             prefs: self.prefs(),
+            deleted_games: library.deleted.clone(),
         }
     }
 
@@ -218,7 +220,9 @@ impl Service {
         {
             let mut library = self.library.lock().unwrap();
             library.games = snapshot.games.clone();
+            library.deleted = snapshot.deleted_games.clone();
             library.save();
+            library.save_deleted();
         }
         {
             let mut folders = self.folders.lock().unwrap();
@@ -564,7 +568,9 @@ impl Service {
         {
             let mut library = self.library.lock().unwrap();
             library.games.clear();
+            library.deleted.clear();
             library.save();
+            library.save_deleted();
         }
         {
             let mut folders = self.folders.lock().unwrap();

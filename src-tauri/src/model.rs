@@ -246,6 +246,10 @@ pub struct Game {
     pub bg_y: f32,
     #[serde(default = "default_bg_zoom")]
     pub bg_zoom: f32,
+    /// Marca local de creación o cambio relevante para resolver borrados
+    /// sincronizados con la nube.
+    #[serde(default)]
+    pub sync_updated_at: i64,
 }
 
 fn default_bg_zoom() -> f32 {
@@ -283,6 +287,7 @@ impl Game {
             bg_x: 0.0,
             bg_y: 0.0,
             bg_zoom: 1.0,
+            sync_updated_at: unix_millis(),
         }
     }
 
