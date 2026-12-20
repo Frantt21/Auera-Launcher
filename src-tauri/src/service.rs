@@ -15,15 +15,17 @@ use crate::db::Database;
 use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
-use crate::model::{Game, Platform, Source, Tier, unix_now};
+use crate::model::{unix_millis, unix_now, Game, Platform, Source, Tier};
 use crate::prefix::{self, Proton};
 use crate::prefs::Prefs;
 use crate::scan;
 use crate::supabase::{
-    merge_snapshots, AuthCallbackOutcome, Cloud, CloudSnapshot, CloudStatus,
+    merge_snapshots, AuthCallbackOutcome, Cloud, CloudPlaying, CloudSnapshot, CloudStatus,
 };
 
 pub const DEFAULT_ACCENT: Rgb = Rgb { r: 230, g: 230, b: 236 };
+const CLOUD_PRESENCE_PULSE: Duration = Duration::from_secs(120);
+const CLOUD_BACKGROUND_TICK: Duration = Duration::from_secs(60);
 
 #[derive(Clone, serde::Serialize)]
 pub struct Busy {
@@ -78,6 +80,8 @@ pub struct Service {
     pub cloud: Cloud,
     pub cloud_sync_pending: AtomicBool,
     pub cloud_sync_worker: AtomicBool,
+    pub cloud_presence_pending: AtomicBool,
+    pub presence_exit_started: AtomicBool,
 }
 
 impl Service {
@@ -131,6 +135,8 @@ impl Service {
             cloud: Cloud::new(),
             cloud_sync_pending: AtomicBool::new(false),
             cloud_sync_worker: AtomicBool::new(false),
+            cloud_presence_pending: AtomicBool::new(false),
+            presence_exit_started: AtomicBool::new(false),
         }
     }
 
@@ -171,6 +177,7 @@ impl Service {
                 if let Err(error) = self.sync_cloud() {
                     self.log(format!("Sincronización tras verificar correo: {error}"));
                 }
+                self.queue_cloud_presence();
                 AuthCallbackOutcome {
                     status: self.emit_cloud_status(),
                     confirmed: true,
@@ -200,7 +207,32 @@ impl Service {
         let merged = merge_snapshots(&local, &remote.unwrap_or_default());
         let apply_result = self.apply_cloud_snapshot(merged);
         self.cloud.push(&token, &user_id, &apply_result)?;
+        if self.cloud_presence_pending.swap(false, Ordering::SeqCst) {
+            if let Err(error) = self.sync_cloud_presence() {
+                self.cloud_presence_pending.store(true, Ordering::SeqCst);
+                return Err(error);
+            }
+        }
         Ok(())
+    }
+
+    fn sync_cloud_presence(&self) -> Result<(), String> {
+        let playing = self.running().map(|running| {
+            let title = self
+                .library
+                .lock()
+                .unwrap()
+                .get(&running.id)
+                .map(|game| game.title.clone())
+                .unwrap_or(running.title);
+            CloudPlaying {
+                id: running.id,
+                title,
+                since: running.started_at,
+                updated_at: unix_millis(),
+            }
+        });
+        self.cloud.set_presence(playing)
     }
 
     fn cloud_local_snapshot(&self) -> CloudSnapshot {
@@ -240,6 +272,30 @@ impl Service {
         self.emit_folders();
         let _ = self.app.emit("prefs", self.prefs());
         snapshot
+    }
+
+    pub fn queue_cloud_presence(&self) {
+        if self.cloud.user().is_none() {
+            return;
+        }
+        self.cloud_presence_pending.store(true, Ordering::SeqCst);
+        self.queue_cloud_sync();
+    }
+
+    /// Último intento síncrono (con espera corta) de limpiar la presencia
+    /// antes de que el proceso termine.
+    pub fn clear_presence_before_exit(&self) {
+        if self.cloud.user().is_none()
+            || self.presence_exit_started.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let cloud = self.cloud.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(cloud.close_presence());
+        });
+        let _ = receiver.recv_timeout(Duration::from_secs(4));
     }
 
     pub fn queue_cloud_sync(&self) {
@@ -289,6 +345,7 @@ impl Service {
         let _ = self.running.lock().unwrap().take();
         self.sync_screenshot_shortcut();
         self.emit_running();
+        self.queue_cloud_presence();
     }
 
     /// F10 solo existe mientras hay un juego abierto por Auera. Así no se
@@ -1016,6 +1073,7 @@ impl Service {
         }
         self.emit_running();
         self.sync_screenshot_shortcut();
+        self.queue_cloud_presence();
 
         if game.source == Source::Minecraft {
             return self.play_minecraft(&game);
@@ -1655,10 +1713,24 @@ pub fn start_background(app: AppHandle) {
     start_size_scan(app.clone());
     start_missing_tiers(app.clone());
     start_gamepad(app.clone());
-    app.state::<Service>().queue_cloud_sync();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(60));
-        app.state::<Service>().queue_cloud_sync();
+    {
+        let service = app.state::<Service>();
+        // Limpieza de arranque: si el proceso anterior murió sin cerrar
+        // sesión, se borra cualquier juego que hubiera quedado como activo.
+        service.queue_cloud_presence();
+    }
+    std::thread::spawn(move || {
+        let mut last_pulse = Instant::now();
+        loop {
+            std::thread::sleep(CLOUD_BACKGROUND_TICK);
+            let service = app.state::<Service>();
+            if last_pulse.elapsed() >= CLOUD_PRESENCE_PULSE {
+                last_pulse = Instant::now();
+                service.queue_cloud_presence();
+            } else {
+                service.queue_cloud_sync();
+            }
+        }
     });
 }
 

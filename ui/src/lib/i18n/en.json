@@ -471,6 +471,8 @@
     "neverSynced": "Not synced yet",
     "sync": "Sync",
     "syncing": "Syncing…",
+    "playingNow": "Playing now",
+    "launchingNow": "Starting",
     "signOut": "Sign out",
     "synced": "Library synced",
     "recent": "Recent games",

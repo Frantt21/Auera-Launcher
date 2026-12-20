@@ -791,6 +791,7 @@ pub async fn cloud_sign_in(
         let service = app.state::<Service>();
         service.cloud.sign_in(&email, &password)?;
         let _ = service.sync_cloud();
+        service.queue_cloud_presence();
         Ok(service.cloud_status())
     })
     .await
@@ -813,6 +814,7 @@ pub async fn cloud_sign_up(
             .sign_up(&email, &password, &password_confirm, &username, &nickname)?;
         if result.signed_in {
             let _ = service.sync_cloud();
+            service.queue_cloud_presence();
         }
         Ok(SignUpOutcome {
             signed_in: result.signed_in,

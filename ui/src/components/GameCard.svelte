@@ -21,6 +21,7 @@
   $: coverUrl = game.art.cover ? mediaUrl(mediaBase, game.art.cover, 336) : null;
   $: glow = /^#[0-9a-f]{6}$/i.test(accent) ? glowOf(accent) : accent;
   $: inGame = running?.id === game.id;
+  $: dimmed = Boolean(running) && !inGame;
   $: playtime = game.playtime_min < 60
     ? `${game.playtime_min} min`
     : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
@@ -29,6 +30,7 @@
 <div
   class="game-card"
   class:in-game={inGame}
+  class:dimmed
   class:dragging
   class:drop-target={dropTarget}
   class:drop-after={dropAfter}
@@ -72,8 +74,5 @@
       <SourceIcon source={game.source} size={12} />
     </span>
   </div>
-  {#if inGame}
-    <span class="running-badge"><i class="running-dot"></i>{running.launching ? $t("card.launching") : $t("card.inGame")}</span>
-  {/if}
 </div>
 
