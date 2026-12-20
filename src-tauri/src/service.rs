@@ -2480,6 +2480,7 @@ fn build_manual_game(
     }
 
     let mut game = Game::new(id, final_title, Source::Manual, dir);
+    game.custom_title = !clean_title.is_empty();
     game.executable = Some(exe.clone());
     game.manual_exe = true;
     match platform {

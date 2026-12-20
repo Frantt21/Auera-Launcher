@@ -1004,6 +1004,12 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
 
 fn merge_game(local: &Game, remote: &Game) -> Game {
     let mut merged = local.clone();
+    if remote.custom_title
+        && (!local.custom_title || remote.sync_updated_at > local.sync_updated_at)
+    {
+        merged.title = remote.title.clone();
+    }
+    merged.custom_title = local.custom_title || remote.custom_title;
     merged.playtime_min = local.playtime_min.max(remote.playtime_min);
     merged.last_played = match (local.last_played, remote.last_played) {
         (Some(a), Some(b)) => Some(a.max(b)),
@@ -1345,6 +1351,45 @@ mod tests {
         let merged = merge_snapshots(&local, &remote);
         assert!(merged.games.is_empty());
         assert_eq!(merged.deleted_games.get("steam:1"), Some(&100));
+    }
+
+    #[test]
+    fn propaga_el_nombre_personalizado_mas_reciente() {
+        let mut local = game("steam:1", "Nombre de tienda", false, 0);
+        local.sync_updated_at = 100;
+        let mut remote = game("steam:1", "Mi nombre", false, 0);
+        remote.custom_title = true;
+        remote.sync_updated_at = 200;
+        let merged = merge_snapshots(
+            &CloudSnapshot {
+                games: vec![local.clone()],
+                ..CloudSnapshot::default()
+            },
+            &CloudSnapshot {
+                games: vec![remote],
+                ..CloudSnapshot::default()
+            },
+        );
+        assert_eq!(merged.games[0].title, "Mi nombre");
+        assert!(merged.games[0].custom_title);
+
+        local.custom_title = true;
+        local.title = "Nombre local".into();
+        local.sync_updated_at = 300;
+        let mut remote = game("steam:1", "Nombre remoto", false, 0);
+        remote.custom_title = true;
+        remote.sync_updated_at = 200;
+        let merged = merge_snapshots(
+            &CloudSnapshot {
+                games: vec![local],
+                ..CloudSnapshot::default()
+            },
+            &CloudSnapshot {
+                games: vec![remote],
+                ..CloudSnapshot::default()
+            },
+        );
+        assert_eq!(merged.games[0].title, "Nombre local");
     }
 
 }

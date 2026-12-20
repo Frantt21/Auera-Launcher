@@ -208,6 +208,10 @@
   }
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!cfg?.console_mode && consoleSearchOpen) consoleSearchOpen = false;
+  $: if (consoleOptionsOpen && consoleOptions) {
+    const updated = games.find((g) => g.id === consoleOptions.id);
+    if (updated && updated !== consoleOptions) consoleOptions = updated;
+  }
   $: if (!consoleOptionsOpen && consoleOptions) {
     focusCard(consoleOptions.id);
     consoleOptions = null;

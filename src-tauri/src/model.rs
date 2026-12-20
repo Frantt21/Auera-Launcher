@@ -192,6 +192,9 @@ impl Art {
 pub struct Game {
     pub id: String,
     pub title: String,
+    /// Nombre elegido a mano: los escaneos no lo sobrescriben.
+    #[serde(default)]
+    pub custom_title: bool,
     pub source: Source,
     #[serde(default)]
     pub app_id: Option<u32>,
@@ -261,6 +264,7 @@ impl Game {
         Self {
             id,
             title,
+            custom_title: false,
             source,
             app_id: None,
             executable: None,

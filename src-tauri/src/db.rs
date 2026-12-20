@@ -14,7 +14,7 @@ use crate::minecraft::{CatalogEntry, InstalledVersion};
 use crate::model::{Art, ArtUrls, Game, Platform, Source, Tier};
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// Tabla de juegos con una columna por campo: sin blob JSON, se puede
 /// filtrar, ordenar e indexar directamente desde SQL.
@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS games (
     art_logo_url TEXT,
     art_icon_url TEXT,
     art_background_url TEXT,
-    sync_updated_at INTEGER NOT NULL DEFAULT 0
+    sync_updated_at INTEGER NOT NULL DEFAULT 0,
+    custom_title INTEGER NOT NULL DEFAULT 0 CHECK (custom_title IN (0, 1))
 );
 
 CREATE INDEX IF NOT EXISTS idx_games_source ON games(source);
@@ -72,7 +73,7 @@ const GAME_COLUMNS: &str = "id, title, source, app_id, executable, manual_exe, i
     last_played, last_session_min, favorite, favorite_updated_at, art_hero, art_cover, \
     art_logo, art_icon, art_background, sgdb_id, rawg_id, art_rev, banner_background, \
     tier, bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url, art_logo_url, \
-    art_icon_url, art_background_url, sync_updated_at";
+    art_icon_url, art_background_url, sync_updated_at, custom_title";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -675,6 +676,12 @@ fn migrate_schema(conn: &Connection) -> Result<(), String> {
         "sync_updated_at",
         "INTEGER NOT NULL DEFAULT 0",
     )?;
+    ensure_column(
+        conn,
+        "games",
+        "custom_title",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
 }
 
@@ -915,6 +922,7 @@ fn game_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
         bg_y: row.get::<_, f64>(29)? as f32,
         bg_zoom: row.get::<_, f64>(30)? as f32,
         sync_updated_at: row.get(37)?,
+        custom_title: row.get::<_, i64>(38)? != 0,
     })
 }
 
@@ -949,10 +957,10 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
              favorite_updated_at, art_hero, art_cover, art_logo, art_icon,
              art_background, sgdb_id, rawg_id, art_rev, banner_background, tier,
              bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url,
-             art_logo_url, art_icon_url, art_background_url, sync_updated_at)
+             art_logo_url, art_icon_url, art_background_url, sync_updated_at, custom_title)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
-                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)
+                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             source = excluded.source,
@@ -990,7 +998,8 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_logo_url = excluded.art_logo_url,
             art_icon_url = excluded.art_icon_url,
             art_background_url = excluded.art_background_url,
-            sync_updated_at = excluded.sync_updated_at",
+            sync_updated_at = excluded.sync_updated_at,
+            custom_title = excluded.custom_title",
         params![
             game.id,
             game.title,
@@ -1030,6 +1039,7 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_icon_url,
             art_background_url,
             game.sync_updated_at,
+            game.custom_title as i64,
         ],
     )?;
     Ok(())
@@ -1462,6 +1472,8 @@ mod tests {
         original.bg_y = -0.5;
         original.bg_zoom = 1.75;
         original.accent = Some("#c49cff".into());
+        original.sync_updated_at = 444;
+        original.custom_title = true;
 
         db.sync_games(&[original.clone()]).unwrap();
         let loaded = db.load_games().unwrap();
@@ -1495,6 +1507,8 @@ mod tests {
         assert_eq!(game.bg_y, -0.5);
         assert_eq!(game.bg_zoom, 1.75);
         assert_eq!(game.accent.as_deref(), Some("#c49cff"));
+        assert_eq!(game.sync_updated_at, 444);
+        assert!(game.custom_title);
     }
 
     #[test]
@@ -1560,6 +1574,8 @@ mod tests {
         assert!(columns.iter().any(|name| name == "accent"));
         assert!(columns.iter().any(|name| name == "art_hero_url"));
         assert!(columns.iter().any(|name| name == "art_background_url"));
+        assert!(columns.iter().any(|name| name == "sync_updated_at"));
+        assert!(columns.iter().any(|name| name == "custom_title"));
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
