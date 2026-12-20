@@ -2586,11 +2586,18 @@ button.btn-loading {
 }
 
 .game-card .card-playtime {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: #fff;
     font-size: 11px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+.game-card .card-playtime svg {
+    flex: 0 0 auto;
 }
 
 .game-card .card-favorite {

@@ -3,6 +3,7 @@
   import { navLog } from "../lib/navlog";
   import { t } from "../lib/i18n";
   import SourceIcon from "./SourceIcon.svelte";
+  import Icon from "./Icon.svelte";
 
   export let game;
   export let mediaBase;
@@ -63,7 +64,7 @@
     </div>
   {/if}
   <div class="card-stats" aria-hidden="true">
-    <span class="card-playtime">{playtime}</span>
+    <span class="card-playtime"><Icon name="clock" size={11} />{playtime}</span>
     {#if game.favorite}
       <span class="card-favorite">★</span>
     {/if}

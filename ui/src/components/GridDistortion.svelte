@@ -3,6 +3,7 @@
   import { fpsInterval, normalizeFps } from "../lib/fps";
 
   export let imageSrc = "";
+  export let paused = false;
   export let fps = 30;
   export let view = { x: 0, y: 0, zoom: 1 };
 
@@ -175,6 +176,7 @@ void main() {
     let framerate = normalizeFps(fps);
     let visible = true;
     let alive = true;
+    let paused = false;
     let currentSrc = null;
 
     const layout = () => {
@@ -339,7 +341,7 @@ void main() {
 
     const frame = (now) => {
       raf = 0;
-      if (!alive || !visible || document.hidden) return;
+      if (paused || !alive || !visible || document.hidden) return;
       const interval = fpsInterval(framerate);
       if (interval && now - lastFrame < interval - 1) {
         raf = requestAnimationFrame(frame);
@@ -360,7 +362,7 @@ void main() {
     };
 
     const wake = () => {
-      if (raf || !alive || !visible) return;
+      if (raf || paused || !alive || !visible) return;
       last = 0;
       lastFrame = 0;
       raf = requestAnimationFrame(frame);
@@ -462,6 +464,17 @@ void main() {
         lastFrame = 0;
         wake();
       },
+      setPaused(next) {
+        paused = next;
+        if (paused) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        } else {
+          last = 0;
+          lastFrame = 0;
+          wake();
+        }
+      },
       destroy() {
         alive = false;
         cancelAnimationFrame(raf);
@@ -485,6 +498,7 @@ void main() {
 
   $: if (engine) engine.load(imageSrc);
   $: if (engine) engine.setView(view);
+  $: if (engine) engine.setPaused(paused);
   $: if (engine) engine.setFps(fps);
 
   onMount(() => {

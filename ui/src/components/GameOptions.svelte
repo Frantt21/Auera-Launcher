@@ -14,6 +14,7 @@
   export let game;
   export let mediaBase = "";
   export let protons = [];
+  export let linux = false;
   export let opened = false;
   export let startTab = null;
   export let minecraft = null;
@@ -76,13 +77,23 @@
   $: if (opened !== lastOpen) {
     lastOpen = opened;
     if (opened) {
-      const requested = startTab === "general" || startTab === "logs" || startTab === "versions" || startTab === "art" || startTab === "screenshots"
-        ? startTab
-        : null;
-      tab = isMinecraft ? (requested ?? "general") : "compat";
+      const mc = game.source === "minecraft";
+      const available = mc
+        ? ["general", "versions", "logs", "art", "screenshots"]
+        : linux
+          ? ["compat", "files", "art", "screenshots"]
+          : ["files", "art", "screenshots"];
+      const requested = available.includes(startTab) ? startTab : null;
+      tab = mc
+        ? requested ?? "general"
+        : linux
+          ? requested ?? "compat"
+          : requested ?? "files";
       titleDraft = game.title;
     }
   }
+
+  $: if (!linux && tab === "compat") tab = "files";
 
   // Resultados de arte de Steam y SteamGridDB, por tandas.
   onMount(() => {
@@ -312,6 +323,7 @@
   }
 
   async function openTab(next) {
+    if (next === "compat" && !linux) next = "files";
     tab = next;
     if (next === "art") await loadPreviews();
   }
@@ -374,10 +386,12 @@
               {$t("detail.tabScreenshots")}
             </button>
           {:else}
-            <button class:active={tab === "compat"} onclick={() => openTab("compat")}>
-              <Icon name="wine" size={16} />
-              {$t("detail.tabCompat")}
-            </button>
+            {#if linux}
+              <button class:active={tab === "compat"} onclick={() => openTab("compat")}>
+                <Icon name="wine" size={16} />
+                {$t("detail.tabCompat")}
+              </button>
+            {/if}
             <button class:active={tab === "files"} onclick={() => openTab("files")}>
               <Icon name="folder" size={16} />
               {$t("detail.tabFiles")}
@@ -409,7 +423,7 @@
               emptyText={$t("detail.screenshotEmpty")}
               hint={$t("detail.screenshotsHint")}
             />
-          {:else if tab === "compat" && !isMinecraft}
+          {:else if tab === "compat" && linux && !isMinecraft}
             <section class="side-section">
               <h4><Icon name="folder" size={16} />{$t("detail.winePrefix")}</h4>
               <p class="side-path" class:empty={!game.prefix}>{game.prefix ?? $t("common.notDetected")}</p>
