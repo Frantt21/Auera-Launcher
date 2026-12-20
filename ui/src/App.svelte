@@ -1493,15 +1493,63 @@
     await playGame(game);
   }
 
+  function positionContextMenu(node, menu) {
+    if (menu.console) return;
+    const place = () => {
+      const pad = 8;
+      const width = node.offsetWidth || 180;
+      const height = node.offsetHeight || 0;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let left = menu.x;
+      if (left + width + pad > vw) left = menu.x - width;
+      left = Math.min(Math.max(left, pad), Math.max(pad, vw - width - pad));
+      let top = menu.y;
+      if (top + height + pad > vh) top = menu.y - height;
+      top = Math.min(Math.max(top, pad), Math.max(pad, vh - height - pad));
+      const submenuWidth = 195;
+      const flip = left - submenuWidth - pad >= 0
+        && left + width + submenuWidth + pad > vw;
+      node.style.left = `${Math.round(left)}px`;
+      node.style.top = `${Math.round(top)}px`;
+      node.classList.toggle("flip", flip);
+    };
+    place();
+    window.addEventListener("resize", place);
+    return {
+      update(next) {
+        menu = next;
+        place();
+      },
+      destroy() {
+        window.removeEventListener("resize", place);
+      },
+    };
+  }
+
+  function placeSubmenu(group) {
+    const submenu = group.querySelector(".ctx-submenu");
+    if (!submenu) return;
+    submenu.classList.remove("up");
+    const rect = submenu.getBoundingClientRect();
+    const pad = 8;
+    if (rect.bottom > window.innerHeight - pad) {
+      const groupRect = group.getBoundingClientRect();
+      if (groupRect.bottom - rect.height >= pad) {
+        submenu.classList.add("up");
+      }
+    }
+  }
+
   function openContext(e, game) {
     // En consola el menú es un panel fijo a la izquierda, no un emergente.
     const onConsole = Boolean(cfg?.console_mode);
     if (onConsole) consoleGalleryOpen = false;
     contextMenu = {
       game,
-      x: onConsole ? 0 : Math.min(e.clientX, window.innerWidth - 190),
-      y: onConsole ? 0 : Math.min(e.clientY, window.innerHeight - 130),
-      flip: !onConsole && e.clientX > window.innerWidth * 0.55,
+      x: onConsole ? 0 : e.clientX,
+      y: onConsole ? 0 : e.clientY,
+      console: onConsole,
     };
   }
 
@@ -2155,8 +2203,8 @@
     ></div>
     <div
       class="context-menu"
-      class:flip={contextMenu.flip}
-      style={`top:${contextMenu.y}px;left:${contextMenu.x}px;`}
+      style={contextMenu.console ? "" : `top:${contextMenu.y}px;left:${contextMenu.x}px;`}
+      use:positionContextMenu={contextMenu}
     >
       {#if cfg?.console_mode}
         <div class="ctx-game-heading">
@@ -2180,7 +2228,7 @@
           {$t("context.play")}
         </button>
       {/if}
-      <div class="ctx-group">
+      <div class="ctx-group" role="group" onmouseenter={(e) => placeSubmenu(e.currentTarget)} onfocusin={(e) => placeSubmenu(e.currentTarget)}>
         <button class="ctx-parent" onclick={() => openGameOptions()}>
           <Icon name="settings" size={15} />
           {$t("context.settings")}
@@ -2215,7 +2263,7 @@
         <Icon name="image" size={15} />
         {$t("context.refreshHover")}
       </button>
-      <div class="ctx-group">
+      <div class="ctx-group" role="group" onmouseenter={(e) => placeSubmenu(e.currentTarget)} onfocusin={(e) => placeSubmenu(e.currentTarget)}>
         <button class="ctx-parent">
           <Icon name="folder" size={15} />
           {$t("folders.addTo")}

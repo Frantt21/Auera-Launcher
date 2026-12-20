@@ -82,6 +82,8 @@ pub struct Service {
     pub cloud_sync_worker: AtomicBool,
     pub cloud_presence_pending: AtomicBool,
     pub presence_exit_started: AtomicBool,
+    exiting: AtomicBool,
+    game_exit_started: AtomicBool,
 }
 
 impl Service {
@@ -137,6 +139,8 @@ impl Service {
             cloud_sync_worker: AtomicBool::new(false),
             cloud_presence_pending: AtomicBool::new(false),
             presence_exit_started: AtomicBool::new(false),
+            exiting: AtomicBool::new(false),
+            game_exit_started: AtomicBool::new(false),
         }
     }
 
@@ -282,6 +286,28 @@ impl Service {
         self.queue_cloud_sync();
     }
 
+    /// Si se cierra Auera mientras hay un juego lanzado directamente por él,
+    /// se mata su árbol de procesos. Los juegos abiertos por Steam/Epic u otro
+    /// lanzador externo no se tocan.
+    pub fn shutdown_game_on_exit(&self) {
+        self.exiting.store(true, Ordering::SeqCst);
+        if self.game_exit_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let should_stop = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(exit_should_stop_game)
+            .unwrap_or(false);
+        if should_stop {
+            if let Err(error) = self.stop_game() {
+                self.log(format!("No se pudo cerrar el juego al salir: {error}"));
+            }
+        }
+    }
+
     /// Último intento síncrono (con espera corta) de limpiar la presencia
     /// antes de que el proceso termine.
     pub fn clear_presence_before_exit(&self) {
@@ -366,9 +392,12 @@ impl Service {
                 let app = app.clone();
                 std::thread::spawn(move || {
                     let service = app.state::<Service>();
-                    if let Err(error) = service.capture_screenshot() {
-                        service.log(format!("Captura: {error}"));
-                        service.notify_overlay("Captura no realizada", &error, None);
+                    match service.capture_screenshot() {
+                        Ok(Some(_)) | Ok(None) => {}
+                        Err(error) => {
+                            service.log(format!("Captura: {error}"));
+                            service.notify_overlay("Captura no realizada", &error, None);
+                        }
                     }
                 });
             });
@@ -380,7 +409,11 @@ impl Service {
         }
     }
 
-    pub fn capture_screenshot(&self) -> Result<crate::screenshots::ScreenshotEntry, String> {
+    /// Captura solo si el juego está en primer plano. `Ok(None)` significa
+    /// que el foco está en otra ventana: no se captura ni se muestra overlay.
+    pub fn capture_screenshot(
+        &self,
+    ) -> Result<Option<crate::screenshots::ScreenshotEntry>, String> {
         if !self.cfg.lock().unwrap().screenshots_enabled {
             return Err("Las capturas con F10 están desactivadas".into());
         }
@@ -393,14 +426,6 @@ impl Service {
         if running.launching {
             return Err("El juego todavía se está iniciando".into());
         }
-        if self
-            .app
-            .get_webview_window("main")
-            .and_then(|window| window.is_focused().ok())
-            .unwrap_or(false)
-        {
-            return Err("Pon el juego en primer plano para capturar".into());
-        }
         let game = self
             .library
             .lock()
@@ -408,6 +433,15 @@ impl Service {
             .get(&running.id)
             .cloned()
             .ok_or("Juego no encontrado")?;
+        if self
+            .app
+            .get_webview_window("main")
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false)
+            || self.game_is_foreground(&game, &running) == Some(false)
+        {
+            return Ok(None);
+        }
         // Evita que una notificación anterior salga en la captura de respaldo.
         if let Some(window) = self.app.get_webview_window("notifications") {
             let _ = window.hide();
@@ -422,7 +456,17 @@ impl Service {
             }
         });
         self.notify_overlay("Captura guardada", &entry.title, Some(&entry.path));
-        Ok(entry)
+        Ok(Some(entry))
+    }
+
+    fn game_is_foreground(&self, game: &Game, running: &RunningGame) -> Option<bool> {
+        match crate::screenshots::active_window() {
+            crate::screenshots::ActiveWindow::Pid(pid) => {
+                Some(foreground_matches_game(running.pid, &game_processes(game), pid))
+            }
+            crate::screenshots::ActiveWindow::Other => Some(false),
+            crate::screenshots::ActiveWindow::Unknown => None,
+        }
     }
 
     /// Cierra el juego en curso matando su grupo de procesos. El hilo que
@@ -1023,6 +1067,9 @@ impl Service {
     }
 
     pub fn play(&self, id: &str) -> Result<(), String> {
+        if self.exiting.load(Ordering::SeqCst) {
+            return Err("El lanzador se está cerrando".into());
+        }
         let mut game = self.library.lock().unwrap().get(id).cloned().ok_or("Juego no encontrado")?;
         if game.source == Source::Minecraft && !self.cfg.lock().unwrap().minecraft_enabled {
             return Err("La integración de Minecraft está desactivada".into());
@@ -1222,6 +1269,11 @@ impl Service {
             if !external {
                 running.pid = Some(pid);
             }
+        }
+        if self.exiting.load(Ordering::SeqCst) && !external {
+            let _ = self.stop_game();
+            self.clear_running();
+            return Ok(());
         }
         self.emit_running();
         self.apply_launch_behavior();
@@ -1449,6 +1501,11 @@ impl Service {
             running.launching = false;
             running.pid = Some(pid);
         }
+        if self.exiting.load(Ordering::SeqCst) {
+            let _ = self.stop_game();
+            self.clear_running();
+            return Ok(());
+        }
         self.emit_running();
         self.sync_screenshot_shortcut();
         self.log(format!(
@@ -1488,6 +1545,7 @@ fn finish_session(app: &AppHandle, id: &str, started: Instant) {
     if !running_is(app, id) {
         return;
     }
+    let exiting = service.exiting.load(Ordering::SeqCst);
     {
         let mut lib = service.library.lock().unwrap();
         if let Some(g) = lib.get_mut(id) {
@@ -1498,10 +1556,20 @@ fn finish_session(app: &AppHandle, id: &str, started: Instant) {
         lib.save();
     }
     service.clear_running();
-    show_main_window(app);
+    if !exiting {
+        show_main_window(app);
+    }
     service.log(format!("Sesión finalizada (+{minutes} min)"));
     service.emit_library();
     service.queue_cloud_sync();
+}
+
+fn exit_should_stop_game(running: &RunningGame) -> bool {
+    !running.external && running.pid.is_some()
+}
+
+fn foreground_matches_game(running_pid: Option<u32>, game_pids: &[u32], foreground: u32) -> bool {
+    running_pid == Some(foreground) || game_pids.contains(&foreground)
 }
 
 #[cfg(unix)]
@@ -2828,8 +2896,34 @@ pub fn start_gamepad(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_manual_game, find_game_executable};
+    use super::{
+        build_manual_game, exit_should_stop_game, find_game_executable,
+        foreground_matches_game, RunningGame,
+    };
     use crate::model::{Game, Platform, Source};
+
+    #[test]
+    fn foco_y_cierre_distinguen_juegos_directos_y_externos() {
+        assert!(foreground_matches_game(Some(10), &[20, 30], 10));
+        assert!(foreground_matches_game(None, &[20, 30], 30));
+        assert!(!foreground_matches_game(Some(10), &[20, 30], 40));
+        let direct = RunningGame {
+            id: "steam:1".into(),
+            title: "Juego".into(),
+            launching: false,
+            started_at: 0,
+            pid: Some(10),
+            external: false,
+            overlay_socket: None,
+        };
+        assert!(exit_should_stop_game(&direct));
+        let mut external = direct;
+        external.external = true;
+        assert!(!exit_should_stop_game(&external));
+        external.external = false;
+        external.pid = None;
+        assert!(!exit_should_stop_game(&external));
+    }
 
     #[test]
     fn manual_game_uses_defaults_and_blocks_duplicates() {
