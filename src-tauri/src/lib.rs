@@ -242,6 +242,7 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
                 if let Some(service) = app.try_state::<service::Service>() {
+                    service.shutdown_game_on_exit();
                     service.clear_presence_before_exit();
                 }
             }

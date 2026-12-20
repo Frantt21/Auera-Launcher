@@ -407,7 +407,7 @@
     "tabScreenshots": "Capturas",
     "screenshots": "Capturas de pantalla",
     "screenshotsEnabled": "Activar capturas con F10",
-    "screenshotsHint": "F10 captura la pantalla mientras se ejecuta un juego lanzado por Auera. El atajo solo existe durante esa sesión.",
+    "screenshotsHint": "F10 captura la pantalla cuando el juego lanzado por Auera está en primer plano. El atajo solo existe durante esa sesión.",
     "screenshotHotkey": "Pulsa F10 durante el juego",
     "vulkanOverlay": "Notificaciones dentro del juego (experimental)",
     "vulkanOverlayHint": "Muestra la captura sobre el juego en lugar de usar una notificación del escritorio. En Linux funciona con Vulkan y OpenGL; en Windows con DirectX 11. Si no se puede dibujar, se usa la notificación normal.",

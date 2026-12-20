@@ -142,8 +142,32 @@ fn run(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// Ventana en primer plano. En Linux puede ser una ventana X11/XWayland; si
+/// el escritorio usa Wayland nativo y no hay una ventana X activa, `Other`
+/// indica que el foco no pertenece a la ventana del juego.
+pub(crate) enum ActiveWindow {
+    Pid(u32),
+    Other,
+    Unknown,
+}
+
 #[cfg(target_os = "linux")]
 fn active_window_id() -> Option<String> {
+    if let Ok(output) = Command::new("xprop")
+        .args(["-root", "_NET_ACTIVE_WINDOW"])
+        .output()
+    {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Some(id) = text
+                .split('#')
+                .nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+            {
+                return Some(id.to_string());
+            }
+        }
+    }
     let output = Command::new("xdotool")
         .arg("getactivewindow")
         .output()
@@ -153,6 +177,80 @@ fn active_window_id() -> Option<String> {
     }
     let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (!id.is_empty()).then_some(id)
+}
+
+#[cfg(target_os = "linux")]
+fn window_pid(id: &str) -> Option<u32> {
+    if let Ok(output) = Command::new("xdotool")
+        .args(["getwindowpid", id])
+        .output()
+    {
+        if output.status.success() {
+            if let Some(pid) = String::from_utf8_lossy(&output.stdout)
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse().ok())
+            {
+                return Some(pid);
+            }
+        }
+    }
+    let output = Command::new("xprop")
+        .args(["-id", id, "_NET_WM_PID"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split('=')
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn active_window() -> ActiveWindow {
+    let Some(id) = active_window_id() else {
+        return ActiveWindow::Unknown;
+    };
+    let id = id.trim();
+    if id.is_empty() || id == "0x0" {
+        return ActiveWindow::Other;
+    }
+    if let Some(pid) = window_pid(id) {
+        return ActiveWindow::Pid(pid);
+    }
+    // Algunos escritorios Wayland dejan un id interno en _NET_ACTIVE_WINDOW
+    // cuando el foco está en una ventana Wayland nativa. Sin PID no es el juego.
+    ActiveWindow::Other
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn active_window() -> ActiveWindow {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return ActiveWindow::Other;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+    }
+    if pid == 0 {
+        ActiveWindow::Unknown
+    } else {
+        ActiveWindow::Pid(pid)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub(crate) fn active_window() -> ActiveWindow {
+    ActiveWindow::Unknown
 }
 
 #[cfg(target_os = "linux")]
