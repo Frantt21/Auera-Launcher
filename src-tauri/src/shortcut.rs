@@ -60,12 +60,18 @@ mod tests {
 
     #[test]
     fn el_atajo_lanza_el_juego() {
+        let icon = std::env::temp_dir().join(format!(
+            "auera-shortcut-icon-{}.png",
+            std::process::id()
+        ));
+        std::fs::write(&icon, b"png").unwrap();
         let mut game = Game::new("steam:1".into(), "Juego \"uno\"".into(), crate::model::Source::Steam, "/tmp".into());
-        game.art.icon = Some("/arte/icono.png".into());
+        game.art.icon = Some(icon.clone());
         let text = entry(&game, std::path::Path::new("/bin/auera"));
         assert!(text.contains("Exec=\"/bin/auera\" --play \"steam:1\""));
-        assert!(text.contains("Icon=/arte/icono.png"));
+        assert!(text.contains(&format!("Icon={}", icon.to_string_lossy())));
         assert!(text.contains("Name=Juego \"uno\""));
         assert!(text.contains("Terminal=false"));
+        let _ = std::fs::remove_file(icon);
     }
 }

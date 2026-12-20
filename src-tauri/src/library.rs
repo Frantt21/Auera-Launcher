@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::db::{Database, GameQuery};
-use crate::model::{Game, Source};
+use crate::model::{unix_millis, Game, Source};
 
 pub struct Library {
     pub games: Vec<Game>,
+    /// Juegos borrados localmente: `id -> marca de tiempo del borrado`.
+    pub deleted: HashMap<String, i64>,
     db: Database,
 }
 
@@ -14,11 +17,19 @@ impl Library {
             eprintln!("No se pudo cargar la biblioteca: {error}");
             Vec::new()
         });
+        let deleted = db.load_deleted_games().unwrap_or_else(|error| {
+            eprintln!("No se pudieron cargar los borrados locales: {error}");
+            HashMap::new()
+        });
         let mut changed = false;
         for game in &mut games {
             changed = game.sanitize_stale_paths() || changed;
         }
-        let library = Self { games, db };
+        let library = Self {
+            games,
+            deleted,
+            db,
+        };
         if changed {
             library.save();
         }
@@ -28,6 +39,12 @@ impl Library {
     pub fn save(&self) {
         if let Err(error) = self.db.sync_games(&self.games) {
             eprintln!("No se pudo guardar la biblioteca: {error}");
+        }
+    }
+
+    pub fn save_deleted(&self) {
+        if let Err(error) = self.db.save_deleted_games(&self.deleted) {
+            eprintln!("No se pudieron guardar los borrados locales: {error}");
         }
     }
 
@@ -49,7 +66,9 @@ impl Library {
 
     pub fn remove(&mut self, id: &str) {
         self.games.retain(|g| g.id != id);
+        self.deleted.insert(id.to_string(), unix_millis());
         self.save();
+        self.save_deleted();
     }
 
     /// Fusiona un escaneo con la biblioteca existente conservando los ajustes manuales.
@@ -68,6 +87,7 @@ impl Library {
         });
 
         let mut added = 0;
+        let mut deleted_changed = false;
         for fresh in scanned {
             match self.games.iter_mut().find(|g| g.id == fresh.id) {
                 Some(existing) => {
@@ -113,6 +133,15 @@ impl Library {
                     }
                 }
                 None => {
+                    if self
+                        .deleted
+                        .get(&fresh.id)
+                        .map(|deleted_at| fresh.sync_updated_at >= *deleted_at)
+                        .unwrap_or(false)
+                    {
+                        self.deleted.remove(&fresh.id);
+                        deleted_changed = true;
+                    }
                     self.games.push(fresh);
                     added += 1;
                 }
@@ -120,6 +149,9 @@ impl Library {
         }
         self.games.sort_by_key(|game| game.title.to_lowercase());
         self.save();
+        if deleted_changed {
+            self.save_deleted();
+        }
         added
     }
 
@@ -159,6 +191,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let mut library = Library {
             games: vec![container],
+            deleted: HashMap::new(),
             db,
         };
 
@@ -193,6 +226,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let mut library = Library {
             games: vec![stale],
+            deleted: HashMap::new(),
             db,
         };
 
@@ -229,6 +263,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let mut library = Library {
             games: vec![stale],
+            deleted: HashMap::new(),
             db,
         };
 
@@ -237,4 +272,24 @@ mod tests {
         assert_eq!(library.games[0].platform, crate::model::Platform::Linux);
         let _ = std::fs::remove_file(native);
     }
+    #[test]
+    fn borrar_guarda_un_tombstone_persistente() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db.clone());
+        let game = Game::new(
+            "steam:99".into(),
+            "Borrable".into(),
+            Source::Steam,
+            "/tmp/auera-borrable".into(),
+        );
+        library.games.push(game);
+        library.save();
+        library.remove("steam:99");
+        assert!(library.games.is_empty());
+
+        let reloaded = Library::load(db);
+        assert!(reloaded.games.is_empty());
+        assert!(reloaded.deleted.get("steam:99").copied().unwrap_or(0) > 0);
+    }
+
 }
