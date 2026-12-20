@@ -500,6 +500,7 @@
   {game}
   {mediaBase}
   {protons}
+  {linux}
   startTab={optionsTab}
   minecraft={mc}
   onMinecraftChanged={applyMinecraft}

@@ -248,6 +248,9 @@
         ]
       : ["#3b3f52", "#7b819a", "#b9bfd0", "#e8ebf3", "#ffffff"];
   $: effectFps = cfg?.background_fps ?? 30;
+  $: gameBackgroundPaused =
+    Boolean(running) && cfg?.background_on_game === "pause";
+  $: backgroundPaused = bgActive >= 0 || gameBackgroundPaused;
   $: if (view !== "detail" && detailOptions) detailOptions = false;
   $: gamepadHints = buildHoverHints(hoverTarget ?? focusTarget, gamepadInfo, cfg, $t, {
     view,
@@ -1905,19 +1908,19 @@
 <div class="shell" class:adjusting class:console={cfg?.console_mode}>
   {#if cfg?.light_rays}
     {#if cfg.background_effect === "aurora"}
-      <Aurora paused={bgActive >= 0} colorStops={auroraStops} fps={effectFps} />
+      <Aurora paused={backgroundPaused} colorStops={auroraStops} fps={effectFps} />
     {:else if cfg.background_effect === "ghost_fibers"}
-      <GhostFibers paused={bgActive >= 0} glowColor={ghostColor} fps={effectFps} />
+      <GhostFibers paused={backgroundPaused} glowColor={ghostColor} fps={effectFps} />
     {:else if cfg.background_effect === "heatwave"}
-      <Heatwave paused={bgActive >= 0} colors={effectPalette} fps={effectFps} />
+      <Heatwave paused={backgroundPaused} colors={effectPalette} fps={effectFps} />
     {:else if cfg.background_effect === "prism"}
-      <Prism paused={bgActive >= 0} colors={effectPalette} fps={effectFps} />
+      <Prism paused={backgroundPaused} colors={effectPalette} fps={effectFps} />
     {:else if cfg.background_effect === "faulty_terminal"}
-      <FaultyTerminal paused={bgActive >= 0} tint={terminalTint} fps={effectFps} />
+      <FaultyTerminal paused={backgroundPaused} tint={terminalTint} fps={effectFps} />
     {:else if cfg.background_effect === "grainient"}
-      <Grainient paused={bgActive >= 0} colors={effectPalette} fps={effectFps} />
+      <Grainient paused={backgroundPaused} colors={effectPalette} fps={effectFps} />
     {:else if cfg.background_effect !== "grid_distortion"}
-      <LightRays paused={bgActive >= 0} color={raysColor} fps={effectFps} />
+      <LightRays paused={backgroundPaused} color={raysColor} fps={effectFps} />
     {/if}
   {/if}
   {#if bgUrls[0]}
@@ -1931,7 +1934,7 @@
     </div>
   {/if}
   {#if cfg?.light_rays && cfg.background_effect === "grid_distortion" && !adjusting && bgActive >= 0 && bgUrls[bgActive]}
-    <GridDistortion imageSrc={bgUrls[bgActive]} view={bgViews[bgActive]} fps={effectFps} />
+    <GridDistortion imageSrc={bgUrls[bgActive]} view={bgViews[bgActive]} paused={gameBackgroundPaused} fps={effectFps} />
   {/if}
   <div class="backdrop-dim" class:visible={bgActive >= 0}></div>
 
@@ -2361,6 +2364,7 @@
       bind:opened={consoleOptionsOpen}
       {mediaBase}
       {protons}
+      linux={os === "linux"}
       {minecraft}
       onMinecraftChanged={(status) => { minecraft = status; }}
       onToast={pushToast}

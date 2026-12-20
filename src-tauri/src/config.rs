@@ -71,6 +71,32 @@ impl Default for LaunchBehavior {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupMode {
+    Window,
+    Tray,
+}
+
+impl Default for StartupMode {
+    fn default() -> Self {
+        Self::Window
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundOnGame {
+    Pause,
+    Nothing,
+}
+
+impl Default for BackgroundOnGame {
+    fn default() -> Self {
+        Self::Pause
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GamepadBindings {
@@ -116,6 +142,7 @@ pub struct Config {
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
     pub console_mode: bool,
+    pub startup_mode: StartupMode,
     pub launch_behavior: LaunchBehavior,
     pub prefix_root: Option<PathBuf>,
     pub default_proton: String,
@@ -126,6 +153,7 @@ pub struct Config {
     pub gamemode: bool,
     pub light_rays: bool,
     pub background_effect: String,
+    pub background_on_game: BackgroundOnGame,
     pub background_colors: String,
     pub bg_clear_on_leave: bool,
     pub background_fps: u32,
@@ -154,6 +182,7 @@ impl Default for Config {
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
             console_mode: false,
+            startup_mode: StartupMode::Window,
             launch_behavior: LaunchBehavior::Tray,
             prefix_root: None,
             default_proton: String::new(),
@@ -164,6 +193,7 @@ impl Default for Config {
             gamemode: false,
             light_rays: true,
             background_effect: "light_rays".to_string(),
+            background_on_game: BackgroundOnGame::Pause,
             background_colors: "neutral".to_string(),
             bg_clear_on_leave: false,
             background_fps: 30,
@@ -202,11 +232,23 @@ mod tests {
         let cfg: Config = serde_json::from_str("{}").unwrap();
         assert!(!cfg.minecraft_enabled);
         assert_eq!(cfg.launch_behavior, LaunchBehavior::Tray);
+        assert_eq!(cfg.startup_mode, StartupMode::Window);
+        assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);
     }
 
     #[test]
     fn comportamiento_de_lanzamiento_se_deserializa() {
         let cfg: Config = serde_json::from_str(r#"{"launch_behavior":"minimize"}"#).unwrap();
         assert_eq!(cfg.launch_behavior, LaunchBehavior::Minimize);
+    }
+
+    #[test]
+    fn opciones_de_inicio_y_fondo_se_deserializan() {
+        let cfg: Config = serde_json::from_str(
+            r#"{"startup_mode":"tray","background_on_game":"nothing"}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.startup_mode, StartupMode::Tray);
+        assert_eq!(cfg.background_on_game, BackgroundOnGame::Nothing);
     }
 }

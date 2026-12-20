@@ -82,6 +82,14 @@
     { value: "minimize", label: $t("settings.launchBehaviorMinimize") },
     { value: "nothing", label: $t("settings.launchBehaviorNothing") },
   ];
+  $: startupModeOptions = [
+    { value: "window", label: $t("settings.startupModeWindow") },
+    { value: "tray", label: $t("settings.startupModeTray") },
+  ];
+  $: backgroundOnGameOptions = [
+    { value: "pause", label: $t("settings.backgroundOnGamePause") },
+    { value: "nothing", label: $t("settings.backgroundOnGameNothing") },
+  ];
   $: protonOptions = [
     { value: "", label: $t("common.automatic") },
     ...protonNames.map((name) => ({ value: name, label: name })),
@@ -217,6 +225,16 @@
 
   async function setLaunchBehavior(value) {
     patchCfg({ launch_behavior: value });
+    await save();
+  }
+
+  async function setStartupMode(value) {
+    patchCfg({ startup_mode: value });
+    await save();
+  }
+
+  async function setBackgroundOnGame(value) {
+    patchCfg({ background_on_game: value });
     await save();
   }
 
@@ -501,6 +519,15 @@
             {$t("settings.autostart")}
           </label>
           <p class="side-hint">{$t("settings.autostartHint")}</p>
+          <label class="settings-field" style="margin-top:12px;">
+            <span>{$t("settings.startupMode")}</span>
+            <Dropdown
+              value={cfg.startup_mode ?? "window"}
+              options={startupModeOptions}
+              onChange={setStartupMode}
+            />
+          </label>
+          <p class="side-hint">{$t("settings.startupModeHint")}</p>
         </section>
       {:else if tab === "library"}
         <section class="side-section">
@@ -704,6 +731,15 @@
                 />
               </label>
             {/if}
+            <label class="settings-field">
+              <span>{$t("settings.backgroundOnGame")}</span>
+              <Dropdown
+                value={cfg.background_on_game ?? "pause"}
+                options={backgroundOnGameOptions}
+                onChange={setBackgroundOnGame}
+              />
+            </label>
+            <p class="side-hint">{$t("settings.backgroundOnGameHint")}</p>
             {#if cfg.background_effect === "grid_distortion"}
               <p class="side-hint">{$t("settings.gridDistortionHint")}</p>
             {:else}

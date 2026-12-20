@@ -1,6 +1,7 @@
 // El núcleo (escaneo, APIs, modelo, prefijos, lanzamiento) vive junto al
 // backend de Tauri; la interfaz principal es Tauri.
 pub mod accent;
+pub mod autostart;
 pub mod achievements;
 pub mod api;
 pub mod backdrop;
@@ -59,22 +60,30 @@ fn launch_game_later(app: &AppHandle, id: String) {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let play_id = play_id_from_args(args.iter().cloned());
+    let from_autostart = args
+        .iter()
+        .any(|arg| arg == crate::autostart::AUTOSTART_ARG);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(id) = play_id_from_args(argv.iter().cloned()) {
                 launch_game_later(app, id);
-            } else {
+            } else if !argv
+                .iter()
+                .any(|arg| arg == crate::autostart::AUTOSTART_ARG)
+                || config::Config::load().startup_mode == config::StartupMode::Window
+            {
                 service::show_main_window(app);
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(crate::autostart::AUTOSTART_ARG)
+                .build(),
+        )
         .register_uri_scheme_protocol("auera", |_ctx, request| media::respond(&request))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -85,6 +94,7 @@ pub fn run() {
         .setup(move |app| {
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
+            crate::autostart::refresh(app.handle());
             screenshots::allow_asset_dirs(app.handle());
             service::start_background(app.handle().clone());
 
@@ -136,13 +146,18 @@ pub fn run() {
                 launch_game_later(app.handle(), id);
             }
 
+            let cfg = config::Config::load();
             if let Some(window) = app.get_webview_window("main") {
-                let cfg = config::Config::load();
                 let size = tauri::LogicalSize::new(
                     cfg.window_size[0].max(1280.0) as f64,
                     cfg.window_size[1].max(800.0) as f64,
                 );
                 let _ = window.set_size(size);
+            }
+            let show_window =
+                !from_autostart || cfg.startup_mode == config::StartupMode::Window;
+            if show_window {
+                service::show_main_window(app.handle());
             }
             Ok(())
         })

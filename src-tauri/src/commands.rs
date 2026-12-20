@@ -1,6 +1,4 @@
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_autostart::ManagerExt;
-
 use crate::accent::Rgb;
 use crate::config::Config;
 use crate::db::GameQuery;
@@ -534,18 +532,16 @@ pub fn set_prefs(state: State<Service>, mut prefs: Prefs) {
 
 #[tauri::command]
 pub fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+    crate::autostart::is_enabled(&app)
 }
 
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let manager = app.autolaunch();
-    let result = if enabled {
-        manager.enable()
+    if enabled {
+        crate::autostart::enable(&app)
     } else {
-        manager.disable()
-    };
-    result.map_err(|error| error.to_string())
+        crate::autostart::disable(&app)
+    }
 }
 
 #[tauri::command]
