@@ -11,6 +11,7 @@
     "core:window:allow-close",
     "core:window:allow-set-fullscreen",
     "dialog:allow-open",
+    "dialog:allow-save",
     "deep-link:default"
   ]
 }

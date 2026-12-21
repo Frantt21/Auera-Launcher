@@ -14,6 +14,8 @@ use crate::config;
 use crate::library::Library;
 use crate::model::{Game, Platform, Source};
 
+pub mod content;
+
 pub const GAME_ID: &str = "minecraft";
 
 const VERSION_MANIFEST: &str = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
@@ -38,6 +40,7 @@ pub struct MinecraftSettings {
     pub jvm_args: String,
     pub game_args: String,
     pub java: String,
+    pub skin: Option<String>,
 }
 
 impl Default for MinecraftSettings {
@@ -49,6 +52,7 @@ impl Default for MinecraftSettings {
             jvm_args: String::new(),
             game_args: String::new(),
             java: String::new(),
+            skin: None,
         }
     }
 }
@@ -119,6 +123,7 @@ pub struct MinecraftStatus {
     pub settings: MinecraftSettings,
     pub versions: Vec<InstalledVersion>,
     pub selected: Option<String>,
+    pub skins: Vec<content::SkinEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -361,6 +366,7 @@ pub fn status_with_cache(cached: Option<Vec<InstalledVersion>>) -> MinecraftStat
         settings,
         versions,
         selected,
+        skins: content::skins(),
     }
 }
 
@@ -955,6 +961,7 @@ struct ResolvedVersion {
     jvm: Vec<String>,
     game: Vec<String>,
     client_jar: PathBuf,
+    base_version: String,
 }
 
 fn resolve_version(root: &Path, id: &str) -> Result<ResolvedVersion, String> {
@@ -1035,6 +1042,11 @@ fn resolve_version(root: &Path, id: &str) -> Result<ResolvedVersion, String> {
         format!("No se encontró el .jar del cliente para {id}; reinstala la versión")
     })?;
 
+    let base_version = chain
+        .last()
+        .map(|json| json.id.clone())
+        .unwrap_or_else(|| id.to_string());
+
     Ok(ResolvedVersion {
         id: id.to_string(),
         main_class: main_class.ok_or("La versión no define mainClass")?,
@@ -1046,6 +1058,7 @@ fn resolve_version(root: &Path, id: &str) -> Result<ResolvedVersion, String> {
         jvm,
         game,
         client_jar,
+        base_version,
     })
 }
 
@@ -1187,6 +1200,8 @@ pub fn prepare(settings: &MinecraftSettings, version_id: &str) -> Result<Launch,
             resolved.id
         ));
     }
+
+    content::sync_skin(&root, &resolved.base_version, &resolved.client_jar, settings)?;
 
     let asset_index = resolved
         .asset_index
