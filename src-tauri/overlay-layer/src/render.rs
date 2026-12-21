@@ -1,6 +1,6 @@
 use ash::vk;
 
-use crate::common::Toast;
+use crate::common::{layout_panels, Toast};
 
 const VERTEX_SPV: &[u8] = include_bytes!("../shaders/toast.vert.spv");
 const FRAGMENT_SPV: &[u8] = include_bytes!("../shaders/toast.frag.spv");
@@ -30,7 +30,7 @@ pub struct OverlayRenderer {
     pipeline: vk::Pipeline,
     descriptor_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
-    descriptor_set: vk::DescriptorSet,
+    descriptor_sets: [vk::DescriptorSet; 2],
     sampler: vk::Sampler,
     image_views: Vec<vk::ImageView>,
     framebuffers: Vec<vk::Framebuffer>,
@@ -38,8 +38,8 @@ pub struct OverlayRenderer {
     queue_family: u32,
     fence: vk::Fence,
     extent: vk::Extent2D,
-    texture: Option<Texture>,
-    texture_id: u64,
+    textures: [Option<Texture>; 2],
+    texture_ids: [u64; 2],
     texture_format: vk::Format,
     memory_properties: vk::PhysicalDeviceMemoryProperties,
 }
@@ -243,10 +243,10 @@ impl OverlayRenderer {
 
         let pool_size = vk::DescriptorPoolSize {
             ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-            descriptor_count: 1,
+            descriptor_count: 2,
         };
         let pool_info = vk::DescriptorPoolCreateInfo {
-            max_sets: 1,
+            max_sets: 2,
             pool_size_count: 1,
             p_pool_sizes: &pool_size,
             ..Default::default()
@@ -254,18 +254,20 @@ impl OverlayRenderer {
         let descriptor_pool = device
             .create_descriptor_pool(&pool_info, None)
             .map_err(|error| format!("descriptor pool: {error}"))?;
+        let layouts = [descriptor_layout, descriptor_layout];
         let set_info = vk::DescriptorSetAllocateInfo {
             descriptor_pool,
-            descriptor_set_count: 1,
-            p_set_layouts: &descriptor_layout,
+            descriptor_set_count: 2,
+            p_set_layouts: layouts.as_ptr(),
             ..Default::default()
         };
-        let descriptor_set = device
+        let sets = device
             .allocate_descriptor_sets(&set_info)
-            .map_err(|error| format!("descriptor set: {error}"))?
-            .into_iter()
-            .next()
-            .ok_or("descriptor set vacío")?;
+            .map_err(|error| format!("descriptor set: {error}"))?;
+        let descriptor_sets = [
+            *sets.first().ok_or("descriptor set vacío")?,
+            *sets.get(1).ok_or("descriptor set vacío")?,
+        ];
 
         let pool = vk::CommandPoolCreateInfo {
             queue_family_index: queue_family,
@@ -323,7 +325,7 @@ impl OverlayRenderer {
             pipeline,
             descriptor_layout,
             descriptor_pool,
-            descriptor_set,
+            descriptor_sets,
             sampler,
             image_views,
             framebuffers,
@@ -331,8 +333,8 @@ impl OverlayRenderer {
             queue_family,
             fence,
             extent,
-            texture: None,
-            texture_id: 0,
+            textures: [None, None],
+            texture_ids: [0, 0],
             texture_format: if is_srgb(format) {
                 vk::Format::R8G8B8A8_SRGB
             } else {
@@ -351,7 +353,7 @@ impl OverlayRenderer {
         device: &ash::Device,
         queue: vk::Queue,
         image_index: u32,
-        toast: &Toast,
+        panels: &[Toast],
         wait_semaphores: &[vk::Semaphore],
     ) -> Result<(), String> {
         let framebuffer = *self
@@ -361,34 +363,51 @@ impl OverlayRenderer {
         if self.extent.width == 0 || self.extent.height == 0 {
             return Ok(());
         }
-        let mut pending = None;
-        let mut old_texture = None;
-        if self.texture_id != toast.id || self.texture.is_none() {
-            let (texture, upload) = create_texture(
-                device,
-                &self.memory_properties,
-                self.texture_format,
-                toast,
-            )?;
-            old_texture = self.texture.take();
-            self.texture = Some(texture);
-            self.texture_id = toast.id;
-            pending = Some(upload);
+        let positioned = layout_panels(
+            panels,
+            self.extent.width as f32,
+            self.extent.height as f32,
+        );
+        if positioned.is_empty() {
+            return Ok(());
+        }
+        let mut pending: Vec<(PendingTexture, u32, u32)> = Vec::new();
+        let mut old_textures: Vec<Texture> = Vec::new();
+        for panel in &positioned {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            if self.texture_ids[slot] != toast.id || self.textures[slot].is_none() {
+                let (texture, upload) = create_texture(
+                    device,
+                    &self.memory_properties,
+                    self.texture_format,
+                    toast,
+                )?;
+                if let Some(old) = self.textures[slot].take() {
+                    old_textures.push(old);
+                }
+                self.textures[slot] = Some(texture);
+                self.texture_ids[slot] = toast.id;
+                pending.push((upload, toast.width, toast.height));
 
-            let image_info = vk::DescriptorImageInfo {
-                sampler: self.sampler,
-                image_view: self.texture.as_ref().expect("textura").view,
-                image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            };
-            let write = vk::WriteDescriptorSet {
-                dst_set: self.descriptor_set,
-                dst_binding: 0,
-                descriptor_count: 1,
-                descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                p_image_info: &image_info,
-                ..Default::default()
-            };
-            device.update_descriptor_sets(&[write], &[]);
+                let image_info = vk::DescriptorImageInfo {
+                    sampler: self.sampler,
+                    image_view: self.textures[slot].as_ref().expect("textura").view,
+                    image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                };
+                let write = vk::WriteDescriptorSet {
+                    dst_set: self.descriptor_sets[slot],
+                    dst_binding: 0,
+                    descriptor_count: 1,
+                    descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    p_image_info: &image_info,
+                    ..Default::default()
+                };
+                device.update_descriptor_sets(&[write], &[]);
+            }
         }
 
         let command = device
@@ -410,7 +429,7 @@ impl OverlayRenderer {
             .begin_command_buffer(command, &begin)
             .map_err(|error| format!("begin command: {error}"))?;
 
-        if let Some(upload) = pending.as_ref() {
+        for (upload, width, height) in &pending {
             let range = vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
                 base_mip_level: 0,
@@ -446,8 +465,8 @@ impl OverlayRenderer {
                     layer_count: 1,
                 },
                 image_extent: vk::Extent3D {
-                    width: toast.width,
-                    height: toast.height,
+                    width: *width,
+                    height: *height,
                     depth: 1,
                 },
                 ..Default::default()
@@ -494,30 +513,37 @@ impl OverlayRenderer {
         };
         device.cmd_begin_render_pass(command, &render_info, vk::SubpassContents::INLINE);
         device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
-        device.cmd_bind_descriptor_sets(
-            command,
-            vk::PipelineBindPoint::GRAPHICS,
-            self.pipeline_layout,
-            0,
-            &[self.descriptor_set],
-            &[],
-        );
-        let push = PushConstants {
-            origin: [16.0 * toast.scale, 16.0 * toast.scale],
-            size: [toast.width as f32, toast.height as f32],
-            viewport: [self.extent.width as f32, self.extent.height as f32],
-        };
-        device.cmd_push_constants(
-            command,
-            self.pipeline_layout,
-            vk::ShaderStageFlags::VERTEX,
-            0,
-            std::slice::from_raw_parts(
-                &push as *const PushConstants as *const u8,
-                std::mem::size_of::<PushConstants>(),
-            ),
-        );
-        device.cmd_draw(command, 6, 1, 0, 0);
+        for panel in &positioned {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            device.cmd_bind_descriptor_sets(
+                command,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[self.descriptor_sets[slot]],
+                &[],
+            );
+            let push = PushConstants {
+                origin: [panel.x, panel.y],
+                size: [toast.width as f32, toast.height as f32],
+                viewport: [self.extent.width as f32, self.extent.height as f32],
+            };
+            device.cmd_push_constants(
+                command,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::VERTEX,
+                0,
+                std::slice::from_raw_parts(
+                    &push as *const PushConstants as *const u8,
+                    std::mem::size_of::<PushConstants>(),
+                ),
+            );
+            device.cmd_draw(command, 6, 1, 0, 0);
+        }
         device.cmd_end_render_pass(command);
         device
             .end_command_buffer(command)
@@ -551,19 +577,21 @@ impl OverlayRenderer {
             .map_err(|error| format!("wait fence: {error}"))?;
         device.free_command_buffers(self.command_pool, &[command]);
 
-        if let Some(upload) = pending.take() {
+        for (upload, _, _) in pending {
             device.destroy_buffer(upload.staging, None);
             device.free_memory(upload.staging_memory, None);
         }
-        if let Some(texture) = old_texture {
+        for texture in old_textures {
             destroy_texture(device, texture);
         }
         Ok(())
     }
 
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
-        if let Some(texture) = self.texture.take() {
-            destroy_texture(device, texture);
+        for slot in &mut self.textures {
+            if let Some(texture) = slot.take() {
+                destroy_texture(device, texture);
+            }
         }
         device.destroy_fence(self.fence, None);
         device.destroy_command_pool(self.command_pool, None);

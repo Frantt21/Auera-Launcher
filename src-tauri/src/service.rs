@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -55,6 +55,8 @@ pub struct RunningGame {
     pub external: bool,
     #[serde(skip)]
     pub overlay_socket: Option<String>,
+    #[serde(skip)]
+    pub overlay_hud: Option<Arc<crate::overlay::OverlaySession>>,
 }
 
 pub struct Service {
@@ -769,16 +771,81 @@ impl Service {
         }
     }
 
+    fn start_overlay_hud(&self, game: &Game, socket: &Path, stats: &Path, pid: Option<u32>) {
+        let (show_fps, show_resources, style, layout, toast_position, hud_position) = {
+            let cfg = self.cfg.lock().unwrap();
+            (
+                cfg.overlay_fps,
+                cfg.overlay_resources,
+                cfg.overlay_style.clone(),
+                cfg.overlay_layout.clone(),
+                cfg.overlay_toast_position.clone(),
+                cfg.overlay_hud_position.clone(),
+            )
+        };
+        if !show_fps && !show_resources {
+            return;
+        }
+        let scale = self
+            .app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(1.0) as f32;
+        let session = crate::overlay::OverlaySession::start(
+            socket.to_path_buf(),
+            scale,
+            stats.to_path_buf(),
+            show_fps,
+            show_resources,
+            &style,
+            &layout,
+            &toast_position,
+            &hud_position,
+            game.clone(),
+            pid,
+        );
+        if let Some(running) = self.running.lock().unwrap().as_mut() {
+            if running.id == game.id {
+                running.overlay_hud = Some(session);
+            }
+        }
+    }
+
     /// Muestra una notificación en la ventana overlay, que sí puede quedar
     /// encima del juego cuando la ventana principal está oculta.
     pub fn notify_overlay(&self, title: &str, message: &str, image: Option<&str>) {
-        if let Some(socket) = self
-            .running
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|running| running.overlay_socket.clone())
-        {
+        let toast_position = self.cfg.lock().unwrap().overlay_toast_position.clone();
+        let (hud, socket) = {
+            let running = self.running.lock().unwrap();
+            let hud = running
+                .as_ref()
+                .and_then(|running| running.overlay_hud.clone());
+            let socket = running
+                .as_ref()
+                .and_then(|running| running.overlay_socket.clone());
+            (hud, socket)
+        };
+        if let Some(session) = hud {
+            match session.notify(title, message, image.map(Path::new)) {
+                Ok(()) => {
+                    self.overlay_log("toast enviado al juego (HUD)");
+                    return;
+                }
+                Err(error) => {
+                    self.overlay_log(&format!("toast falló: {error}"));
+                    self.log(format!("Overlay: {error}"));
+                    #[cfg(target_os = "windows")]
+                    if error.contains("no pudo dibujar") {
+                        if let Some(running) = self.running.lock().unwrap().as_mut() {
+                            running.overlay_socket = None;
+                            running.overlay_hud = None;
+                        }
+                    }
+                }
+            }
+        } else if let Some(socket) = socket {
             let scale = self
                 .app
                 .primary_monitor()
@@ -787,10 +854,11 @@ impl Service {
                 .map(|monitor| monitor.scale_factor())
                 .unwrap_or(1.0);
             match crate::overlay::send_toast(
-                std::path::Path::new(&socket),
+                Path::new(&socket),
                 title,
                 message,
-                image.map(std::path::Path::new),
+                image.map(Path::new),
+                &toast_position,
                 scale as f32,
             ) {
                 Ok(()) => {
@@ -1143,6 +1211,7 @@ impl Service {
                 pid: None,
                 external: false,
                 overlay_socket: None,
+                overlay_hud: None,
             });
         }
         self.emit_running();
@@ -1269,6 +1338,7 @@ impl Service {
                 overlay_vulkan: true,
                 overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
                 overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
+                overlay_stats: overlay.as_ref().map(|layer| layer.stats.clone()),
                 overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
             }
         };
@@ -1304,6 +1374,16 @@ impl Service {
             return Ok(());
         }
         self.emit_running();
+        if !matches!(plan.kind(), crate::launch::PlanKind::SteamUri) {
+            if let Some(layer) = overlay.as_ref() {
+                self.start_overlay_hud(
+                    &game,
+                    &layer.socket,
+                    &layer.stats,
+                    if external { None } else { Some(pid) },
+                );
+            }
+        }
         self.apply_launch_behavior();
 
         #[cfg(target_os = "windows")]
@@ -1535,6 +1615,7 @@ impl Service {
                 overlay_vulkan: false,
                 overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
                 overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
+                overlay_stats: overlay.as_ref().map(|layer| layer.stats.clone()),
                 overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
                 ..Default::default()
             }
@@ -1564,6 +1645,9 @@ impl Service {
             return Ok(());
         }
         self.emit_running();
+        if let Some(layer) = overlay.as_ref() {
+            self.start_overlay_hud(&game, &layer.socket, &layer.stats, Some(pid));
+        }
         self.sync_screenshot_shortcut();
         self.log(format!(
             "Lanzando Minecraft {version} (offline) · {}",
@@ -1630,7 +1714,7 @@ fn foreground_matches_game(running_pid: Option<u32>, game_pids: &[u32], foregrou
 }
 
 #[cfg(unix)]
-fn game_processes(game: &Game) -> Vec<u32> {
+pub(crate) fn game_processes(game: &Game) -> Vec<u32> {
     let install = std::fs::canonicalize(&game.install_dir)
         .unwrap_or_else(|_| game.install_dir.clone());
     let install_text = install.to_string_lossy().to_string();
@@ -1718,7 +1802,7 @@ fn game_processes(game: &Game) -> Vec<u32> {
 }
 
 #[cfg(windows)]
-fn game_processes(game: &Game) -> Vec<u32> {
+pub(crate) fn game_processes(game: &Game) -> Vec<u32> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -1804,7 +1888,7 @@ fn game_processes(game: &Game) -> Vec<u32> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn game_processes(_game: &Game) -> Vec<u32> {
+pub(crate) fn game_processes(_game: &Game) -> Vec<u32> {
     Vec::new()
 }
 
@@ -2972,6 +3056,7 @@ mod tests {
             pid: Some(10),
             external: false,
             overlay_socket: None,
+            overlay_hud: None,
         };
         assert!(exit_should_stop_game(&direct));
         let mut external = direct;

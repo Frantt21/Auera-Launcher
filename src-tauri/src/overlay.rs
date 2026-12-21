@@ -1,13 +1,103 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime};
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use image::{imageops::FilterType, Rgba, RgbaImage};
 
 use crate::config;
+use crate::model::Game;
+use crate::overlay_metrics::{ResourceSampler, ResourceUsage};
+
+const TOAST_TTL_MS: u32 = 3500;
+const HUD_TTL_MS: u32 = 1800;
+const HUD_REFRESH: Duration = Duration::from_millis(500);
+const HUD_KEEPALIVE: Duration = Duration::from_millis(1600);
+const HUD_RADIUS: f32 = 18.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HudStyle {
+    Glass,
+    Solid,
+    Outline,
+    Minimal,
+}
+
+impl HudStyle {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "solid" => Self::Solid,
+            "outline" => Self::Outline,
+            "minimal" => Self::Minimal,
+            _ => Self::Glass,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Anchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    Center,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl Anchor {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "top_center" => Self::TopCenter,
+            "top_right" => Self::TopRight,
+            "middle_left" => Self::MiddleLeft,
+            "center" => Self::Center,
+            "middle_right" => Self::MiddleRight,
+            "bottom_left" => Self::BottomLeft,
+            "bottom_center" => Self::BottomCenter,
+            "bottom_right" => Self::BottomRight,
+            _ => Self::TopLeft,
+        }
+    }
+
+    fn index(self) -> u8 {
+        match self {
+            Self::TopLeft => 0,
+            Self::TopCenter => 1,
+            Self::TopRight => 2,
+            Self::MiddleLeft => 3,
+            Self::Center => 4,
+            Self::MiddleRight => 5,
+            Self::BottomLeft => 6,
+            Self::BottomCenter => 7,
+            Self::BottomRight => 8,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HudLayout {
+    Default,
+    Row,
+    Column,
+}
+
+impl HudLayout {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "row" => Self::Row,
+            "column" => Self::Column,
+            _ => Self::Default,
+        }
+    }
+}
 
 const MAGIC: u32 = 0x5245_5541;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const WIDTH: f32 = 420.0;
 const HEIGHT: f32 = 88.0;
 
@@ -15,6 +105,8 @@ pub struct LayerConfig {
     pub dir: PathBuf,
     pub socket: PathBuf,
     pub gl_library: PathBuf,
+    /// Base de los archivos donde las capas escriben los FPS medidos.
+    pub stats: PathBuf,
     /// Capa que se inyecta en el juego (Vulkan en Linux, DirectX en Windows).
     pub library: PathBuf,
 }
@@ -42,17 +134,19 @@ pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, Str
         let address = listener.local_addr().map_err(|error| error.to_string())?;
         drop(listener);
         let log = dir.join("auera-overlay.log");
+        let stats = dir.join(format!("stats-{}", safe_id(game_id)));
         let session = format!(
-            "socket={address}\nlog={}\n",
-            log.to_string_lossy()
+            "socket={address}\nlog={}\nstats={}\n",
+            log.to_string_lossy(),
+            stats.to_string_lossy()
         );
         std::fs::write(dir.join("session.txt"), session)
             .map_err(|error| error.to_string())?;
-        let _ = game_id;
         Ok(LayerConfig {
             dir,
             socket: PathBuf::from(address.to_string()),
             gl_library: PathBuf::new(),
+            stats,
             library: runtime,
         })
     }
@@ -104,10 +198,15 @@ pub fn prepare(app: &tauri::AppHandle, game_id: &str) -> Result<LayerConfig, Str
             safe_id(game_id)
         ));
         let _ = std::fs::remove_file(&socket);
+        let stats = dir.join(format!("stats-{}", safe_id(game_id)));
+        for suffix in ["", ".gl", ".vk", ".dx"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", stats.display()));
+        }
         Ok(LayerConfig {
             dir,
             socket,
             gl_library: gl_runtime,
+            stats,
             library: runtime,
         })
     }
@@ -336,37 +435,546 @@ pub fn inject(pid: u32, library: &Path) -> Result<(), String> {
     result
 }
 
+struct ActiveToast {
+    image: RgbaImage,
+    expires: Instant,
+    seq: u64,
+}
+
+struct HudState {
+    toast: Option<ActiveToast>,
+    toast_seq: u64,
+    fps: Option<u32>,
+    usage: Option<ResourceUsage>,
+}
+
+#[derive(Default)]
+struct SentPanel {
+    key: Option<String>,
+    at: Option<Instant>,
+}
+
+#[derive(Default)]
+struct SentState {
+    toast: SentPanel,
+    hud: SentPanel,
+}
+
+struct SharedSession {
+    socket: PathBuf,
+    scale: f32,
+    stats: Option<PathBuf>,
+    show_fps: bool,
+    show_resources: bool,
+    style: HudStyle,
+    layout: HudLayout,
+    toast_anchor: Anchor,
+    hud_anchor: Anchor,
+    state: Mutex<HudState>,
+    sent: Mutex<SentState>,
+    stop: AtomicBool,
+    wake: Condvar,
+}
+
+/// Supervisa el HUD dentro del juego: muestrea recursos, lee los FPS que
+/// escriben las capas nativas y envía a la capa una imagen compuesta con el
+/// toast activo y el propio HUD.
+pub struct OverlaySession {
+    shared: Arc<SharedSession>,
+}
+
+impl OverlaySession {
+    pub fn start(
+        socket: PathBuf,
+        scale: f32,
+        stats: PathBuf,
+        show_fps: bool,
+        show_resources: bool,
+        style: &str,
+        layout: &str,
+        toast_position: &str,
+        hud_position: &str,
+        game: Game,
+        pid: Option<u32>,
+    ) -> Arc<Self> {
+        let scale = scale.clamp(1.0, 3.0);
+        let shared = Arc::new(SharedSession {
+            socket,
+            scale,
+            stats: Some(stats),
+            show_fps,
+            show_resources,
+            style: HudStyle::from_name(style),
+            layout: HudLayout::from_name(layout),
+            toast_anchor: Anchor::from_name(toast_position),
+            hud_anchor: Anchor::from_name(hud_position),
+            state: Mutex::new(HudState {
+                toast: None,
+                toast_seq: 0,
+                fps: None,
+                usage: None,
+            }),
+            sent: Mutex::new(SentState::default()),
+            stop: AtomicBool::new(false),
+            wake: Condvar::new(),
+        });
+        let weak = Arc::downgrade(&shared);
+        std::thread::spawn(move || run_session(weak, game, pid));
+        Arc::new(Self { shared })
+    }
+
+    pub fn notify(&self, title: &str, message: &str, image: Option<&Path>) -> Result<(), String> {
+        let rendered = toast_image(title, message, image, self.shared.scale)?;
+        let seq = {
+            let mut state = self.shared.state.lock().map_err(|_| "estado del overlay bloqueado")?;
+            state.toast_seq += 1;
+            let seq = state.toast_seq;
+            state.toast = Some(ActiveToast {
+                image: rendered,
+                expires: Instant::now() + Duration::from_millis(TOAST_TTL_MS as u64),
+                seq,
+            });
+            seq
+        };
+        let result = flush_session(&self.shared, true);
+        if result.is_err() {
+            if let Ok(mut state) = self.shared.state.lock() {
+                if state.toast.as_ref().map(|toast| toast.seq) == Some(seq) {
+                    state.toast = None;
+                }
+            }
+        }
+        result
+    }
+}
+
+impl Drop for OverlaySession {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.wake.notify_all();
+    }
+}
+
+fn run_session(weak: Weak<SharedSession>, game: Game, pid: Option<u32>) {
+    let mut sampler = ResourceSampler::new();
+    let mut last_error = String::new();
+    while let Some(shared) = weak.upgrade() {
+        if shared.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let fps = if shared.show_fps {
+            shared.stats.as_deref().and_then(read_fps)
+        } else {
+            None
+        };
+        let usage = if shared.show_resources {
+            sampler.sample(&game, pid)
+        } else {
+            None
+        };
+        {
+            let Ok(mut state) = shared.state.lock() else {
+                break;
+            };
+            if state
+                .toast
+                .as_ref()
+                .map(|toast| toast.expires <= Instant::now())
+                .unwrap_or(false)
+            {
+                state.toast = None;
+            }
+            state.fps = fps;
+            state.usage = usage;
+        }
+        if let Err(error) = flush_session(&shared, false) {
+            if error != last_error {
+                last_error = error;
+            }
+        } else {
+            last_error.clear();
+        }
+        let Ok(state) = shared.state.lock() else {
+            break;
+        };
+        let guard = shared
+            .wake
+            .wait_timeout(state, HUD_REFRESH)
+            .ok()
+            .map(|(guard, _)| guard);
+        drop(guard);
+    }
+}
+
+fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
+    let Ok(mut sent) = shared.sent.lock() else {
+        return Err("estado de envío bloqueado".into());
+    };
+    let (toast_payload, hud_payload) = {
+        let Ok(state) = shared.state.lock() else {
+            return Err("estado del HUD bloqueado".into());
+        };
+        let now = Instant::now();
+        let toast = state
+            .toast
+            .as_ref()
+            .filter(|toast| toast.expires > now)
+            .map(|toast| (toast.image.clone(), toast.seq));
+        let lines = hud_lines(
+            shared.show_fps,
+            state.fps,
+            shared.show_resources,
+            state.usage,
+            shared.layout,
+        );
+        let hud = if lines.is_empty() {
+            None
+        } else {
+            render_hud(&lines, shared.scale, shared.style)
+                .map(|image| (image, lines.join("|")))
+        };
+        (toast, hud)
+    };
+    let now = Instant::now();
+    let attempts = if force {
+        if cfg!(windows) { 4 } else { 40 }
+    } else {
+        1
+    };
+    let send_panel = |slot: usize,
+                      anchor: Anchor,
+                      key: String,
+                      image: &RgbaImage,
+                      ttl: u32,
+                      entry: &mut SentPanel|
+     -> Result<(), String> {
+        let force_now = force && slot == 0;
+        if !force_now
+            && entry.key.as_deref() == Some(key.as_str())
+            && entry
+                .at
+                .map(|at| now.duration_since(at) < HUD_KEEPALIVE)
+                .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        send_image(
+            &shared.socket,
+            image,
+            shared.scale,
+            ttl,
+            slot,
+            anchor.index(),
+            attempts,
+        )?;
+        entry.key = Some(key);
+        entry.at = Some(now);
+        Ok(())
+    };
+    if let Some((image, seq)) = toast_payload {
+        send_panel(
+            0,
+            shared.toast_anchor,
+            seq.to_string(),
+            &image,
+            TOAST_TTL_MS,
+            &mut sent.toast,
+        )?;
+    }
+    if let Some((image, key)) = hud_payload {
+        send_panel(
+            1,
+            shared.hud_anchor,
+            key,
+            &image,
+            HUD_TTL_MS,
+            &mut sent.hud,
+        )?;
+    }
+    Ok(())
+}
+
+fn hud_lines(
+    show_fps: bool,
+    fps: Option<u32>,
+    show_resources: bool,
+    usage: Option<ResourceUsage>,
+    layout: HudLayout,
+) -> Vec<String> {
+    let fps = show_fps.then(|| {
+        format!(
+            "FPS {}",
+            fps.map(|value| value.to_string())
+                .unwrap_or_else(|| "--".into())
+        )
+    });
+    let (cpu, ram) = if show_resources {
+        match usage {
+            Some(usage) => (
+                format!("CPU {:.0}%", usage.cpu_percent),
+                format!("RAM {}", format_bytes(usage.memory_bytes)),
+            ),
+            None => ("CPU --".into(), "RAM --".into()),
+        }
+    } else {
+        (String::new(), String::new())
+    };
+    match layout {
+        HudLayout::Default => {
+            let mut lines = Vec::new();
+            if let Some(fps) = fps {
+                lines.push(fps);
+            }
+            if show_resources {
+                lines.push(format!("{cpu}   {ram}"));
+            }
+            lines
+        }
+        HudLayout::Row => {
+            let mut parts = Vec::new();
+            if let Some(fps) = fps {
+                parts.push(fps);
+            }
+            if show_resources {
+                parts.extend([cpu, ram]);
+            }
+            if parts.is_empty() {
+                Vec::new()
+            } else {
+                vec![parts.join("   ")]
+            }
+        }
+        HudLayout::Column => {
+            let mut lines = Vec::new();
+            if let Some(fps) = fps {
+                lines.push(fps);
+            }
+            if show_resources {
+                lines.extend([cpu, ram]);
+            }
+            lines
+        }
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes / GB)
+    } else {
+        format!("{:.0} MB", bytes / MB)
+    }
+}
+
+fn read_fps(base: &Path) -> Option<u32> {
+    let now = SystemTime::now();
+    let mut best: Option<u32> = None;
+    for suffix in ["gl", "vk", "dx"] {
+        let mut name = base.as_os_str().to_os_string();
+        name.push(".");
+        name.push(suffix);
+        let path = PathBuf::from(name);
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let fresh = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .map(|age| age < Duration::from_secs(3))
+            .unwrap_or(false);
+        if !fresh {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(fps) = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("fps="))
+            .and_then(|value| value.trim().parse::<u32>().ok())
+        {
+            best = Some(best.map_or(fps, |current| current.max(fps)));
+        }
+    }
+    best
+}
+
+thread_local! {
+    static HUD_FONTS: RefCell<Option<(FontVec, FontVec)>> = const { RefCell::new(None) };
+}
+
+fn render_hud(lines: &[String], scale: f32, style: HudStyle) -> Option<RgbaImage> {
+    HUD_FONTS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            let regular = load_font(false).ok()?;
+            let bold = load_font(true).ok()?;
+            *slot = Some((regular, bold));
+        }
+        let (regular, _bold) = slot.as_ref()?;
+        let px = 13.0 * scale;
+        let line_height = 22.0 * scale;
+        let (pad_x, pad_y, min_width) = match style {
+            HudStyle::Minimal => (6.0 * scale, 4.0 * scale, 0.0),
+            _ => (14.0 * scale, 9.0 * scale, 120.0 * scale),
+        };
+        let widest = lines
+            .iter()
+            .map(|line| text_width(regular, line, px))
+            .fold(0.0_f32, f32::max);
+        let width = (widest + pad_x * 2.0).max(min_width).ceil() as u32;
+        let height = (pad_y * 2.0 + line_height * lines.len() as f32).ceil() as u32;
+        let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
+        let radius = HUD_RADIUS * scale;
+        match style {
+            HudStyle::Glass => draw_round_rect(
+                &mut canvas,
+                0.0,
+                0.0,
+                width as f32,
+                height as f32,
+                radius,
+                [20, 20, 26, 220],
+            ),
+            HudStyle::Solid => draw_round_rect(
+                &mut canvas,
+                0.0,
+                0.0,
+                width as f32,
+                height as f32,
+                radius,
+                [12, 12, 16, 252],
+            ),
+            HudStyle::Outline => {
+                draw_round_rect(
+                    &mut canvas,
+                    0.0,
+                    0.0,
+                    width as f32,
+                    height as f32,
+                    radius,
+                    [255, 255, 255, 80],
+                );
+                let border = (1.0 * scale).max(1.0);
+                draw_round_rect(
+                    &mut canvas,
+                    border,
+                    border,
+                    width as f32 - border * 2.0,
+                    height as f32 - border * 2.0,
+                    (radius - border).max(0.0),
+                    [16, 16, 22, 225],
+                );
+            }
+            HudStyle::Minimal => {}
+        }
+        let text_color = match style {
+            HudStyle::Minimal => [255, 255, 255, 255],
+            _ => [244, 244, 250, 255],
+        };
+        for (index, line) in lines.iter().enumerate() {
+            let baseline = pad_y + line_height * index as f32 + 15.5 * scale;
+            if style == HudStyle::Minimal {
+                let shadow = [0, 0, 0, 210];
+                let offset = scale.max(1.0);
+                for (dx, dy) in [
+                    (-offset, 0.0),
+                    (offset, 0.0),
+                    (0.0, -offset),
+                    (0.0, offset),
+                    (0.0, offset * 1.5),
+                ] {
+                    draw_text(
+                        &mut canvas,
+                        regular,
+                        line,
+                        pad_x + dx,
+                        baseline + dy,
+                        px,
+                        shadow,
+                        width as f32 - pad_x * 2.0,
+                    );
+                }
+            }
+            draw_text(
+                &mut canvas,
+                regular,
+                line,
+                pad_x,
+                baseline,
+                px,
+                text_color,
+                width as f32 - pad_x * 2.0,
+            );
+        }
+        Some(canvas)
+    })
+}
+
+fn text_width(font: &FontVec, text: &str, px: f32) -> f32 {
+    let scaled = font.as_scaled(PxScale::from(px));
+    text.chars()
+        .map(|ch| scaled.h_advance(font.glyph_id(ch)))
+        .sum()
+}
+
 pub fn send_toast(
     socket: &Path,
     title: &str,
     message: &str,
     image: Option<&Path>,
+    anchor: &str,
     scale: f32,
 ) -> Result<(), String> {
+    let scale = scale.clamp(1.0, 3.0);
+    let rgba = toast_image(title, message, image, scale)?;
+    send_image(
+        socket,
+        &rgba,
+        scale,
+        TOAST_TTL_MS,
+        0,
+        Anchor::from_name(anchor).index(),
+        if cfg!(windows) { 4 } else { 40 },
+    )
+}
+
+fn send_image(
+    socket: &Path,
+    rgba: &RgbaImage,
+    scale: f32,
+    ttl: u32,
+    slot: usize,
+    anchor: u8,
+    attempts: usize,
+) -> Result<(), String> {
+    let (width, height) = rgba.dimensions();
+    let data = rgba.as_raw().as_slice();
+    let mut header = [0_u8; 36];
+    header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+    header[4..8].copy_from_slice(&VERSION.to_le_bytes());
+    header[8..12].copy_from_slice(&width.to_le_bytes());
+    header[12..16].copy_from_slice(&height.to_le_bytes());
+    header[16..20].copy_from_slice(&ttl.to_le_bytes());
+    header[20..24].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    header[24..28].copy_from_slice(&scale.to_le_bytes());
+    header[28..32].copy_from_slice(&(slot as u32).to_le_bytes());
+    header[32..36].copy_from_slice(&(anchor as u32).to_le_bytes());
+
     #[cfg(windows)]
     {
         use std::io::{Read, Write};
         use std::net::{SocketAddr, TcpStream};
-
-        let scale = scale.clamp(1.0, 3.0);
-        let rgba = toast_image(title, message, image, scale)?;
-        let (width, height) = rgba.dimensions();
-        let data = rgba.into_raw();
-        let mut header = [0_u8; 28];
-        header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
-        header[4..8].copy_from_slice(&VERSION.to_le_bytes());
-        header[8..12].copy_from_slice(&width.to_le_bytes());
-        header[12..16].copy_from_slice(&height.to_le_bytes());
-        header[16..20].copy_from_slice(&3500_u32.to_le_bytes());
-        header[20..24].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        header[24..28].copy_from_slice(&scale.to_le_bytes());
 
         let address: SocketAddr = socket
             .to_string_lossy()
             .parse()
             .map_err(|error| format!("Dirección del overlay no válida: {error}"))?;
         let mut stream = None;
-        for _ in 0..4 {
+        for _ in 0..attempts.clamp(1, 4) {
             match TcpStream::connect_timeout(&address, Duration::from_millis(250)) {
                 Ok(value) => {
                     stream = Some(value);
@@ -384,7 +992,7 @@ pub fn send_toast(
             .ok();
         stream
             .write_all(&header)
-            .and_then(|_| stream.write_all(&data))
+            .and_then(|_| stream.write_all(data))
             .map_err(|error| error.to_string())?;
         let mut ack = [0_u8; 1];
         stream
@@ -398,7 +1006,7 @@ pub fn send_toast(
 
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (socket, title, message, image, scale);
+        let _ = (socket, data, attempts);
         return Err("El socket del overlay no está disponible en este sistema".into());
     }
 
@@ -407,27 +1015,19 @@ pub fn send_toast(
         use std::io::{Read, Write};
         use std::os::unix::net::UnixStream;
 
-        let scale = scale.clamp(1.0, 3.0);
-        let rgba = toast_image(title, message, image, scale)?;
-        let (width, height) = rgba.dimensions();
-        let data = rgba.into_raw();
-        let mut header = [0_u8; 28];
-        header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
-        header[4..8].copy_from_slice(&VERSION.to_le_bytes());
-        header[8..12].copy_from_slice(&width.to_le_bytes());
-        header[12..16].copy_from_slice(&height.to_le_bytes());
-        header[16..20].copy_from_slice(&3500_u32.to_le_bytes());
-        header[20..24].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        header[24..28].copy_from_slice(&scale.to_le_bytes());
-
         let mut stream = None;
-        for _ in 0..40 {
+        for _ in 0..attempts.max(1) {
             match UnixStream::connect(socket) {
                 Ok(value) => {
                     stream = Some(value);
                     break;
                 }
-                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => {
+                    if attempts <= 1 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
             }
         }
         let mut stream = stream.ok_or("El overlay del juego no está disponible")?;
@@ -439,7 +1039,7 @@ pub fn send_toast(
             .ok();
         stream
             .write_all(&header)
-            .and_then(|_| stream.write_all(&data))
+            .and_then(|_| stream.write_all(data))
             .map_err(|error| error.to_string())?;
         let mut ack = [0_u8; 1];
         stream
@@ -753,5 +1353,97 @@ mod tests {
             safe_id("steam:123")
         ));
         assert!(path.to_string_lossy().contains("steam_123"));
+    }
+
+    #[test]
+    fn hud_formatea_fps_recursos_y_bytes() {
+        let usage = ResourceUsage {
+            cpu_percent: 37.4,
+            memory_bytes: 2 * 1024 * 1024 * 1024,
+        };
+        let lines = hud_lines(true, Some(144), true, Some(usage), HudLayout::Default);
+        assert_eq!(lines[0], "FPS 144");
+        assert_eq!(lines[1], "CPU 37%   RAM 2.0 GB");
+        assert_eq!(
+            hud_lines(true, None, false, None, HudLayout::Default),
+            vec!["FPS --"]
+        );
+        assert_eq!(format_bytes(512 * 1024 * 1024), "512 MB");
+    }
+
+    #[test]
+    fn hud_respeta_la_distribucion_elegida() {
+        let usage = ResourceUsage {
+            cpu_percent: 37.4,
+            memory_bytes: 2 * 1024 * 1024 * 1024,
+        };
+        assert_eq!(
+            hud_lines(true, Some(144), true, Some(usage), HudLayout::Row),
+            vec!["FPS 144   CPU 37%   RAM 2.0 GB"]
+        );
+        assert_eq!(
+            hud_lines(true, Some(144), true, Some(usage), HudLayout::Column),
+            vec!["FPS 144", "CPU 37%", "RAM 2.0 GB"]
+        );
+        assert_eq!(HudLayout::from_name("row"), HudLayout::Row);
+        assert_eq!(HudLayout::from_name("column"), HudLayout::Column);
+        assert_eq!(HudLayout::from_name("otro"), HudLayout::Default);
+    }
+
+    #[test]
+    fn hud_se_dibuja_con_transparencia() {
+        let image =
+            render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass).expect("fuente del sistema");
+        assert!(image.width() >= 120);
+        assert!(image.height() >= 40);
+        assert!(image.pixels().any(|pixel| pixel[3] > 0));
+        assert!(image.pixels().any(|pixel| pixel[3] == 0));
+    }
+
+    #[test]
+    fn hud_por_defecto_sin_borde_y_radio_18() {
+        let image = render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass).unwrap();
+        let top = image.get_pixel(image.width() / 2, 0);
+        assert_eq!(top[3], 220);
+        assert_eq!(top[0], 20);
+        assert_eq!(image.get_pixel(1, 8)[3], 0);
+    }
+
+    #[test]
+    fn estilos_alternativos_del_hud() {
+        assert_eq!(HudStyle::from_name("solid"), HudStyle::Solid);
+        assert_eq!(HudStyle::from_name("outline"), HudStyle::Outline);
+        assert_eq!(HudStyle::from_name("minimal"), HudStyle::Minimal);
+        assert_eq!(HudStyle::from_name("desconocido"), HudStyle::Glass);
+
+        let outline = render_hud(&["FPS 60".into()], 1.0, HudStyle::Outline).unwrap();
+        let border = outline.get_pixel(outline.width() / 2, 0);
+        assert!(border[0] > 200);
+        assert!(border[3] > 40);
+
+        let solid = render_hud(&["FPS 60".into()], 1.0, HudStyle::Solid).unwrap();
+        assert_eq!(solid.get_pixel(solid.width() / 2, 0)[3], 252);
+
+        let minimal = render_hud(&["FPS 60".into()], 1.0, HudStyle::Minimal).unwrap();
+        assert_eq!(minimal.get_pixel(0, 0)[3], 0);
+        assert!(minimal.pixels().any(|pixel| pixel[3] > 0));
+    }
+
+    #[test]
+    fn interpreta_anclas_del_overlay() {
+        assert_eq!(Anchor::from_name("top_left").index(), 0);
+        assert_eq!(Anchor::from_name("center").index(), 4);
+        assert_eq!(Anchor::from_name("bottom_right").index(), 8);
+        assert_eq!(Anchor::from_name("desconocido").index(), 0);
+    }
+
+    #[test]
+    fn lee_los_fps_mas_altos_de_las_capas() {
+        let base = std::env::temp_dir().join(format!("auera-fps-{}", std::process::id()));
+        std::fs::write(format!("{}.vk", base.display()), "fps=59\n").unwrap();
+        std::fs::write(format!("{}.gl", base.display()), "fps=12\n").unwrap();
+        assert_eq!(read_fps(&base), Some(59));
+        let _ = std::fs::remove_file(format!("{}.vk", base.display()));
+        let _ = std::fs::remove_file(format!("{}.gl", base.display()));
     }
 }

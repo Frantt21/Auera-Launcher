@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod common;
 mod render;
 
-use common::{current_toast, log, mark_rendered, start_socket_server};
+use common::{current_panels, log, mark_rendered, record_frame, start_socket_server};
 use render::{extract_device, DxRenderer};
 
 type PresentFn = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
@@ -242,14 +242,15 @@ unsafe fn draw_for(this: *mut c_void) {
     if FAILED.load(Ordering::Acquire) {
         return;
     }
-    let Some(toast) = current_toast() else {
+    let panels = current_panels();
+    let Some(last_id) = panels.iter().map(|panel| panel.id).max() else {
         return;
     };
     let swapchain = std::mem::ManuallyDrop::new(Interface::from_raw(this));
     let (device, context) = match extract_device(&swapchain) {
         Ok(value) => value,
         Err(error) => {
-            note_error(toast.id, &error);
+            note_error(last_id, &error);
             return;
         }
     };
@@ -266,23 +267,25 @@ unsafe fn draw_for(this: *mut c_void) {
         match DxRenderer::new(device, context) {
             Ok(renderer) => *guard = Some(renderer),
             Err(error) => {
-                note_error(toast.id, &error);
+                note_error(last_id, &error);
                 return;
             }
         }
     }
     if let Some(renderer) = guard.as_mut() {
-        match renderer.draw(&swapchain, &toast) {
+        match renderer.draw(&swapchain, &panels) {
             Ok(()) => {
                 FAILURES.store(0, Ordering::Release);
-                mark_rendered(toast.id);
-                if LAST_DRAW_ID.swap(toast.id, Ordering::AcqRel) != toast.id {
-                    log(&format!("dx: toast {} dibujado", toast.id));
+                for panel in &panels {
+                    mark_rendered(panel.id);
+                }
+                if LAST_DRAW_ID.swap(last_id, Ordering::AcqRel) != last_id {
+                    log(&format!("dx: paneles dibujados hasta {}", last_id));
                 }
             }
             Err(error) => {
                 *guard = None;
-                note_error(toast.id, &error);
+                note_error(last_id, &error);
             }
         }
     }
@@ -321,6 +324,7 @@ unsafe extern "system" fn present_hook(
     flags: DXGI_PRESENT,
 ) -> HRESULT {
     let original = original_present(this);
+    record_frame("dx");
     run_draw(this);
     match original {
         Some(present) => present(this, sync_interval, flags),
@@ -335,6 +339,7 @@ unsafe extern "system" fn present1_hook(
     parameters: *const DXGI_PRESENT_PARAMETERS,
 ) -> HRESULT {
     let original = original_present1(this);
+    record_frame("dx");
     run_draw(this);
     match original {
         Some(present) => present(this, sync_interval, flags, parameters),
