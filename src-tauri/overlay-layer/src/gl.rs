@@ -169,6 +169,7 @@ struct Saved {
     framebuffer: Option<i32>,
     framebuffer_srgb: Option<bool>,
     vao: Option<i32>,
+    sampler: Option<i32>,
 }
 
 #[no_mangle]
@@ -177,7 +178,13 @@ pub unsafe extern "C" fn glXSwapBuffers(display: *mut c_void, drawable: libc::c_
     if let Some(toast) = current_toast() {
         draw_toast(&toast);
     }
-    if let Some(next) = *NEXT_GLX.get_or_init(|| load_next::<GlxSwapBuffers>(c"glXSwapBuffers")) {
+    if let Some(next) = *NEXT_GLX.get_or_init(|| {
+        let next = load_next::<GlxSwapBuffers>(c"glXSwapBuffers", c"libGL.so.1");
+        if next.is_none() {
+            log("gl: no se encontró glXSwapBuffers real");
+        }
+        next
+    }) {
         next(display, drawable);
     }
 }
@@ -191,7 +198,13 @@ pub unsafe extern "C" fn eglSwapBuffers(
     if let Some(toast) = current_toast() {
         draw_toast(&toast);
     }
-    if let Some(next) = *NEXT_EGL.get_or_init(|| load_next::<EglSwapBuffers>(c"eglSwapBuffers")) {
+    if let Some(next) = *NEXT_EGL.get_or_init(|| {
+        let next = load_next::<EglSwapBuffers>(c"eglSwapBuffers", c"libEGL.so.1");
+        if next.is_none() {
+            log("gl: no se encontró eglSwapBuffers real");
+        }
+        next
+    }) {
         next(display, surface)
     } else {
         0
@@ -247,18 +260,22 @@ impl GlState {
             let raw = symbol(*handle, c"eglGetProcAddress");
             (!raw.is_null()).then(|| std::mem::transmute::<*mut c_void, GetProcAddress>(raw))
         });
+        let glx_context = context_from(&handles, c"glXGetCurrentContext");
+        let egl_context = context_from(&handles, c"eglGetCurrentContext");
+        let prefer_egl = !egl_context.is_null() && glx_context.is_null();
+        log(&format!(
+            "gl: loader {} (glx={} egl={})",
+            if prefer_egl { "EGL" } else { "GLX" },
+            !glx_context.is_null(),
+            !egl_context.is_null()
+        ));
         let loader = |name: &str| {
             let Ok(name) = CString::new(name) else {
                 return std::ptr::null();
             };
-            if let Some(gpa) = gpa {
-                let pointer = gpa(name.as_ptr() as *const u8);
-                if !pointer.is_null() {
-                    return pointer;
-                }
-            }
-            if let Some(egpa) = egpa {
-                let pointer = egpa(name.as_ptr() as *const u8);
+            let loaders = if prefer_egl { [egpa, gpa] } else { [gpa, egpa] };
+            for loader in loaders.into_iter().flatten() {
+                let pointer = loader(name.as_ptr() as *const u8);
                 if !pointer.is_null() {
                     return pointer;
                 }
@@ -308,7 +325,13 @@ impl GlState {
         } else {
             None
         };
-        let context = current_context(&handles);
+        let context = if prefer_egl {
+            egl_context
+        } else if !glx_context.is_null() {
+            glx_context
+        } else {
+            egl_context
+        };
         Ok(Self {
             gl,
             handles,
@@ -362,6 +385,9 @@ impl GlState {
         gl.pixel_store_i32(glow::UNPACK_SKIP_PIXELS, 0);
 
         gl.active_texture(glow::TEXTURE0);
+        if self.major > 3 || (self.major == 3 && self.minor >= 3) {
+            gl.bind_sampler(0, None);
+        }
         gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
         if self.texture_id != toast.id {
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
@@ -420,6 +446,8 @@ impl Saved {
         let active_texture = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
         gl.active_texture(glow::TEXTURE0);
         let texture0 = gl.get_parameter_i32(glow::TEXTURE_BINDING_2D);
+        let sampler = (major > 3 || (major == 3 && minor >= 3))
+            .then(|| gl.get_parameter_i32(glow::SAMPLER_BINDING));
         gl.active_texture(active_texture as u32);
         Self {
             blend: gl.is_enabled(glow::BLEND),
@@ -448,6 +476,7 @@ impl Saved {
             framebuffer: (major >= 3).then(|| gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING)),
             framebuffer_srgb: (major >= 3).then(|| gl.is_enabled(glow::FRAMEBUFFER_SRGB)),
             vao: (major >= 3).then(|| gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING)),
+            sampler,
         }
     }
 
@@ -473,6 +502,9 @@ impl Saved {
         gl.use_program(nz(self.program).map(glow::NativeProgram));
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, nz(self.texture0).map(glow::NativeTexture));
+        if let Some(sampler) = self.sampler {
+            gl.bind_sampler(0, nz(sampler).map(glow::NativeSampler));
+        }
         gl.active_texture(self.active_texture as u32);
         gl.bind_buffer(glow::ARRAY_BUFFER, nz(self.array_buffer).map(glow::NativeBuffer));
         if let Some(unpack_buffer) = self.unpack_buffer {
@@ -518,12 +550,36 @@ fn nz(raw: i32) -> Option<NonZeroU32> {
     NonZeroU32::new(raw as u32)
 }
 
-unsafe fn load_next<T: Copy>(name: &CStr) -> Option<T> {
-    let raw = symbol(libc::RTLD_NEXT, name);
+unsafe fn load_next<T: Copy>(name: &CStr, library: &CStr) -> Option<T> {
+    let mut raw = symbol(libc::RTLD_NEXT, name);
+    if raw.is_null() {
+        // El juego puede cargar libGL/libEGL con dlopen(RTLD_LOCAL), fuera del
+        // ámbito global que busca RTLD_NEXT. Resolver desde la biblioteca real.
+        let handle = libc::dlopen(library.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        if !handle.is_null() {
+            raw = symbol(handle, name);
+        }
+    }
     if raw.is_null() {
         return None;
     }
     Some(std::mem::transmute_copy::<*mut c_void, T>(&raw))
+}
+
+unsafe fn context_from(handles: &[*mut c_void], name: &CStr) -> *mut c_void {
+    for handle in handles {
+        let raw = symbol(*handle, name);
+        if raw.is_null() {
+            continue;
+        }
+        let get_context =
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *mut c_void>(raw);
+        let context = get_context();
+        if !context.is_null() {
+            return context;
+        }
+    }
+    std::ptr::null_mut()
 }
 
 unsafe fn current_context(handles: &[*mut c_void]) -> *mut c_void {
