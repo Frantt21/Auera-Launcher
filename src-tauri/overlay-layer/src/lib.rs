@@ -10,7 +10,7 @@ use ash::vk::Handle;
 mod common;
 mod render;
 
-use common::{current_toast, log, start_socket_server};
+use common::{current_panels, log, record_frame, start_socket_server};
 
 type PfnGetInstanceProcAddr = unsafe extern "system" fn(
     instance: vk::Instance,
@@ -739,6 +739,7 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
     queue: vk::Queue,
     present_info: *const vk::PresentInfoKHR,
 ) -> vk::Result {
+    record_frame("vk");
     let Some(present_info) = present_info.as_ref() else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -763,7 +764,8 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
     ) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    if let Some(toast) = current_toast() {
+    let panels = current_panels();
+    if !panels.is_empty() {
         if present_info.swapchain_count > 0
             && !present_info.p_swapchains.is_null()
             && !present_info.p_image_indices.is_null()
@@ -784,7 +786,7 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
                                     continue;
                                 }
                                 if let Err(error) =
-                                    renderer.draw(&ash, queue, image, &toast, &[])
+                                    renderer.draw(&ash, queue, image, &panels, &[])
                                 {
                                     log(&format!("present: {error}"));
                                 }

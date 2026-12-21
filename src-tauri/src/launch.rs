@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use crate::model::{Game, Source};
@@ -16,6 +16,7 @@ pub struct LaunchOptions {
     pub overlay_vulkan: bool,
     pub overlay_layer_dir: Option<PathBuf>,
     pub overlay_socket: Option<PathBuf>,
+    pub overlay_stats: Option<PathBuf>,
     pub overlay_gl_library: Option<PathBuf>,
 }
 
@@ -31,6 +32,7 @@ impl Default for LaunchOptions {
             overlay_vulkan: true,
             overlay_layer_dir: None,
             overlay_socket: None,
+            overlay_stats: None,
             overlay_gl_library: None,
         }
     }
@@ -101,6 +103,7 @@ fn scrub_external_env(command: &mut Command) {
         "VK_ADD_IMPLICIT_LAYER_PATH",
         "AUERA_OVERLAY",
         "AUERA_OVERLAY_SOCKET",
+        "AUERA_OVERLAY_STATS",
         "AUERA_OVERLAY_LOG",
         "STEAM_COMPAT_DATA_PATH",
         "STEAM_COMPAT_CLIENT_INSTALL_PATH",
@@ -267,6 +270,12 @@ fn overlay_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
         "AUERA_OVERLAY_LOG".into(),
         dir.join("auera-overlay.log").to_string_lossy().to_string(),
     ));
+    if let Some(stats) = &options.overlay_stats {
+        env.push((
+            "AUERA_OVERLAY_STATS".into(),
+            stats.to_string_lossy().to_string(),
+        ));
+    }
     if let Some(library) = &options.overlay_gl_library {
         if !library.to_string_lossy().contains(' ') {
             let mut libraries = vec![library.to_string_lossy().to_string()];
@@ -446,11 +455,15 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
     if !options.wine_debug.trim().is_empty() {
         env.push(("WINEDEBUG".into(), options.wine_debug.clone()));
     }
-    if !options.wine_dll_overrides.trim().is_empty() {
-        env.push((
-            "WINEDLLOVERRIDES".into(),
-            options.wine_dll_overrides.clone(),
-        ));
+    let mut overrides = options.wine_dll_overrides.trim().to_string();
+    if rdr2_needs_builtin_vulkan(&executable) && !has_dll_override(&overrides, "vulkan-1") {
+        if !overrides.is_empty() {
+            overrides.push(';');
+        }
+        overrides.push_str("vulkan-1=n,b");
+    }
+    if !overrides.is_empty() {
+        env.push(("WINEDLLOVERRIDES".into(), overrides));
     }
     env.extend(source_env(game));
     mangohud_env(&mut env, options);
@@ -467,6 +480,29 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
         mangohud: options.mangohud && cfg!(unix),
         kind: PlanKind::Direct,
     })
+}
+
+fn has_dll_override(overrides: &str, dll: &str) -> bool {
+    overrides.split(';').any(|entry| {
+        entry
+            .split('=')
+            .next()
+            .map(|name| name.trim().eq_ignore_ascii_case(dll))
+            .unwrap_or(false)
+    })
+}
+
+fn rdr2_needs_builtin_vulkan(executable: &Path) -> bool {
+    let Some(name) = executable.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("rdr2.exe") && !name.eq_ignore_ascii_case("launcher.exe") {
+        return false;
+    }
+    executable
+        .parent()
+        .map(|dir| dir.join("RDR2.exe").is_file())
+        .unwrap_or(false)
 }
 
 fn native(
@@ -590,6 +626,7 @@ mod tests {
             vulkan_overlay: true,
             overlay_layer_dir: Some(PathBuf::from("/tmp/auera-layer")),
             overlay_socket: Some(PathBuf::from("/tmp/auera.sock")),
+            overlay_stats: Some(PathBuf::from("/tmp/auera-stats")),
             overlay_gl_library: Some(PathBuf::from("/tmp/auera-layer/libauera_overlay_gl.so")),
             ..Default::default()
         };
@@ -598,6 +635,10 @@ mod tests {
         assert!(env.contains(&(
             "AUERA_OVERLAY_SOCKET".into(),
             "/tmp/auera.sock".into()
+        )));
+        assert!(env.contains(&(
+            "AUERA_OVERLAY_STATS".into(),
+            "/tmp/auera-stats".into()
         )));
         let path = env
             .iter()
@@ -715,6 +756,72 @@ mod tests {
         assert!(plan
             .env
             .contains(&("STEAM_COMPAT_DATA_PATH".into(), "/tmp".into())));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rdr2_fuerza_vulkan_nativo_con_respaldo_builtin() {
+        let dir = std::env::temp_dir().join(format!("auera-rdr2-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("RDR2.exe"), b"").unwrap();
+        let prefix = dir.to_string_lossy().to_string();
+        let mut game = juego(Some(&prefix));
+        game.executable = Some(dir.join("Launcher.exe"));
+        game.proton = Some("Proton".into());
+        let protons = vec![Proton {
+            name: "Proton".into(),
+            dir: PathBuf::from("/tmp"),
+        }];
+        fn override_of(
+            game: &Game,
+            protons: &[Proton],
+            options: &LaunchOptions,
+        ) -> Option<String> {
+            plan(game, protons, options)
+                .expect("plan")
+                .env
+                .into_iter()
+                .find(|(key, _)| key == "WINEDLLOVERRIDES")
+                .map(|(_, value)| value)
+        }
+
+        assert_eq!(
+            override_of(&game, &protons, &LaunchOptions::default()).as_deref(),
+            Some("vulkan-1=n,b")
+        );
+
+        let custom = LaunchOptions {
+            wine_dll_overrides: "d3d11=n,b;vulkan-1=b".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            override_of(&game, &protons, &custom).as_deref(),
+            Some("d3d11=n,b;vulkan-1=b")
+        );
+
+        let other = LaunchOptions {
+            wine_dll_overrides: "d3d11=n,b".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            override_of(&game, &protons, &other).as_deref(),
+            Some("d3d11=n,b;vulkan-1=n,b")
+        );
+
+        game.executable = Some(dir.join("other.exe"));
+        assert_eq!(
+            override_of(&game, &protons, &LaunchOptions::default()),
+            None
+        );
+
+        game.executable = Some(dir.join("RDR2.exe"));
+        assert_eq!(
+            override_of(&game, &protons, &LaunchOptions::default()).as_deref(),
+            Some("vulkan-1=n,b")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

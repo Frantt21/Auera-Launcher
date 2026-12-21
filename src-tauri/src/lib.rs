@@ -15,6 +15,7 @@ pub mod library;
 pub mod minecraft;
 pub mod model;
 pub mod overlay;
+pub mod overlay_metrics;
 pub mod prefix;
 pub mod prefs;
 pub mod process;

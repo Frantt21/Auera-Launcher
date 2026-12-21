@@ -34,7 +34,7 @@
   $: TABS = [
     { key: "general", label: $t("settings.tabGeneral"), icon: "settings" },
     { key: "library", label: $t("settings.tabLibrary"), icon: "library" },
-    { key: "screenshots", label: $t("settings.tabScreenshots"), icon: "camera" },
+    { key: "screenshots", label: $t("settings.tabScreenshots"), icon: "monitor" },
     { key: "controls", label: $t("settings.tabControls"), icon: "gamepad" },
     { key: "appearance", label: $t("settings.tabAppearance"), icon: "image" },
     { key: "integrations", label: $t("settings.tabIntegrations"), icon: "zap" },
@@ -114,6 +114,28 @@
   $: colorOptions = [
     { value: "neutral", label: $t("settings.backgroundColorsNeutral") },
     { value: "accent", label: $t("settings.backgroundColorsAccent") },
+  ];
+  $: overlayStyleOptions = [
+    { value: "glass", label: $t("settings.overlayStyleGlass") },
+    { value: "solid", label: $t("settings.overlayStyleSolid") },
+    { value: "outline", label: $t("settings.overlayStyleOutline") },
+    { value: "minimal", label: $t("settings.overlayStyleMinimal") },
+  ];
+  $: overlayLayoutOptions = [
+    { value: "default", label: $t("settings.overlayLayoutDefault") },
+    { value: "row", label: $t("settings.overlayLayoutRow") },
+    { value: "column", label: $t("settings.overlayLayoutColumn") },
+  ];
+  $: overlayPositionOptions = [
+    { value: "top_left", label: $t("settings.overlayPositionTopLeft") },
+    { value: "top_center", label: $t("settings.overlayPositionTopCenter") },
+    { value: "top_right", label: $t("settings.overlayPositionTopRight") },
+    { value: "middle_left", label: $t("settings.overlayPositionMiddleLeft") },
+    { value: "center", label: $t("settings.overlayPositionCenter") },
+    { value: "middle_right", label: $t("settings.overlayPositionMiddleRight") },
+    { value: "bottom_left", label: $t("settings.overlayPositionBottomLeft") },
+    { value: "bottom_center", label: $t("settings.overlayPositionBottomCenter") },
+    { value: "bottom_right", label: $t("settings.overlayPositionBottomRight") },
   ];
   $: fpsOptions = [
     { value: "refresh", label: $t("settings.backgroundFpsRefresh") },
@@ -235,6 +257,21 @@
 
   async function setBackgroundOnGame(value) {
     patchCfg({ background_on_game: value });
+    await save();
+  }
+
+  async function setOverlayStyle(value) {
+    patchCfg({ overlay_style: value });
+    await save();
+  }
+
+  async function setOverlayLayout(value) {
+    patchCfg({ overlay_layout: value });
+    await save();
+  }
+
+  async function setOverlayPosition(key, value) {
+    patchCfg({ [key]: value });
     await save();
   }
 
@@ -631,6 +668,76 @@
           {/if}
         </section>
       {:else if tab === "screenshots"}
+        {#if cfg.screenshots_enabled && cfg.vulkan_overlay}
+          <section class="side-section">
+            <h4><Icon name="gauge" size={16} />{$t("settings.overlayHud")}</h4>
+            <label class="check-row">
+              <input type="checkbox" bind:checked={cfg.overlay_fps} onchange={save} />
+              {$t("settings.overlayFps")}
+            </label>
+            <p class="side-hint">{$t("settings.overlayFpsHint")}</p>
+            <label class="check-row" style="margin-top:12px;">
+              <input type="checkbox" bind:checked={cfg.overlay_resources} onchange={save} />
+              {$t("settings.overlayResources")}
+            </label>
+            <p class="side-hint">{$t("settings.overlayResourcesHint")}</p>
+            <div class="settings-field" style="margin-top:14px;">
+              <span>{$t("settings.overlayStyle")}</span>
+              <div class="hud-style-grid" role="group" aria-label={$t("settings.overlayStyle")}>
+                {#each overlayStyleOptions as option}
+                  <button
+                    type="button"
+                    class="hud-style-card"
+                    class:active={(cfg.overlay_style ?? "glass") === option.value}
+                    aria-pressed={(cfg.overlay_style ?? "glass") === option.value}
+                    onclick={() => setOverlayStyle(option.value)}
+                  >
+                    <span class="hud-style-preview" data-style={option.value}>
+                      <span class="hud-preview-box">
+                        <span class="hud-preview-fps">FPS 144</span>
+                        <span class="hud-preview-res">CPU 37% · RAM 2.0 GB</span>
+                      </span>
+                    </span>
+                    <span class="hud-style-name">{option.label}</span>
+                    <span class="hud-style-check" aria-hidden="true">
+                      <Icon name="check" size={12} />
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <p class="side-hint">{$t("settings.overlayStyleHint")}</p>
+            <label class="settings-field" style="margin-top:14px;">
+              <span>{$t("settings.overlayLayout")}</span>
+              <Dropdown
+                value={cfg.overlay_layout ?? "default"}
+                options={overlayLayoutOptions}
+                onChange={setOverlayLayout}
+              />
+            </label>
+            <p class="side-hint">{$t("settings.overlayLayoutHint")}</p>
+            <div class="settings-grid" style="margin-top:4px;">
+              <label class="settings-field">
+                <span>{$t("settings.overlayToastPosition")}</span>
+                <Dropdown
+                  value={cfg.overlay_toast_position ?? "top_left"}
+                  options={overlayPositionOptions}
+                  onChange={(value) => setOverlayPosition("overlay_toast_position", value)}
+                />
+              </label>
+              <label class="settings-field">
+                <span>{$t("settings.overlayHudPosition")}</span>
+                <Dropdown
+                  value={cfg.overlay_hud_position ?? "top_left"}
+                  options={overlayPositionOptions}
+                  onChange={(value) => setOverlayPosition("overlay_hud_position", value)}
+                />
+              </label>
+            </div>
+            <p class="side-hint">{$t("settings.overlayPositionHint")}</p>
+          </section>
+        {/if}
+
         <section class="side-section">
           <h4><Icon name="camera" size={16} />{$t("settings.screenshots")}</h4>
           <label class="check-row">

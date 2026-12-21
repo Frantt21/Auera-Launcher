@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
 
-use crate::common::Toast;
+use crate::common::{layout_panels, Toast};
 
 const VERTEX_CSO: &[u8] = include_bytes!("../shaders/toast_vs.cso");
 const PIXEL_CSO: &[u8] = include_bytes!("../shaders/toast_ps.cso");
@@ -46,7 +46,7 @@ pub struct DxRenderer {
     depth_stencil: ID3D11DepthStencilState,
     sampler: ID3D11SamplerState,
     targets: HashMap<usize, Target>,
-    texture: Option<ToastTexture>,
+    textures: [Option<ToastTexture>; 2],
 }
 
 struct SavedState {
@@ -196,7 +196,7 @@ impl DxRenderer {
             depth_stencil,
             sampler,
             targets: HashMap::new(),
-            texture: None,
+            textures: [None, None],
         })
     }
 
@@ -205,8 +205,12 @@ impl DxRenderer {
             && self.context_raw == (Interface::as_raw(context) as usize)
     }
 
-    pub unsafe fn draw(&mut self, swapchain: &IDXGISwapChain, toast: &Toast) -> Result<(), String> {
-        if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+    pub unsafe fn draw(
+        &mut self,
+        swapchain: &IDXGISwapChain,
+        panels: &[Toast],
+    ) -> Result<(), String> {
+        if panels.is_empty() {
             return Ok(());
         }
         let texture: ID3D11Texture2D = swapchain
@@ -257,43 +261,52 @@ impl DxRenderer {
             format,
             DXGI_FORMAT_R8G8B8A8_UNORM_SRGB | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
         );
-        let needs_texture = self
-            .texture
-            .as_ref()
-            .map(|texture| {
-                texture.id != toast.id
-                    || texture.width != toast.width
-                    || texture.height != toast.height
-                    || texture.srgb != srgb
-            })
-            .unwrap_or(true);
-        if needs_texture {
-            self.texture = Some(self.create_toast_texture(toast, srgb)?);
+        let positioned = layout_panels(panels, width as f32, height as f32);
+        if positioned.is_empty() {
+            return Ok(());
         }
-        let srv = self
-            .texture
-            .as_ref()
-            .map(|texture| texture.view.clone())
-            .ok_or("textura perdida")?;
-
-        let params: [f32; 8] = [
-            16.0 * toast.scale,
-            16.0 * toast.scale,
-            toast.width as f32,
-            toast.height as f32,
-            width as f32,
-            height as f32,
-            0.0,
-            0.0,
-        ];
-        self.context.UpdateSubresource(
-            &self.constant_buffer,
-            0,
-            None,
-            params.as_ptr() as *const c_void,
-            0,
-            0,
-        );
+        let mut draw_items: Vec<(ID3D11ShaderResourceView, [f32; 8])> =
+            Vec::with_capacity(positioned.len());
+        for panel in &positioned {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            let needs_texture = self
+                .textures[slot]
+                .as_ref()
+                .map(|texture| {
+                    texture.id != toast.id
+                        || texture.width != toast.width
+                        || texture.height != toast.height
+                        || texture.srgb != srgb
+                })
+                .unwrap_or(true);
+            if needs_texture {
+                let texture = self.create_toast_texture(toast, srgb)?;
+                self.textures[slot] = Some(texture);
+            }
+            let srv = self
+                .textures[slot]
+                .as_ref()
+                .map(|texture| texture.view.clone())
+                .ok_or("textura perdida")?;
+            let params: [f32; 8] = [
+                panel.x,
+                panel.y,
+                toast.width as f32,
+                toast.height as f32,
+                width as f32,
+                height as f32,
+                0.0,
+                0.0,
+            ];
+            draw_items.push((srv, params));
+        }
+        if draw_items.is_empty() {
+            return Ok(());
+        }
 
         let saved = SavedState::capture(&self.context);
         let result = (|| -> Result<(), String> {
@@ -312,8 +325,6 @@ impl DxRenderer {
 
             let cb = [Some(self.constant_buffer.clone())];
             self.context.VSSetConstantBuffers(0, Some(&cb));
-            let srv_slots = [Some(srv)];
-            self.context.PSSetShaderResources(0, Some(&srv_slots));
             let sampler = [Some(self.sampler.clone())];
             self.context.PSSetSamplers(0, Some(&sampler));
 
@@ -339,7 +350,19 @@ impl DxRenderer {
             self.context
                 .SetPredication(None::<&ID3D11Predicate>, false);
 
-            self.context.Draw(4, 0);
+            for (srv, params) in &draw_items {
+                self.context.UpdateSubresource(
+                    &self.constant_buffer,
+                    0,
+                    None,
+                    params.as_ptr() as *const c_void,
+                    0,
+                    0,
+                );
+                let srv_slots = [Some(srv.clone())];
+                self.context.PSSetShaderResources(0, Some(&srv_slots));
+                self.context.Draw(4, 0);
+            }
             Ok(())
         })();
         saved.restore(&self.context);

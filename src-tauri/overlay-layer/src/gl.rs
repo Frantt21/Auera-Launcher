@@ -5,7 +5,9 @@ use std::sync::OnceLock;
 
 use glow::HasContext;
 
-use crate::common::{current_toast, log, start_socket_server, Toast};
+use crate::common::{
+    current_panels, layout_panels, log, record_frame, start_socket_server,
+};
 
 type GlxSwapBuffers = unsafe extern "C" fn(*mut c_void, libc::c_ulong);
 type EglSwapBuffers = unsafe extern "C" fn(*mut c_void, *mut c_void) -> libc::c_uint;
@@ -136,8 +138,8 @@ struct GlState {
     program: glow::Program,
     vao: Option<glow::VertexArray>,
     vbo: glow::Buffer,
-    texture: glow::Texture,
-    texture_id: u64,
+    textures: [glow::Texture; 2],
+    texture_ids: [u64; 2],
     context: *mut c_void,
     major: u32,
     minor: u32,
@@ -175,8 +177,9 @@ struct Saved {
 #[no_mangle]
 pub unsafe extern "C" fn glXSwapBuffers(display: *mut c_void, drawable: libc::c_ulong) {
     start_socket_server();
-    if let Some(toast) = current_toast() {
-        draw_toast(&toast);
+    record_frame("gl");
+    if !current_panels().is_empty() {
+        draw_toast();
     }
     if let Some(next) = *NEXT_GLX.get_or_init(|| {
         let next = load_next::<GlxSwapBuffers>(c"glXSwapBuffers", c"libGL.so.1");
@@ -195,8 +198,9 @@ pub unsafe extern "C" fn eglSwapBuffers(
     surface: *mut c_void,
 ) -> libc::c_uint {
     start_socket_server();
-    if let Some(toast) = current_toast() {
-        draw_toast(&toast);
+    record_frame("gl");
+    if !current_panels().is_empty() {
+        draw_toast();
     }
     if let Some(next) = *NEXT_EGL.get_or_init(|| {
         let next = load_next::<EglSwapBuffers>(c"eglSwapBuffers", c"libEGL.so.1");
@@ -211,7 +215,7 @@ pub unsafe extern "C" fn eglSwapBuffers(
     }
 }
 
-fn draw_toast(toast: &Toast) {
+fn draw_toast() {
     if GL_FAILED.with(Cell::get) {
         return;
     }
@@ -235,7 +239,7 @@ fn draw_toast(toast: &Toast) {
             }
         }
         if let Some(state) = slot.as_mut() {
-            unsafe { state.draw(toast) };
+            unsafe { state.draw() };
         }
     });
 }
@@ -303,7 +307,10 @@ impl GlState {
         let vbo = gl
             .create_buffer()
             .map_err(|error| format!("gl buffer: {error}"))?;
-        let texture = gl
+        let texture_a = gl
+            .create_texture()
+            .map_err(|error| format!("gl textura: {error}"))?;
+        let texture_b = gl
             .create_texture()
             .map_err(|error| format!("gl textura: {error}"))?;
         let vertices: [f32; 16] = [
@@ -338,19 +345,26 @@ impl GlState {
             program,
             vao,
             vbo,
-            texture,
-            texture_id: 0,
+            textures: [texture_a, texture_b],
+            texture_ids: [0, 0],
             context,
             major,
             minor,
         })
     }
 
-    unsafe fn draw(&mut self, toast: &Toast) {
-        if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+    unsafe fn draw(&mut self) {
+        let gl = &self.gl;
+        let mut viewport = [0_i32; 4];
+        gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+        let panels = layout_panels(
+            &current_panels(),
+            viewport[2] as f32,
+            viewport[3] as f32,
+        );
+        if panels.is_empty() || viewport[2] <= 0 || viewport[3] <= 0 {
             return;
         }
-        let gl = &self.gl;
         let saved = Saved::capture(gl, self.major, self.minor);
         if self.major >= 3 {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
@@ -388,25 +402,6 @@ impl GlState {
         if self.major > 3 || (self.major == 3 && self.minor >= 3) {
             gl.bind_sampler(0, None);
         }
-        gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-        if self.texture_id != toast.id {
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                toast.width as i32,
-                toast.height as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(toast.data.as_slice())),
-            );
-            self.texture_id = toast.id;
-        }
 
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
         gl.enable_vertex_attrib_array(0);
@@ -415,23 +410,48 @@ impl GlState {
         gl.vertex_attrib_pointer_f32(1, 2, glow::FLOAT, false, 16, 8);
 
         gl.use_program(Some(self.program));
-        let mut viewport = [0_i32; 4];
-        gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
         let viewport_location = gl.get_uniform_location(self.program, "u_viewport");
         let origin_location = gl.get_uniform_location(self.program, "u_origin");
         let size_location = gl.get_uniform_location(self.program, "u_size");
         let texture_location = gl.get_uniform_location(self.program, "u_texture");
         gl.uniform_2_f32_slice(viewport_location.as_ref(), &[viewport[2] as f32, viewport[3] as f32]);
-        gl.uniform_2_f32_slice(
-            origin_location.as_ref(),
-            &[16.0 * toast.scale, 16.0 * toast.scale],
-        );
-        gl.uniform_2_f32_slice(
-            size_location.as_ref(),
-            &[toast.width as f32, toast.height as f32],
-        );
         gl.uniform_1_i32(texture_location.as_ref(), 0);
-        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+
+        for panel in &panels {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.textures[slot]));
+            if self.texture_ids[slot] != toast.id {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA8 as i32,
+                    toast.width as i32,
+                    toast.height as i32,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(toast.data.as_slice())),
+                );
+                self.texture_ids[slot] = toast.id;
+            }
+            gl.uniform_2_f32_slice(
+                origin_location.as_ref(),
+                &[panel.x, panel.y],
+            );
+            gl.uniform_2_f32_slice(
+                size_location.as_ref(),
+                &[toast.width as f32, toast.height as f32],
+            );
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        }
         saved.restore(gl);
         if framebuffer_srgb {
             gl.enable(glow::FRAMEBUFFER_SRGB);
