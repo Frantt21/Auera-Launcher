@@ -218,13 +218,19 @@ pub(crate) fn active_window() -> ActiveWindow {
     };
     let id = id.trim();
     if id.is_empty() || id == "0x0" {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return ActiveWindow::Unknown;
+        }
         return ActiveWindow::Other;
     }
     if let Some(pid) = window_pid(id) {
         return ActiveWindow::Pid(pid);
     }
-    // Algunos escritorios Wayland dejan un id interno en _NET_ACTIVE_WINDOW
-    // cuando el foco está en una ventana Wayland nativa. Sin PID no es el juego.
+    // En Wayland (KDE) _NET_ACTIVE_WINDOW puede ser un id interno sin PID
+    // aunque el juego en pantalla completa tenga el foco real.
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return ActiveWindow::Unknown;
+    }
     ActiveWindow::Other
 }
 
@@ -263,26 +269,25 @@ fn capture_to(path: &Path) -> Result<(), String> {
     {
         let raw = path.to_string_lossy().to_string();
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-        let mut attempts: Vec<(&str, Vec<String>)> = vec![
-            ("spectacle", args(&["-b", "-n", "-a", "-o", &raw])),
-            ("gnome-screenshot", args(&["-w", "-f", &raw])),
-        ];
-        if !wayland {
+        let mut attempts: Vec<(&str, Vec<String>)> = Vec::new();
+        if wayland {
+            // En KDE Wayland, capturar la ventana activa con Spectacle puede
+            // sacar del fullscreen o minimizar el juego; el monitor actual no.
+            attempts.push(("spectacle", args(&["-b", "-n", "-m", "-o", &raw])));
+            attempts.push(("spectacle", args(&["-b", "-n", "-f", "-o", &raw])));
+            attempts.push(("grim", args(&[&raw])));
+        } else {
+            attempts.push(("spectacle", args(&["-b", "-n", "-a", "-o", &raw])));
+            attempts.push(("gnome-screenshot", args(&["-w", "-f", &raw])));
             attempts.push(("xfce4-screenshooter", args(&["-w", "-s", &raw])));
             attempts.push(("scrot", args(&["-u", "-o", &raw])));
             if let Some(id) = active_window_id() {
                 attempts.push(("maim", vec!["-i".to_string(), id.clone(), raw.clone()]));
                 attempts.push(("import", vec!["-window".to_string(), id, raw.clone()]));
             }
-        }
-        // Si no se puede aislar la ventana, usar el monitor actual/principal
-        // antes de caer en una captura de todo el escritorio virtual.
-        attempts.push(("spectacle", args(&["-b", "-n", "-m", "-o", &raw])));
-        if wayland {
-            attempts.push(("grim", args(&[&raw])));
-        }
-        attempts.push(("gnome-screenshot", args(&["-f", &raw])));
-        if !wayland {
+            attempts.push(("spectacle", args(&["-b", "-n", "-m", "-o", &raw])));
+            attempts.push(("spectacle", args(&["-b", "-n", "-f", "-o", &raw])));
+            attempts.push(("gnome-screenshot", args(&["-f", &raw])));
             attempts.push(("xfce4-screenshooter", args(&["-f", "-s", &raw])));
             attempts.push(("maim", args(&[&raw])));
             attempts.push(("scrot", args(&["-o", &raw])));

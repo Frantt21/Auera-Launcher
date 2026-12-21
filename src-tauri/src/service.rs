@@ -433,21 +433,31 @@ impl Service {
             .get(&running.id)
             .cloned()
             .ok_or("Juego no encontrado")?;
+        let foreground = self.game_is_foreground(&game, &running);
+        self.overlay_log(&format!("inicio: pid={:?} foco={foreground:?}", running.pid));
         if self
             .app
             .get_webview_window("main")
             .and_then(|window| window.is_focused().ok())
             .unwrap_or(false)
-            || self.game_is_foreground(&game, &running) == Some(false)
+            || foreground == Some(false)
         {
+            self.overlay_log("omitida: sin foco en el juego");
             return Ok(None);
         }
         // Evita que una notificación anterior salga en la captura de respaldo.
         if let Some(window) = self.app.get_webview_window("notifications") {
             let _ = window.hide();
         }
-        let entry = crate::screenshots::capture(&game)?;
+        let entry = match crate::screenshots::capture(&game) {
+            Ok(entry) => entry,
+            Err(error) => {
+                self.overlay_log(&format!("error: {error}"));
+                return Err(error);
+            }
+        };
         let _ = self.app.emit("screenshot-saved", &entry);
+        self.overlay_log(&format!("guardada: {}", entry.path));
         self.log(format!("Captura guardada: {}", entry.path));
         let thumb = entry.path.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -746,6 +756,19 @@ impl Service {
         let _ = self.app.emit("toast", msg);
     }
 
+    fn overlay_log(&self, msg: &str) {
+        use std::io::Write;
+        let dir = crate::config::data_dir().join("overlay");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("auera-overlay.log"))
+        {
+            let _ = writeln!(file, "[capture pid={}] {msg}", std::process::id());
+        }
+    }
+
     /// Muestra una notificación en la ventana overlay, que sí puede quedar
     /// encima del juego cuando la ventana principal está oculta.
     pub fn notify_overlay(&self, title: &str, message: &str, image: Option<&str>) {
@@ -770,8 +793,12 @@ impl Service {
                 image.map(std::path::Path::new),
                 scale as f32,
             ) {
-                Ok(()) => return,
+                Ok(()) => {
+                    self.overlay_log("toast enviado al juego");
+                    return;
+                }
                 Err(error) => {
+                    self.overlay_log(&format!("toast falló: {error}"));
                     self.log(format!("Overlay: {error}"));
                     // El juego usa una API no soportada (por ejemplo DirectX 12):
                     // no repetir el intento para que la caída sea inmediata.
@@ -1239,6 +1266,7 @@ impl Service {
                 mangohud_config: cfg.mangohud_config.clone(),
                 gamemode: cfg.gamemode,
                 vulkan_overlay: overlay.is_some(),
+                overlay_vulkan: true,
                 overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
                 overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
                 overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
@@ -1473,12 +1501,41 @@ impl Service {
                 return Err(format!("Minecraft: {error}"));
             }
         };
+        #[cfg(target_os = "linux")]
+        let overlay = if self.cfg.lock().unwrap().vulkan_overlay {
+            match crate::overlay::prepare(&self.app, &game.id) {
+                Ok(layer) => Some(layer),
+                Err(error) => {
+                    self.log(format!("Overlay desactivado: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let overlay: Option<crate::overlay::LayerConfig> = None;
+        if let Some(layer) = overlay.as_ref() {
+            self.log(format!(
+                "Overlay preparado: {}",
+                layer.socket.display()
+            ));
+            #[cfg(target_os = "linux")]
+            if let Some(running) = self.running.lock().unwrap().as_mut() {
+                running.overlay_socket = Some(layer.socket.to_string_lossy().to_string());
+            }
+        }
         let options = {
             let cfg = self.cfg.lock().unwrap();
             crate::launch::LaunchOptions {
                 mangohud: cfg.mangohud,
                 mangohud_config: cfg.mangohud_config.clone(),
                 gamemode: cfg.gamemode,
+                vulkan_overlay: overlay.is_some(),
+                overlay_vulkan: false,
+                overlay_layer_dir: overlay.as_ref().map(|layer| layer.dir.clone()),
+                overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
+                overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
                 ..Default::default()
             }
         };

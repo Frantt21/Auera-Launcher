@@ -13,6 +13,7 @@ pub struct LaunchOptions {
     pub mangohud_config: String,
     pub gamemode: bool,
     pub vulkan_overlay: bool,
+    pub overlay_vulkan: bool,
     pub overlay_layer_dir: Option<PathBuf>,
     pub overlay_socket: Option<PathBuf>,
     pub overlay_gl_library: Option<PathBuf>,
@@ -27,6 +28,7 @@ impl Default for LaunchOptions {
             mangohud_config: String::new(),
             gamemode: false,
             vulkan_overlay: false,
+            overlay_vulkan: true,
             overlay_layer_dir: None,
             overlay_socket: None,
             overlay_gl_library: None,
@@ -144,6 +146,7 @@ pub fn apply_to_command(
     options: &LaunchOptions,
 ) {
     mangohud_env(env, options);
+    overlay_env(env, options);
     wrap_command(
         program,
         args,
@@ -277,19 +280,21 @@ fn overlay_env(env: &mut Vec<(String, String)>, options: &LaunchOptions) {
             env.push(("LD_PRELOAD".into(), libraries.join(" ")));
         }
     }
-    let mut paths = vec![dir.clone()];
-    if let Some(existing) = std::env::var_os("VK_ADD_IMPLICIT_LAYER_PATH") {
-        for path in std::env::split_paths(&existing) {
-            if !paths.contains(&path) {
-                paths.push(path);
+    if options.overlay_vulkan {
+        let mut paths = vec![dir.clone()];
+        if let Some(existing) = std::env::var_os("VK_ADD_IMPLICIT_LAYER_PATH") {
+            for path in std::env::split_paths(&existing) {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
             }
         }
-    }
-    if let Ok(joined) = std::env::join_paths(paths) {
-        env.push((
-            "VK_ADD_IMPLICIT_LAYER_PATH".into(),
-            joined.to_string_lossy().to_string(),
-        ));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            env.push((
+                "VK_ADD_IMPLICIT_LAYER_PATH".into(),
+                joined.to_string_lossy().to_string(),
+            ));
+        }
     }
 }
 
@@ -600,6 +605,28 @@ mod tests {
             .map(|(_, value)| value.clone())
             .unwrap_or_default();
         assert!(path.split(':').any(|part| part == "/tmp/auera-layer"));
+        let preload = env
+            .iter()
+            .find(|(key, _)| key == "LD_PRELOAD")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(preload.contains("/tmp/auera-layer/libauera_overlay_gl.so"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn overlay_solo_gl_no_carga_la_capa_vulkan() {
+        let mut env = Vec::new();
+        let options = LaunchOptions {
+            vulkan_overlay: true,
+            overlay_vulkan: false,
+            overlay_layer_dir: Some(PathBuf::from("/tmp/auera-layer")),
+            overlay_socket: Some(PathBuf::from("/tmp/auera.sock")),
+            overlay_gl_library: Some(PathBuf::from("/tmp/auera-layer/libauera_overlay_gl.so")),
+            ..Default::default()
+        };
+        overlay_env(&mut env, &options);
+        assert!(!env.iter().any(|(key, _)| key == "VK_ADD_IMPLICIT_LAYER_PATH"));
         let preload = env
             .iter()
             .find(|(key, _)| key == "LD_PRELOAD")

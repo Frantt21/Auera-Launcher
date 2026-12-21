@@ -11,6 +11,7 @@ use std::net::TcpListener;
 
 static TOAST: OnceLock<Mutex<Option<Toast>>> = OnceLock::new();
 static TOAST_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(windows)]
 static LAST_RENDERED: AtomicU64 = AtomicU64::new(0);
 static SOCKET_STARTED: OnceLock<()> = OnceLock::new();
 static LOG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -33,6 +34,7 @@ fn toast_slot() -> &'static Mutex<Option<Toast>> {
 }
 
 /// Acuse de recibo del motor gráfico: la notificación ya se dibujó.
+#[cfg(windows)]
 pub(crate) fn mark_rendered(id: u64) {
     LAST_RENDERED.store(id, Ordering::Release);
 }
