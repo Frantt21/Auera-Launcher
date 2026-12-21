@@ -9,5 +9,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ash = "0.38"
-glow = "0.16"
 libc = "0.2"

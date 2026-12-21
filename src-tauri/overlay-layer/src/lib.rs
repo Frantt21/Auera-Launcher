@@ -8,7 +8,6 @@ use ash::vk;
 use ash::vk::Handle;
 
 mod common;
-mod gl;
 mod render;
 
 use common::{current_toast, log, start_socket_server};
