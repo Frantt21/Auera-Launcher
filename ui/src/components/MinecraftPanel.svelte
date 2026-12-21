@@ -2,14 +2,17 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open, save } from "@tauri-apps/plugin-dialog";
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import Spinner from "./Spinner.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import SkinPreview from "./SkinPreview.svelte";
+  import { glowOf, mediaUrl, warmMedia } from "../lib/tauri";
   import { t } from "../lib/i18n";
 
   export let mode = "general";
+  export let mediaBase = "";
   export let status = null;
   export let onUpdated = () => {};
   export let onToast = () => {};
@@ -19,7 +22,7 @@
   let loaderVersion = "";
   let mcVersions = [];
   let loaderOptions = [];
-  let versionsBusy = false;
+  let versionsBusy = true;
   let versionsError = "";
   let loaderBusy = false;
   let loaderError = "";
@@ -34,9 +37,13 @@
 
   let logs = [];
   let logsBusy = false;
+  let logsRequest = 0;
+  let logsLoadedRoot = "";
   let activeLog = null;
   let activeLogText = "";
-  let logRoot = null;
+  let logBusy = false;
+  let logRequest = 0;
+  let logRoot = "";
 
   let formRoot = "";
   let formUsername = "";
@@ -44,6 +51,21 @@
   let formJvm = "";
   let formGame = "";
   let formReady = false;
+
+  let skinBusy = false;
+  let skinToDelete = null;
+  let hoverSkin = null;
+
+  let contentKind = "resourcepacks";
+  let contentItems = [];
+  let contentBusy = true;
+  let contentError = "";
+  let contentKey = "";
+  let contentLoadedKey = "";
+  let contentRequest = 0;
+  let coverToken = 0;
+  let coverUrls = {};
+  const contentSkeleton = Array.from({ length: 8 });
 
   $: current = status?.selected ?? status?.settings?.version ?? null;
   $: installed = status?.versions ?? [];
@@ -81,6 +103,23 @@
   $: percent = progress?.total
     ? Math.min(100, Math.round((progress.current / progress.total) * 100))
     : null;
+  $: skins = status?.skins ?? [];
+  $: contentPending = mode === "content" && Boolean(status?.root) && contentKey !== contentLoadedKey;
+  $: contentLoading = Boolean(status?.root) && (contentBusy || contentPending);
+  $: logsPending = mode === "logs" && Boolean(status?.root) && logsLoadedRoot !== status.root;
+  $: logsLoading = Boolean(status?.root) && (logsBusy || logsPending);
+  $: contentKindOptions = [
+    { value: "resourcepacks", label: $t("minecraft.contentResourcepacks") },
+    { value: "mods", label: $t("minecraft.contentMods") },
+    { value: "shaderpacks", label: $t("minecraft.contentShaderpacks") },
+    { value: "saves", label: $t("minecraft.contentSaves") },
+  ];
+  $: contentIcon = {
+    resourcepacks: "image",
+    mods: "package",
+    shaderpacks: "sparkles",
+    saves: "folder",
+  }[contentKind] ?? "package";
 
   $: if (status?.settings && !formReady) {
     fillForm(status);
@@ -95,6 +134,14 @@
   $: if (mode === "versions" && !versionsLoaded) {
     versionsLoaded = true;
     loadMinecraftVersions();
+  }
+
+  $: if (mode === "content" && status?.root) {
+    const key = `${status.root}|${contentKind}`;
+    if (contentKey !== key) {
+      contentKey = key;
+      loadContent();
+    }
   }
 
   onMount(() => {
@@ -292,6 +339,7 @@
         jvm_args: formJvm,
         game_args: formGame,
         java: formJava.trim(),
+        skin: status?.settings?.skin ?? null,
       };
       const next = await invoke("minecraft_set_settings", { settings });
       applyStatus(next);
@@ -359,23 +407,36 @@
   }
 
   async function loadLogs() {
+    const request = ++logsRequest;
+    const targetRoot = status?.root ?? logRoot;
     logsBusy = true;
     try {
-      logs = (await invoke("minecraft_logs")) ?? [];
+      const next = (await invoke("minecraft_logs")) ?? [];
+      if (request !== logsRequest) return;
+      logs = next;
     } catch (e) {
-      onToast(String(e));
+      if (request === logsRequest) onToast(String(e));
     } finally {
-      logsBusy = false;
+      if (request === logsRequest) {
+        logsLoadedRoot = targetRoot;
+        logsBusy = false;
+      }
     }
   }
 
   async function readLog(entry) {
+    const request = ++logRequest;
     activeLog = entry.path;
     activeLogText = "";
+    logBusy = true;
     try {
-      activeLogText = await invoke("minecraft_read_log", { path: entry.path });
+      const text = await invoke("minecraft_read_log", { path: entry.path });
+      if (request !== logRequest) return;
+      activeLogText = text ?? "";
     } catch (e) {
-      onToast(String(e));
+      if (request === logRequest) onToast(String(e));
+    } finally {
+      if (request === logRequest) logBusy = false;
     }
   }
 
@@ -386,9 +447,132 @@
     return `${(bytes / 1048576).toFixed(1)} MB`;
   }
 
+  function skinGlow(skin) {
+    const accent = skin?.accent;
+    return /^#[0-9a-f]{6}$/i.test(accent ?? "") ? glowOf(accent) : "var(--accent)";
+  }
+
   function prettyDate(seconds) {
     if (!seconds) return "";
     return new Date(seconds * 1000).toLocaleString();
+  }
+
+  async function pickSkin() {
+    const source = await open({
+      multiple: false,
+      title: $t("minecraft.importSkin"),
+      filters: [{ name: "PNG", extensions: ["png"] }],
+    });
+    if (typeof source !== "string") return;
+    skinBusy = true;
+    try {
+      const next = await invoke("minecraft_import_skin", { source });
+      applyStatus(next);
+      onToast($t("minecraft.skinImported"));
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      skinBusy = false;
+    }
+  }
+
+  async function setSkin(file) {
+    skinBusy = true;
+    try {
+      const next = await invoke("minecraft_set_skin", { file });
+      applyStatus(next);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      skinBusy = false;
+    }
+  }
+
+  async function exportSkin(skin) {
+    const destination = await save({
+      title: $t("minecraft.exportSkin"),
+      defaultPath: `${skin.name}.png`,
+      filters: [{ name: "PNG", extensions: ["png"] }],
+    });
+    if (typeof destination !== "string") return;
+    try {
+      await invoke("minecraft_export_skin", { file: skin.file, destination });
+      onToast($t("minecraft.skinExported"));
+    } catch (e) {
+      onToast(String(e));
+    }
+  }
+
+  async function confirmDeleteSkin() {
+    const skin = skinToDelete;
+    skinToDelete = null;
+    if (!skin) return;
+    skinBusy = true;
+    try {
+      const next = await invoke("minecraft_remove_skin", { file: skin.file });
+      applyStatus(next);
+      onToast($t("minecraft.skinRemoved"));
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      skinBusy = false;
+    }
+  }
+
+  async function loadContent(refresh = false) {
+    const request = ++contentRequest;
+    const kind = contentKind;
+    const key = `${status?.root ?? ""}|${kind}`;
+    contentBusy = true;
+    contentError = "";
+    coverToken += 1;
+    coverUrls = {};
+    try {
+      const items = (await invoke("minecraft_content", { kind, refresh })) ?? [];
+      if (request !== contentRequest) return;
+      contentItems = items;
+      contentLoadedKey = key;
+      warmCovers(items, coverToken);
+    } catch (e) {
+      if (request !== contentRequest) return;
+      contentItems = [];
+      contentError = String(e);
+      contentLoadedKey = key;
+    } finally {
+      if (request === contentRequest) contentBusy = false;
+    }
+  }
+
+  async function warmCovers(items, token) {
+    for (const item of items) {
+      if (token !== coverToken) return;
+      if (!item.cover || coverUrls[item.cover]) continue;
+      const ok = await warmMedia(item.cover, 256);
+      if (token !== coverToken) return;
+      if (ok) {
+        coverUrls = { ...coverUrls, [item.cover]: mediaUrl(mediaBase, item.cover, 256) };
+      }
+    }
+  }
+
+  async function openContentFolder() {
+    if (!status?.root) return;
+    const separator = status.root.includes("\\") ? "\\" : "/";
+    const base = status.root.replace(/[\\/]+$/, "");
+    try {
+      await invoke("open_path", { path: `${base}${separator}${contentKind}` });
+    } catch (e) {
+      onToast(String(e));
+    }
+  }
+
+  async function openContentItemFolder(item) {
+    const parent = item.path.replace(/[\\/][^\\/]*$/, "");
+    try {
+      await invoke("open_path", { path: parent });
+    } catch (e) {
+      onToast(String(e));
+    }
   }
 </script>
 
@@ -488,7 +672,22 @@
         <Dropdown value={kind} options={kindOptions} onChange={changeKind} busy={versionsBusy} />
       </label>
       {#if versionsBusy}
-        <p class="side-hint mc-loading"><Spinner size={13} />{$t("minecraft.loading")}</p>
+        <label class="mc-label">
+          <span>{$t("minecraft.gameVersion")}</span>
+          <div class="dropdown-toggle mc-loading-control" aria-hidden="true">
+            <span>{$t("minecraft.loading")}</span>
+            <Spinner size={12} />
+          </div>
+        </label>
+        {#if kind !== "vanilla"}
+          <label class="mc-label">
+            <span>{$t("minecraft.loaderVersion")}</span>
+            <div class="dropdown-toggle mc-loading-control" aria-hidden="true">
+              <span>{$t("minecraft.loading")}</span>
+              <Spinner size={12} />
+            </div>
+          </label>
+        {/if}
       {:else if versionsError}
         <p class="side-hint">{versionsError}</p>
         <div class="side-row">
@@ -510,14 +709,19 @@
               emptyLabel={$t("minecraft.noVersionsFiltered")}
             />
           {:else}
-            <p class="side-hint">{$t("minecraft.noVersionsFiltered")}</p>
+            <div class="dropdown-toggle mc-loading-control mc-control-message">
+              {$t("minecraft.noVersionsFiltered")}
+            </div>
           {/if}
         </label>
         {#if kind !== "vanilla"}
           <label class="mc-label">
             <span>{$t("minecraft.loaderVersion")}</span>
             {#if loaderBusy}
-              <p class="side-hint mc-loading"><Spinner size={13} />{$t("minecraft.loading")}</p>
+              <div class="dropdown-toggle mc-loading-control" aria-hidden="true">
+                <span>{$t("minecraft.loading")}</span>
+                <Spinner size={12} />
+              </div>
             {:else if loaderSelectOptions.length}
               <Dropdown
                 value={loaderVersion}
@@ -527,7 +731,9 @@
                 searchPlaceholder={$t("minecraft.searchVersions")}
               />
             {:else}
-              <p class="side-hint">{loaderError || $t("minecraft.noCatalog")}</p>
+              <div class="dropdown-toggle mc-loading-control mc-control-message">
+                {loaderError || $t("minecraft.noCatalog")}
+              </div>
             {/if}
           </label>
         {/if}
@@ -550,7 +756,7 @@
         </div>
       {/if}
     </section>
-  {:else}
+  {:else if mode === "logs"}
     <section class="side-section">
       <div class="mc-section-head">
         <h4><Icon name="scroll-text" size={16} />{$t("minecraft.logs")}</h4>
@@ -560,8 +766,11 @@
         </div>
       </div>
       <p class="side-hint">{$t("minecraft.logsHint")}</p>
-      {#if logsBusy}
-        <p class="side-hint">{$t("minecraft.loading")}</p>
+      {#if logsLoading}
+        <div class="mc-logs mc-logs-state" aria-busy="true">
+          <Spinner size={13} />
+          <span>{$t("minecraft.loading")}</span>
+        </div>
       {:else if logs.length}
         <div class="mc-logs">
           {#each logs as entry (entry.path)}
@@ -575,16 +784,155 @@
           {/each}
         </div>
       {:else}
-        <p class="side-hint">{$t("minecraft.noLogs")}</p>
+        <div class="mc-logs mc-logs-state">
+          <span>{$t("minecraft.noLogs")}</span>
+        </div>
       {/if}
     </section>
 
     <section class="side-section">
       <h4><Icon name="file-terminal" size={16} />{$t("minecraft.logContent")}</h4>
-      {#if activeLogText}
-        <pre class="mc-log-text">{activeLogText}</pre>
+      <div class="mc-log-view">
+        {#if logBusy}
+          <div class="mc-log-state" aria-busy="true">
+            <Spinner size={13} />
+            <span>{$t("minecraft.loading")}</span>
+          </div>
+        {:else if activeLogText}
+          <pre class="mc-log-text">{activeLogText}</pre>
+        {:else}
+          <div class="mc-log-state">
+            <span>{$t("minecraft.logEmpty")}</span>
+          </div>
+        {/if}
+      </div>
+    </section>
+  {:else if mode === "skins"}
+    <section class="side-section">
+      <div class="mc-section-head">
+        <h4><Icon name="user" size={16} />{$t("minecraft.skins")}</h4>
+        <button class="ghost mc-mini btn-loading" onclick={pickSkin} disabled={skinBusy}>
+          {#if skinBusy}<Spinner size={12} />{/if}
+          {$t("minecraft.importSkin")}
+        </button>
+      </div>
+      <p class="side-hint">{$t("minecraft.skinsHint")}</p>
+      {#if skins.length}
+        <div class="mc-skin-grid">
+          {#each skins as skin (skin.file)}
+            <div
+              class="mc-skin-card"
+              class:active={skin.active}
+              style={`--glow:${skinGlow(skin)};`}
+            >
+              <button
+                type="button"
+                class="mc-skin-main"
+                disabled={skinBusy}
+                aria-pressed={skin.active}
+                title={skin.active ? $t("minecraft.disableSkin") : $t("minecraft.useSkin")}
+                onpointerenter={() => (hoverSkin = skin.file)}
+                onpointerleave={() => {
+                  if (hoverSkin === skin.file) hoverSkin = null;
+                }}
+                onfocus={() => (hoverSkin = skin.file)}
+                onblur={() => {
+                  if (hoverSkin === skin.file) hoverSkin = null;
+                }}
+                onclick={() => setSkin(skin.active ? null : skin.file)}
+              >
+                <div class="mc-skin-preview">
+                  <SkinPreview
+                    src={mediaUrl(mediaBase, skin.path)}
+                    label={`${$t("minecraft.skinPreview")}: ${skin.name}`}
+                    spin={skin.active || hoverSkin === skin.file}
+                  />
+                </div>
+                <div class="mc-skin-name">
+                  <strong>{skin.name}</strong>
+                  <span>{skin.active ? $t("minecraft.inUse") : prettySize(skin.size)}</span>
+                </div>
+              </button>
+              <div class="mc-skin-tools">
+                <button
+                  type="button"
+                  class="ghost mc-mini mc-icon"
+                  title={$t("minecraft.exportSkin")}
+                  aria-label={$t("minecraft.exportSkin")}
+                  onclick={() => exportSkin(skin)}
+                >
+                  <Icon name="download" size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="ghost mc-mini mc-icon mc-remove"
+                  title={$t("minecraft.remove")}
+                  aria-label={$t("minecraft.remove")}
+                  onclick={() => (skinToDelete = skin)}
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
       {:else}
-        <p class="side-hint">{$t("minecraft.logEmpty")}</p>
+        <p class="side-hint">{$t("minecraft.noSkins")}</p>
+      {/if}
+    </section>
+  {:else if mode === "content"}
+    <section class="side-section">
+      <div class="mc-section-head">
+        <h4><Icon name="layers" size={16} />{$t("minecraft.content")}</h4>
+        <div class="side-row">
+          <button class="ghost mc-mini" onclick={() => loadContent(true)} disabled={contentBusy}>
+            {$t("minecraft.refresh")}
+          </button>
+          <button class="ghost mc-mini" onclick={openContentFolder}>{$t("minecraft.openFolder")}</button>
+        </div>
+      </div>
+      <label class="mc-label">
+        <span>{$t("minecraft.contentFolder")}</span>
+        <Dropdown
+          value={contentKind}
+          options={contentKindOptions}
+          onChange={(value) => (contentKind = value)}
+        />
+      </label>
+      <p class="side-hint">{$t("minecraft.contentHint")}</p>
+      {#if contentLoading}
+        <div class="mc-content-grid mc-content-skeleton" aria-busy="true" aria-label={$t("minecraft.loading")}>
+          {#each contentSkeleton as _, index (index)}
+            <div class="mc-content-card mc-content-placeholder" aria-hidden="true"></div>
+          {/each}
+        </div>
+      {:else if contentError}
+        <p class="side-hint">{contentError}</p>
+      {:else if contentItems.length}
+        <div class="mc-content-grid">
+          {#each contentItems as item (item.id)}
+            <button
+              type="button"
+              class="mc-content-card"
+              title={`${item.name} · ${prettySize(item.size)}`}
+              onclick={() => openContentItemFolder(item)}
+            >
+              <span class="mc-content-cover">
+                {#if item.cover && coverUrls[item.cover]}
+                  <img src={coverUrls[item.cover]} alt="" loading="lazy" draggable="false" />
+                {:else}
+                  <Icon name={contentIcon} size={34} />
+                {/if}
+              </span>
+              <span class="mc-content-info">
+                <strong>{item.name}</strong>
+                <span>{prettySize(item.size)}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <p class="side-hint">{$t("minecraft.contentEmpty")}</p>
       {/if}
     </section>
   {/if}
@@ -597,6 +945,15 @@
   confirmLabel={$t("common.delete")}
   onConfirm={confirmRemoveVersion}
   onCancel={() => (removeTarget = null)}
+/>
+
+<ConfirmDialog
+  open={Boolean(skinToDelete)}
+  title={$t("minecraft.removeSkinTitle")}
+  message={$t("minecraft.removeSkinBody", { values: { name: skinToDelete?.name ?? "" } })}
+  confirmLabel={$t("common.delete")}
+  onConfirm={confirmDeleteSkin}
+  onCancel={() => (skinToDelete = null)}
 />
 
 <style>
@@ -752,10 +1109,18 @@
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
-  .mc-loading {
-    display: flex;
-    align-items: center;
-    gap: 7px;
+  .mc-loading-control {
+    width: 100%;
+    cursor: default;
+    pointer-events: none;
+    color: var(--muted);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .mc-control-message {
+    display: block;
   }
 
   .mc-progress {
@@ -786,8 +1151,34 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: 220px;
+    height: 200px;
     overflow: auto;
+  }
+
+  .mc-logs-state {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .mc-log-view {
+    height: 240px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.38);
+    overflow: hidden;
+  }
+
+  .mc-log-state {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    color: var(--muted);
+    font-size: 12px;
   }
 
   .mc-log {
@@ -834,12 +1225,11 @@
   }
 
   .mc-log-text {
-    max-height: 280px;
+    height: 100%;
     overflow: auto;
     margin: 0;
     padding: 10px;
-    border-radius: 10px;
-    background: rgba(0, 0, 0, 0.38);
+    background: transparent;
     color: var(--muted);
     font-family: ui-monospace, "Cascadia Code", monospace;
     font-size: 11px;
@@ -847,5 +1237,240 @@
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
+  }
+
+  .mc-skin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .mc-skin-card {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 168 / 246;
+    border-radius: var(--radius);
+    background: var(--surface-high);
+    overflow: hidden;
+    transition: transform 0.12s ease, filter 0.2s ease, opacity 0.2s ease, box-shadow 0.12s ease;
+  }
+
+  .mc-skin-card:not(.active) {
+    filter: grayscale(1);
+    opacity: 0.78;
+  }
+
+  .mc-skin-card:not(.active):hover,
+  .mc-skin-card:not(.active):focus-within {
+    filter: none;
+    opacity: 1;
+  }
+
+  .mc-skin-card:hover,
+  .mc-skin-card:focus-within {
+    transform: scale(1.02);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 65%, transparent);
+  }
+
+  .mc-skin-card.active {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 55%, transparent);
+  }
+
+  .mc-skin-main {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .mc-skin-main:focus-visible {
+    outline: none;
+  }
+
+  .mc-skin-main:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .mc-skin-preview {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-high);
+  }
+
+  .mc-skin-preview :global(.skin-preview) {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .mc-skin-preview :global(.skin-preview::before) {
+    display: none;
+  }
+
+  .mc-skin-name {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 22px 9px 8px;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.86), transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+
+  .mc-skin-card:hover .mc-skin-name,
+  .mc-skin-card:focus-within .mc-skin-name,
+  .mc-skin-card.active .mc-skin-name {
+    opacity: 1;
+  }
+
+  .mc-skin-name strong {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .mc-skin-name span {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.78);
+  }
+
+  .mc-skin-card.active .mc-skin-name span {
+    color: var(--ok);
+    font-weight: 600;
+  }
+
+  .mc-skin-tools {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 3;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .mc-skin-card:hover .mc-skin-tools,
+  .mc-skin-card:focus-within .mc-skin-tools {
+    opacity: 1;
+  }
+
+  .mc-skin-tools button {
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+  }
+
+  .mc-skin-tools button:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.75);
+  }
+
+  .mc-content-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 10px;
+  }
+
+  .mc-content-card {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .mc-content-skeleton {
+    align-content: start;
+  }
+
+  .mc-content-placeholder {
+    background: rgba(255, 255, 255, 0.05);
+    pointer-events: none;
+  }
+
+  .mc-content-card:hover,
+  .mc-content-card:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+
+  .mc-content-cover {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+  }
+
+  .mc-content-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .mc-content-info {
+    position: absolute;
+    inset: auto 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 22px 10px 9px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.12s ease, transform 0.12s ease;
+    pointer-events: none;
+  }
+
+  .mc-content-card:hover .mc-content-info,
+  .mc-content-card:focus-visible .mc-content-info {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mc-content-info strong {
+    font-size: 12px;
+    color: #fff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mc-content-info span {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.78);
   }
 </style>

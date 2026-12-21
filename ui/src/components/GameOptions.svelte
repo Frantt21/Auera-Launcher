@@ -79,7 +79,7 @@
     if (opened) {
       const mc = game.source === "minecraft";
       const available = mc
-        ? ["general", "versions", "logs", "art", "screenshots"]
+        ? ["general", "skins", "content", "versions", "logs", "art", "screenshots"]
         : linux
           ? ["compat", "files", "art", "screenshots"]
           : ["files", "art", "screenshots"];
@@ -369,8 +369,16 @@
               <Icon name="settings" size={16} />
               {$t("minecraft.tabGeneral")}
             </button>
-            <button class:active={tab === "versions"} onclick={() => openTab("versions")}>
+            <button class:active={tab === "skins"} onclick={() => openTab("skins")}>
+              <Icon name="user" size={16} />
+              {$t("minecraft.tabSkins")}
+            </button>
+            <button class:active={tab === "content"} onclick={() => openTab("content")}>
               <Icon name="layers" size={16} />
+              {$t("minecraft.tabContent")}
+            </button>
+            <button class:active={tab === "versions"} onclick={() => openTab("versions")}>
+              <Icon name="package" size={16} />
               {$t("minecraft.tabVersions")}
             </button>
             <button class:active={tab === "logs"} onclick={() => openTab("logs")}>
@@ -408,10 +416,11 @@
         </nav>
 
         <div class="side-pane">
-          {#if isMinecraft && (tab === "general" || tab === "versions" || tab === "logs")}
+          {#if isMinecraft && ["general", "skins", "content", "versions", "logs"].includes(tab)}
             <MinecraftPanel
               mode={tab}
               status={minecraft}
+              {mediaBase}
               onUpdated={onMinecraftChanged}
               {onToast}
             />

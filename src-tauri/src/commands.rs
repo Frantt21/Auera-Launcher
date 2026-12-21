@@ -3,7 +3,10 @@ use crate::accent::Rgb;
 use crate::config::Config;
 use crate::db::GameQuery;
 use crate::folders::Folder;
-use crate::minecraft::{self, CatalogEntry, InstallRequest, LogEntry, MinecraftSettings, MinecraftStatus};
+use crate::minecraft::{
+    self, content::ContentItem, CatalogEntry, InstallRequest, LogEntry, MinecraftSettings,
+    MinecraftStatus,
+};
 use crate::model::Game;
 use crate::prefix::Proton;
 use crate::prefs::Prefs;
@@ -483,6 +486,45 @@ pub fn minecraft_remove_version(
     }
     state.emit_library();
     Ok(state.minecraft_status())
+}
+
+#[tauri::command]
+pub fn minecraft_import_skin(state: State<Service>, source: String) -> Result<MinecraftStatus, String> {
+    minecraft::content::import_skin(&source)?;
+    Ok(state.minecraft_status())
+}
+
+#[tauri::command]
+pub fn minecraft_set_skin(
+    state: State<Service>,
+    file: Option<String>,
+) -> Result<MinecraftStatus, String> {
+    minecraft::content::set_skin(file)?;
+    Ok(state.minecraft_status())
+}
+
+#[tauri::command]
+pub fn minecraft_remove_skin(state: State<Service>, file: String) -> Result<MinecraftStatus, String> {
+    minecraft::content::remove_skin(&file)?;
+    Ok(state.minecraft_status())
+}
+
+#[tauri::command]
+pub fn minecraft_export_skin(file: String, destination: String) -> Result<String, String> {
+    minecraft::content::export_skin(&file, &destination)
+}
+
+#[tauri::command]
+pub async fn minecraft_content(
+    kind: String,
+    refresh: Option<bool>,
+) -> Result<Vec<ContentItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = MinecraftSettings::load();
+        minecraft::content::content_items(&settings.root(), &kind, refresh.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
