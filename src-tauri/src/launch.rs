@@ -60,6 +60,10 @@ impl Plan {
         self.kind
     }
 
+    pub fn gamemode_active(&self) -> bool {
+        gamemode_applies(self.gamemode, self.kind) && which("gamemoderun").is_some()
+    }
+
     pub fn spawn(&self) -> Result<Child, String> {
         let (program, args) = self.command();
         let mut command = Command::new(program);
@@ -87,7 +91,7 @@ impl Plan {
         let mut program = self.program.clone();
         let mut args = self.args.clone();
         if !is_external(self.kind) {
-            wrap_command(&mut program, &mut args, self.gamemode, self.mangohud);
+            let _ = wrap_command(&mut program, &mut args, self.gamemode, self.mangohud);
         }
         (program, args)
     }
@@ -120,7 +124,13 @@ fn scrub_external_env(command: &mut Command) {
     }
 }
 
-fn wrap_command(program: &mut PathBuf, args: &mut Vec<String>, gamemode: bool, mangohud: bool) {
+fn wrap_command(
+    program: &mut PathBuf,
+    args: &mut Vec<String>,
+    gamemode: bool,
+    mangohud: bool,
+) -> bool {
+    let mut gamemode_active = false;
     if gamemode && cfg!(unix) {
         if let Some(gamemoderun) = which("gamemoderun") {
             let mut wrapped = Vec::with_capacity(args.len() + 1);
@@ -128,6 +138,7 @@ fn wrap_command(program: &mut PathBuf, args: &mut Vec<String>, gamemode: bool, m
             wrapped.extend(args.iter().cloned());
             *program = gamemoderun;
             *args = wrapped;
+            gamemode_active = true;
         }
     }
     if mangohud && cfg!(unix) {
@@ -139,6 +150,11 @@ fn wrap_command(program: &mut PathBuf, args: &mut Vec<String>, gamemode: bool, m
             *args = wrapped;
         }
     }
+    gamemode_active
+}
+
+fn gamemode_applies(gamemode: bool, kind: PlanKind) -> bool {
+    gamemode && cfg!(unix) && !is_external(kind)
 }
 
 /// Aplica MangoHud y GameMode a un comando lanzado fuera de `Plan` (Minecraft).
@@ -147,7 +163,7 @@ pub fn apply_to_command(
     args: &mut Vec<String>,
     env: &mut Vec<(String, String)>,
     options: &LaunchOptions,
-) {
+) -> bool {
     mangohud_env(env, options);
     overlay_env(env, options);
     wrap_command(
@@ -155,7 +171,7 @@ pub fn apply_to_command(
         args,
         options.gamemode && cfg!(unix),
         options.mangohud && cfg!(unix),
-    );
+    )
 }
 
 fn which(program: &str) -> Option<PathBuf> {
@@ -822,6 +838,14 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gamemode_no_aplica_a_lanzadores_externos() {
+        assert_eq!(gamemode_applies(true, PlanKind::Direct), cfg!(unix));
+        assert!(!gamemode_applies(true, PlanKind::SteamUri));
+        assert!(!gamemode_applies(true, PlanKind::EpicUri));
+        assert!(!gamemode_applies(false, PlanKind::Direct));
     }
 
     #[test]

@@ -121,6 +121,11 @@
     { value: "outline", label: $t("settings.overlayStyleOutline") },
     { value: "minimal", label: $t("settings.overlayStyleMinimal") },
   ];
+  $: overlayToastStyleOptions = [
+    { value: "glass", label: $t("settings.overlayStyleGlass") },
+    { value: "solid", label: $t("settings.overlayStyleSolid") },
+    { value: "outline", label: $t("settings.overlayStyleOutline") },
+  ];
   $: overlayLayoutOptions = [
     { value: "default", label: $t("settings.overlayLayoutDefault") },
     { value: "row", label: $t("settings.overlayLayoutRow") },
@@ -262,6 +267,11 @@
 
   async function setOverlayStyle(value) {
     patchCfg({ overlay_style: value });
+    await save();
+  }
+
+  async function setOverlayToastStyle(value) {
+    patchCfg({ overlay_toast_style: value });
     await save();
   }
 
@@ -716,6 +726,36 @@
               />
             </label>
             <p class="side-hint">{$t("settings.overlayLayoutHint")}</p>
+            <div class="settings-field" style="margin-top:14px;">
+              <span>{$t("settings.overlayToastStyle")}</span>
+              <div
+                class="hud-style-grid"
+                role="group"
+                aria-label={$t("settings.overlayToastStyle")}
+              >
+                {#each overlayToastStyleOptions as option}
+                  <button
+                    type="button"
+                    class="hud-style-card"
+                    class:active={(cfg.overlay_toast_style ?? "glass") === option.value}
+                    aria-pressed={(cfg.overlay_toast_style ?? "glass") === option.value}
+                    onclick={() => setOverlayToastStyle(option.value)}
+                  >
+                    <span class="hud-style-preview" data-style={option.value}>
+                      <span class="hud-preview-box">
+                        <span class="hud-preview-fps">{$t("settings.overlayToastPreviewTitle")}</span>
+                        <span class="hud-preview-res">F10 · PNG</span>
+                      </span>
+                    </span>
+                    <span class="hud-style-name">{option.label}</span>
+                    <span class="hud-style-check" aria-hidden="true">
+                      <Icon name="check" size={12} />
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <p class="side-hint">{$t("settings.overlayToastStyleHint")}</p>
             <div class="settings-grid" style="margin-top:4px;">
               <label class="settings-field">
                 <span>{$t("settings.overlayToastPosition")}</span>

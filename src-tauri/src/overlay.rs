@@ -16,6 +16,7 @@ const HUD_TTL_MS: u32 = 1800;
 const HUD_REFRESH: Duration = Duration::from_millis(500);
 const HUD_KEEPALIVE: Duration = Duration::from_millis(1600);
 const HUD_RADIUS: f32 = 18.0;
+const TOAST_RADIUS: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HudStyle {
@@ -31,6 +32,14 @@ impl HudStyle {
             "solid" => Self::Solid,
             "outline" => Self::Outline,
             "minimal" => Self::Minimal,
+            _ => Self::Glass,
+        }
+    }
+
+    fn from_toast_name(name: &str) -> Self {
+        match name {
+            "solid" => Self::Solid,
+            "outline" => Self::Outline,
             _ => Self::Glass,
         }
     }
@@ -97,9 +106,9 @@ impl HudLayout {
 }
 
 const MAGIC: u32 = 0x5245_5541;
-const VERSION: u32 = 2;
-const WIDTH: f32 = 420.0;
-const HEIGHT: f32 = 88.0;
+const VERSION: u32 = 3;
+const WIDTH: f32 = 360.0;
+const HEIGHT: f32 = 60.0;
 
 pub struct LayerConfig {
     pub dir: PathBuf,
@@ -467,6 +476,7 @@ struct SharedSession {
     show_fps: bool,
     show_resources: bool,
     style: HudStyle,
+    toast_style: HudStyle,
     layout: HudLayout,
     toast_anchor: Anchor,
     hud_anchor: Anchor,
@@ -491,6 +501,7 @@ impl OverlaySession {
         show_fps: bool,
         show_resources: bool,
         style: &str,
+        toast_style: &str,
         layout: &str,
         toast_position: &str,
         hud_position: &str,
@@ -505,6 +516,7 @@ impl OverlaySession {
             show_fps,
             show_resources,
             style: HudStyle::from_name(style),
+            toast_style: HudStyle::from_toast_name(toast_style),
             layout: HudLayout::from_name(layout),
             toast_anchor: Anchor::from_name(toast_position),
             hud_anchor: Anchor::from_name(hud_position),
@@ -524,7 +536,16 @@ impl OverlaySession {
     }
 
     pub fn notify(&self, title: &str, message: &str, image: Option<&Path>) -> Result<(), String> {
-        let rendered = toast_image(title, message, image, self.shared.scale)?;
+        let blur =
+            cfg!(target_os = "linux") && self.shared.toast_style == HudStyle::Glass;
+        let rendered = toast_image(
+            title,
+            message,
+            image,
+            self.shared.scale,
+            self.shared.toast_style,
+            blur,
+        )?;
         let seq = {
             let mut state = self.shared.state.lock().map_err(|_| "estado del overlay bloqueado")?;
             state.toast_seq += 1;
@@ -658,6 +679,14 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
         {
             return Ok(());
         }
+        let blur = slot == 0
+            && cfg!(target_os = "linux")
+            && shared.toast_style == HudStyle::Glass;
+        let radius = if slot == 0 {
+            TOAST_RADIUS * shared.scale
+        } else {
+            0.0
+        };
         send_image(
             &shared.socket,
             image,
@@ -665,6 +694,8 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
             ttl,
             slot,
             anchor.index(),
+            blur,
+            radius,
             attempts,
         )?;
         entry.key = Some(key);
@@ -927,10 +958,13 @@ pub fn send_toast(
     message: &str,
     image: Option<&Path>,
     anchor: &str,
+    style: &str,
     scale: f32,
 ) -> Result<(), String> {
     let scale = scale.clamp(1.0, 3.0);
-    let rgba = toast_image(title, message, image, scale)?;
+    let style = HudStyle::from_toast_name(style);
+    let blur = cfg!(target_os = "linux") && style == HudStyle::Glass;
+    let rgba = toast_image(title, message, image, scale, style, blur)?;
     send_image(
         socket,
         &rgba,
@@ -938,6 +972,8 @@ pub fn send_toast(
         TOAST_TTL_MS,
         0,
         Anchor::from_name(anchor).index(),
+        blur,
+        TOAST_RADIUS * scale,
         if cfg!(windows) { 4 } else { 40 },
     )
 }
@@ -949,11 +985,13 @@ fn send_image(
     ttl: u32,
     slot: usize,
     anchor: u8,
+    blur: bool,
+    radius: f32,
     attempts: usize,
 ) -> Result<(), String> {
     let (width, height) = rgba.dimensions();
     let data = rgba.as_raw().as_slice();
-    let mut header = [0_u8; 36];
+    let mut header = [0_u8; 44];
     header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
     header[4..8].copy_from_slice(&VERSION.to_le_bytes());
     header[8..12].copy_from_slice(&width.to_le_bytes());
@@ -963,6 +1001,8 @@ fn send_image(
     header[24..28].copy_from_slice(&scale.to_le_bytes());
     header[28..32].copy_from_slice(&(slot as u32).to_le_bytes());
     header[32..36].copy_from_slice(&(anchor as u32).to_le_bytes());
+    header[36..40].copy_from_slice(&(u32::from(blur)).to_le_bytes());
+    header[40..44].copy_from_slice(&radius.to_le_bytes());
 
     #[cfg(windows)]
     {
@@ -1052,57 +1092,44 @@ fn send_image(
     }
 }
 
-pub fn toast_image(
+fn toast_image(
     title: &str,
     message: &str,
     image: Option<&Path>,
     scale: f32,
+    style: HudStyle,
+    blur: bool,
 ) -> Result<RgbaImage, String> {
     let scale = scale.clamp(1.0, 3.0);
     let width = (WIDTH * scale).round() as u32;
     let height = (HEIGHT * scale).round() as u32;
     let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
-    let radius = 18.0 * scale;
-    draw_round_rect(
-        &mut canvas,
-        0.0,
-        0.0,
-        width as f32,
-        height as f32,
-        radius,
-        [255, 255, 255, 28],
-    );
-    draw_round_rect(
-        &mut canvas,
-        1.0,
-        1.0,
-        width as f32 - 2.0,
-        height as f32 - 2.0,
-        (radius - 1.0).max(0.0),
-        [26, 26, 30, 242],
-    );
+    if !blur {
+        draw_toast_background(&mut canvas, scale, style);
+    }
 
     let regular = load_font(false)?;
     let bold = load_font(true)?;
-    let padding = 16.0 * scale;
-    let thumb_size = 54.0 * scale;
-    let mut text_x = padding + 5.0 * scale + 12.0 * scale;
+    let padding = 12.0 * scale;
+    let thumb_size = 34.0 * scale;
+    let icon_size = 32.0 * scale;
+    let gap = 10.0 * scale;
+    let mut text_x = padding + 3.0 * scale + gap;
+    let title = if title.trim().is_empty() {
+        "Captura guardada"
+    } else {
+        title.trim()
+    };
+    let game_mode = title.eq_ignore_ascii_case("GameMode");
+    let mut drew_thumb = false;
     if let Some(path) = image {
         if let Ok(source) = image::open(path) {
+            drew_thumb = true;
             let thumb = source
                 .resize_to_fill(thumb_size as u32, thumb_size as u32, FilterType::Triangle)
                 .to_rgba8();
             let x = padding;
             let y = (height as f32 - thumb_size) * 0.5;
-            draw_round_rect(
-                &mut canvas,
-                x - 1.0,
-                y - 1.0,
-                thumb_size + 2.0,
-                thumb_size + 2.0,
-                9.0 * scale,
-                [255, 255, 255, 34],
-            );
             let tx = x as i32;
             let ty = y as i32;
             for (px, py, pixel) in thumb.enumerate_pixels() {
@@ -1121,33 +1148,40 @@ pub fn toast_image(
                     coverage,
                 );
             }
-            text_x = padding + thumb_size + 12.0 * scale;
+            text_x = padding + thumb_size + gap;
         }
-    } else {
-        draw_round_rect(
-            &mut canvas,
-            padding,
-            22.0 * scale,
-            3.0 * scale,
-            44.0 * scale,
-            1.5 * scale,
-            [230, 80, 60, 255],
-        );
+    }
+    if !drew_thumb {
+        if game_mode {
+            draw_game_mode_icon(
+                &mut canvas,
+                padding,
+                (height as f32 - icon_size) * 0.5,
+                icon_size,
+                scale,
+            );
+            text_x = padding + icon_size + gap;
+        } else {
+            draw_round_rect(
+                &mut canvas,
+                padding,
+                (height as f32 - 32.0 * scale) * 0.5,
+                3.0 * scale,
+                32.0 * scale,
+                1.5 * scale,
+                [230, 80, 60, 255],
+            );
+        }
     }
 
     let max_width = (width as f32 - text_x - padding).max(1.0);
-    let title = if title.trim().is_empty() {
-        "Captura guardada"
-    } else {
-        title.trim()
-    };
     draw_text(
         &mut canvas,
         &bold,
         title,
         text_x,
-        32.0 * scale,
-        14.0 * scale,
+        25.0 * scale,
+        13.0 * scale,
         [246, 246, 250, 255],
         max_width,
     );
@@ -1156,12 +1190,147 @@ pub fn toast_image(
         &regular,
         message.trim(),
         text_x,
-        54.0 * scale,
-        12.0 * scale,
+        43.0 * scale,
+        11.0 * scale,
         [168, 168, 178, 255],
         max_width,
     );
     Ok(canvas)
+}
+
+fn draw_toast_background(canvas: &mut RgbaImage, scale: f32, style: HudStyle) {
+    let width = canvas.width() as f32;
+    let height = canvas.height() as f32;
+    let radius = TOAST_RADIUS * scale;
+    match style {
+        HudStyle::Solid => {
+            draw_round_rect(canvas, 0.0, 0.0, width, height, radius, [12, 12, 16, 252]);
+        }
+        HudStyle::Outline => {
+            draw_round_rect(
+                canvas,
+                0.0,
+                0.0,
+                width,
+                height,
+                radius,
+                [255, 255, 255, 80],
+            );
+            let border = (1.0 * scale).max(1.0);
+            draw_round_rect(
+                canvas,
+                border,
+                border,
+                width - border * 2.0,
+                height - border * 2.0,
+                (radius - border).max(0.0),
+                [16, 16, 22, 225],
+            );
+        }
+        HudStyle::Glass | HudStyle::Minimal => {
+            draw_round_rect(
+                canvas,
+                0.0,
+                0.0,
+                width,
+                height,
+                radius,
+                [26, 26, 30, 242],
+            );
+        }
+    }
+}
+
+fn draw_game_mode_icon(canvas: &mut RgbaImage, x: f32, y: f32, size: f32, _scale: f32) {
+    draw_round_rect(
+        canvas,
+        x,
+        y,
+        size,
+        size,
+        size * 0.28,
+        [230, 80, 60, 255],
+    );
+    let normalized = [
+        (0.58, 0.10),
+        (0.25, 0.56),
+        (0.47, 0.56),
+        (0.40, 0.90),
+        (0.76, 0.42),
+        (0.53, 0.42),
+        (0.64, 0.10),
+    ];
+    let points: Vec<(f32, f32)> = normalized
+        .iter()
+        .map(|(px, py)| (x + px * size, y + py * size))
+        .collect();
+    draw_polygon(canvas, &points, [255, 255, 255, 255]);
+}
+
+fn draw_polygon(canvas: &mut RgbaImage, points: &[(f32, f32)], color: [u8; 4]) {
+    if points.len() < 3 {
+        return;
+    }
+    let min_x = points
+        .iter()
+        .map(|point| point.0)
+        .fold(f32::INFINITY, f32::min)
+        .floor() as i32;
+    let max_x = points
+        .iter()
+        .map(|point| point.0)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil() as i32;
+    let min_y = points
+        .iter()
+        .map(|point| point.1)
+        .fold(f32::INFINITY, f32::min)
+        .floor() as i32;
+    let max_y = points
+        .iter()
+        .map(|point| point.1)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil() as i32;
+    const SAMPLES: u32 = 3;
+    for py in min_y..max_y {
+        for px in min_x..max_x {
+            let mut hits = 0_u32;
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let sample_x = px as f32 + (sx as f32 + 0.5) / SAMPLES as f32;
+                    let sample_y = py as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
+                    if point_in_polygon(sample_x, sample_y, points) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits > 0 {
+                blend_pixel(
+                    canvas,
+                    px,
+                    py,
+                    color,
+                    hits as f32 / (SAMPLES * SAMPLES) as f32,
+                );
+            }
+        }
+    }
+}
+
+fn point_in_polygon(x: f32, y: f32, points: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut index = points.len() - 1;
+    for current in 0..points.len() {
+        let (x1, y1) = points[current];
+        let (x2, y2) = points[index];
+        if (y1 > y) != (y2 > y)
+            && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1
+        {
+            inside = !inside;
+        }
+        index = current;
+    }
+    inside
 }
 
 fn load_font(bold: bool) -> Result<FontVec, String> {
@@ -1340,9 +1509,95 @@ mod tests {
 
     #[test]
     fn toast_tiene_tamano_fisico_y_pixeles() {
-        let image = toast_image("Captura guardada", "Hollow Knight", None, 2.0).unwrap();
-        assert_eq!(image.dimensions(), (840, 176));
+        let image = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            2.0,
+            HudStyle::Glass,
+            false,
+        )
+        .unwrap();
+        assert_eq!(image.dimensions(), (720, 120));
         assert!(image.pixels().any(|pixel| pixel[3] > 0));
+    }
+
+    #[test]
+    fn toast_cambia_de_estilo_sin_volverse_transparente() {
+        let glass = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            1.0,
+            HudStyle::Glass,
+            false,
+        )
+        .unwrap();
+        let minimal = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            1.0,
+            HudStyle::Minimal,
+            false,
+        )
+        .unwrap();
+        let solid = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            1.0,
+            HudStyle::Solid,
+            false,
+        )
+        .unwrap();
+        let outline = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            1.0,
+            HudStyle::Outline,
+            false,
+        )
+        .unwrap();
+        assert_eq!(glass, minimal);
+        assert_ne!(glass.get_pixel(340, 30), solid.get_pixel(340, 30));
+        assert_eq!(glass.get_pixel(180, 0), glass.get_pixel(340, 30));
+        assert_eq!(solid.get_pixel(180, 0), solid.get_pixel(340, 30));
+        assert!(outline.get_pixel(180, 0)[0] > 120);
+        assert!(solid.get_pixel(180, 0)[3] > 240);
+    }
+
+    #[test]
+    fn toast_glass_con_blur_deja_el_fondo_al_shader() {
+        let image = toast_image(
+            "Captura guardada",
+            "Hollow Knight",
+            None,
+            1.0,
+            HudStyle::Glass,
+            true,
+        )
+        .unwrap();
+        assert_eq!(image.get_pixel(0, 0)[3], 0);
+        assert_eq!(image.get_pixel(340, 30)[3], 0);
+        assert!(image.pixels().any(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
+    fn gamemode_tiene_icono_propio() {
+        let image = toast_image(
+            "GameMode",
+            "Juego lanzado con GameMode",
+            None,
+            1.0,
+            HudStyle::Glass,
+            false,
+        )
+        .unwrap();
+        let icon = image.get_pixel(15, 30);
+        assert_eq!(icon[3], 255);
+        assert!(icon[0] > icon[1]);
     }
 
     #[test]
@@ -1415,6 +1670,9 @@ mod tests {
         assert_eq!(HudStyle::from_name("outline"), HudStyle::Outline);
         assert_eq!(HudStyle::from_name("minimal"), HudStyle::Minimal);
         assert_eq!(HudStyle::from_name("desconocido"), HudStyle::Glass);
+        assert_eq!(HudStyle::from_toast_name("solid"), HudStyle::Solid);
+        assert_eq!(HudStyle::from_toast_name("outline"), HudStyle::Outline);
+        assert_eq!(HudStyle::from_toast_name("minimal"), HudStyle::Glass);
 
         let outline = render_hud(&["FPS 60".into()], 1.0, HudStyle::Outline).unwrap();
         let border = outline.get_pixel(outline.width() / 2, 0);

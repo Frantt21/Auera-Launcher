@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use glow::HasContext;
 
 use crate::common::{
-    current_panels, layout_panels, log, record_frame, start_socket_server,
+    current_panels, layout_panels, log, mark_rendered, record_frame, start_socket_server,
 };
 
 type GlxSwapBuffers = unsafe extern "C" fn(*mut c_void, libc::c_ulong);
@@ -140,6 +140,8 @@ struct GlState {
     vbo: glow::Buffer,
     textures: [glow::Texture; 2],
     texture_ids: [u64; 2],
+    backdrops: [glow::Texture; 2],
+    backdrop_sizes: [(i32, i32); 2],
     context: *mut c_void,
     major: u32,
     minor: u32,
@@ -153,6 +155,7 @@ struct Saved {
     program: i32,
     active_texture: i32,
     texture0: i32,
+    texture1: i32,
     array_buffer: i32,
     unpack_buffer: Option<i32>,
     unpack_alignment: i32,
@@ -172,6 +175,8 @@ struct Saved {
     framebuffer_srgb: Option<bool>,
     vao: Option<i32>,
     sampler: Option<i32>,
+    sampler1: Option<i32>,
+    read_buffer: Option<i32>,
 }
 
 #[no_mangle]
@@ -313,6 +318,12 @@ impl GlState {
         let texture_b = gl
             .create_texture()
             .map_err(|error| format!("gl textura: {error}"))?;
+        let backdrop_a = gl
+            .create_texture()
+            .map_err(|error| format!("gl textura: {error}"))?;
+        let backdrop_b = gl
+            .create_texture()
+            .map_err(|error| format!("gl textura: {error}"))?;
         let vertices: [f32; 16] = [
             0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0,
         ];
@@ -347,6 +358,8 @@ impl GlState {
             vbo,
             textures: [texture_a, texture_b],
             texture_ids: [0, 0],
+            backdrops: [backdrop_a, backdrop_b],
+            backdrop_sizes: [(0, 0), (0, 0)],
             context,
             major,
             minor,
@@ -401,6 +414,10 @@ impl GlState {
         gl.active_texture(glow::TEXTURE0);
         if self.major > 3 || (self.major == 3 && self.minor >= 3) {
             gl.bind_sampler(0, None);
+            gl.bind_sampler(1, None);
+        }
+        if self.major >= 3 {
+            gl.read_buffer(glow::BACK);
         }
 
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
@@ -414,8 +431,56 @@ impl GlState {
         let origin_location = gl.get_uniform_location(self.program, "u_origin");
         let size_location = gl.get_uniform_location(self.program, "u_size");
         let texture_location = gl.get_uniform_location(self.program, "u_texture");
+        let backdrop_location = gl.get_uniform_location(self.program, "u_backdrop");
+        let backdrop_size_location = gl.get_uniform_location(self.program, "u_backdrop_size");
+        let margin_location = gl.get_uniform_location(self.program, "u_margin");
+        let radius_location = gl.get_uniform_location(self.program, "u_radius");
+        let blur_location = gl.get_uniform_location(self.program, "u_blur");
         gl.uniform_2_f32_slice(viewport_location.as_ref(), &[viewport[2] as f32, viewport[3] as f32]);
         gl.uniform_1_i32(texture_location.as_ref(), 0);
+        gl.uniform_1_i32(backdrop_location.as_ref(), 1);
+
+        if self.major > 3 || (self.major == 3 && self.minor >= 3) {
+            gl.bind_sampler(1, None);
+        }
+        gl.active_texture(glow::TEXTURE1);
+        for panel in &panels {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            if !toast.blur || toast.radius <= 0.0 {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            let margin = toast.radius.ceil() as i32;
+            let width = toast.width as i32 + margin * 2;
+            let height = toast.height as i32 + margin * 2;
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.backdrops[slot]));
+            if self.backdrop_sizes[slot] != (width, height) {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA8 as i32,
+                    width,
+                    height,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(None),
+                );
+                self.backdrop_sizes[slot] = (width, height);
+            }
+            let src_x = panel.x.round() as i32 - margin;
+            let src_y_top = panel.y.round() as i32 - margin;
+            let src_y = viewport[3] - (src_y_top + height);
+            gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, src_x, src_y, width, height);
+        }
+        gl.active_texture(glow::TEXTURE0);
 
         for panel in &panels {
             let toast = &panel.toast;
@@ -423,6 +488,7 @@ impl GlState {
                 continue;
             }
             let slot = toast.slot.min(1);
+            let blur = toast.blur && toast.radius > 0.0;
             gl.bind_texture(glow::TEXTURE_2D, Some(self.textures[slot]));
             if self.texture_ids[slot] != toast.id {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
@@ -442,6 +508,29 @@ impl GlState {
                 );
                 self.texture_ids[slot] = toast.id;
             }
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(
+                glow::TEXTURE_2D,
+                Some(if blur {
+                    self.backdrops[slot]
+                } else {
+                    self.textures[slot]
+                }),
+            );
+            gl.active_texture(glow::TEXTURE0);
+            let (backdrop_size, margin, radius) = if blur {
+                let margin = toast.radius.ceil();
+                (
+                    [
+                        toast.width as f32 + margin * 2.0,
+                        toast.height as f32 + margin * 2.0,
+                    ],
+                    margin,
+                    toast.radius,
+                )
+            } else {
+                ([1.0, 1.0], 0.0, 0.0)
+            };
             gl.uniform_2_f32_slice(
                 origin_location.as_ref(),
                 &[panel.x, panel.y],
@@ -450,7 +539,12 @@ impl GlState {
                 size_location.as_ref(),
                 &[toast.width as f32, toast.height as f32],
             );
+            gl.uniform_2_f32_slice(backdrop_size_location.as_ref(), &backdrop_size);
+            gl.uniform_1_f32(margin_location.as_ref(), margin);
+            gl.uniform_1_f32(radius_location.as_ref(), radius);
+            gl.uniform_1_f32(blur_location.as_ref(), if blur { 1.0 } else { 0.0 });
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            mark_rendered(toast.id);
         }
         saved.restore(gl);
         if framebuffer_srgb {
@@ -468,6 +562,10 @@ impl Saved {
         let texture0 = gl.get_parameter_i32(glow::TEXTURE_BINDING_2D);
         let sampler = (major > 3 || (major == 3 && minor >= 3))
             .then(|| gl.get_parameter_i32(glow::SAMPLER_BINDING));
+        gl.active_texture(glow::TEXTURE1);
+        let texture1 = gl.get_parameter_i32(glow::TEXTURE_BINDING_2D);
+        let sampler1 = (major > 3 || (major == 3 && minor >= 3))
+            .then(|| gl.get_parameter_i32(glow::SAMPLER_BINDING));
         gl.active_texture(active_texture as u32);
         Self {
             blend: gl.is_enabled(glow::BLEND),
@@ -477,6 +575,7 @@ impl Saved {
             program: gl.get_parameter_i32(glow::CURRENT_PROGRAM),
             active_texture,
             texture0,
+            texture1,
             array_buffer: gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING),
             unpack_buffer: (major > 2 || (major == 2 && minor >= 1))
                 .then(|| gl.get_parameter_i32(glow::PIXEL_UNPACK_BUFFER_BINDING)),
@@ -497,6 +596,8 @@ impl Saved {
             framebuffer_srgb: (major >= 3).then(|| gl.is_enabled(glow::FRAMEBUFFER_SRGB)),
             vao: (major >= 3).then(|| gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING)),
             sampler,
+            sampler1,
+            read_buffer: (major >= 3).then(|| gl.get_parameter_i32(glow::READ_BUFFER)),
         }
     }
 
@@ -525,6 +626,11 @@ impl Saved {
         if let Some(sampler) = self.sampler {
             gl.bind_sampler(0, nz(sampler).map(glow::NativeSampler));
         }
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, nz(self.texture1).map(glow::NativeTexture));
+        if let Some(sampler) = self.sampler1 {
+            gl.bind_sampler(1, nz(sampler).map(glow::NativeSampler));
+        }
         gl.active_texture(self.active_texture as u32);
         gl.bind_buffer(glow::ARRAY_BUFFER, nz(self.array_buffer).map(glow::NativeBuffer));
         if let Some(unpack_buffer) = self.unpack_buffer {
@@ -551,6 +657,9 @@ impl Saved {
                 glow::READ_FRAMEBUFFER,
                 nz(framebuffer).map(glow::NativeFramebuffer),
             );
+        }
+        if let Some(read_buffer) = self.read_buffer {
+            gl.read_buffer(read_buffer as u32);
         }
         if let Some(srgb) = self.framebuffer_srgb {
             toggle(gl, glow::FRAMEBUFFER_SRGB, srgb);
@@ -698,19 +807,62 @@ uniform vec2 u_viewport;
 uniform vec2 u_origin;
 uniform vec2 u_size;
 varying vec2 v_uv;
+varying vec2 v_local;
+varying vec2 v_panel_size;
 void main() {
     vec2 p = u_origin + a_pos * u_size;
     vec2 ndc = vec2(p.x / u_viewport.x * 2.0 - 1.0, 1.0 - p.y / u_viewport.y * 2.0);
     gl_Position = vec4(ndc, 0.0, 1.0);
     v_uv = a_uv;
+    v_local = a_pos * u_size;
+    v_panel_size = u_size;
 }
 "#;
 
 const FRAGMENT_120: &str = r#"#version 120
 uniform sampler2D u_texture;
+uniform sampler2D u_backdrop;
+uniform vec2 u_backdrop_size;
+uniform float u_margin;
+uniform float u_radius;
+uniform float u_blur;
 varying vec2 v_uv;
+varying vec2 v_local;
+varying vec2 v_panel_size;
+
+float rounded_distance(vec2 point, vec2 size, float radius) {
+    vec2 half_size = size * 0.5;
+    vec2 q = abs(point - half_size) - (half_size - vec2(radius));
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
 void main() {
-    gl_FragColor = texture2D(u_texture, v_uv);
+    vec4 toast = texture2D(u_texture, v_uv);
+    if (u_blur > 0.5) {
+        vec2 backdrop_uv = vec2(
+            (v_local.x + u_margin) / u_backdrop_size.x,
+            1.0 - (v_local.y + u_margin) / u_backdrop_size.y
+        );
+        vec2 step_uv = vec2(1.0 / u_backdrop_size.x, 1.0 / u_backdrop_size.y);
+        float spacing = max(u_radius, 1.0) * 0.5;
+        vec3 sum = vec3(0.0);
+        float weights = 0.0;
+        for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                float weight = exp(-0.5 * float(x * x + y * y));
+                vec2 offset = vec2(float(x), float(y)) * spacing * step_uv;
+                sum += texture2D(u_backdrop, backdrop_uv + offset).rgb * weight;
+                weights += weight;
+            }
+        }
+        vec3 backdrop = sum / weights;
+        backdrop = backdrop * vec3(0.64, 0.66, 0.72) + vec3(0.012, 0.014, 0.02);
+        float distance = rounded_distance(v_local, v_panel_size, u_radius);
+        float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
+        gl_FragColor = vec4(mix(backdrop, toast.rgb, toast.a), mask);
+        return;
+    }
+    gl_FragColor = toast;
 }
 "#;
 
@@ -721,19 +873,62 @@ uniform vec2 u_viewport;
 uniform vec2 u_origin;
 uniform vec2 u_size;
 out vec2 v_uv;
+out vec2 v_local;
+out vec2 v_panel_size;
 void main() {
     vec2 p = u_origin + a_pos * u_size;
     vec2 ndc = vec2(p.x / u_viewport.x * 2.0 - 1.0, 1.0 - p.y / u_viewport.y * 2.0);
     gl_Position = vec4(ndc, 0.0, 1.0);
     v_uv = a_uv;
+    v_local = a_pos * u_size;
+    v_panel_size = u_size;
 }
 "#;
 
 const FRAGMENT_330: &str = r#"#version 330 core
 uniform sampler2D u_texture;
+uniform sampler2D u_backdrop;
+uniform vec2 u_backdrop_size;
+uniform float u_margin;
+uniform float u_radius;
+uniform float u_blur;
 in vec2 v_uv;
+in vec2 v_local;
+in vec2 v_panel_size;
 out vec4 frag_color;
+
+float rounded_distance(vec2 point, vec2 size, float radius) {
+    vec2 half_size = size * 0.5;
+    vec2 q = abs(point - half_size) - (half_size - vec2(radius));
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
 void main() {
-    frag_color = texture(u_texture, v_uv);
+    vec4 toast = texture(u_texture, v_uv);
+    if (u_blur > 0.5) {
+        vec2 backdrop_uv = vec2(
+            (v_local.x + u_margin) / u_backdrop_size.x,
+            1.0 - (v_local.y + u_margin) / u_backdrop_size.y
+        );
+        vec2 step_uv = vec2(1.0 / u_backdrop_size.x, 1.0 / u_backdrop_size.y);
+        float spacing = max(u_radius, 1.0) * 0.5;
+        vec3 sum = vec3(0.0);
+        float weights = 0.0;
+        for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                float weight = exp(-0.5 * float(x * x + y * y));
+                vec2 offset = vec2(float(x), float(y)) * spacing * step_uv;
+                sum += texture(u_backdrop, backdrop_uv + offset).rgb * weight;
+                weights += weight;
+            }
+        }
+        vec3 backdrop = sum / weights;
+        backdrop = backdrop * vec3(0.64, 0.66, 0.72) + vec3(0.012, 0.014, 0.02);
+        float distance = rounded_distance(v_local, v_panel_size, u_radius);
+        float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
+        frag_color = vec4(mix(backdrop, toast.rgb, toast.a), mask);
+        return;
+    }
+    frag_color = toast;
 }
 "#;

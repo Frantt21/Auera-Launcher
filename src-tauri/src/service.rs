@@ -772,12 +772,13 @@ impl Service {
     }
 
     fn start_overlay_hud(&self, game: &Game, socket: &Path, stats: &Path, pid: Option<u32>) {
-        let (show_fps, show_resources, style, layout, toast_position, hud_position) = {
+        let (show_fps, show_resources, style, toast_style, layout, toast_position, hud_position) = {
             let cfg = self.cfg.lock().unwrap();
             (
                 cfg.overlay_fps,
                 cfg.overlay_resources,
                 cfg.overlay_style.clone(),
+                cfg.overlay_toast_style.clone(),
                 cfg.overlay_layout.clone(),
                 cfg.overlay_toast_position.clone(),
                 cfg.overlay_hud_position.clone(),
@@ -800,6 +801,7 @@ impl Service {
             show_fps,
             show_resources,
             &style,
+            &toast_style,
             &layout,
             &toast_position,
             &hud_position,
@@ -813,10 +815,70 @@ impl Service {
         }
     }
 
-    /// Muestra una notificación en la ventana overlay, que sí puede quedar
-    /// encima del juego cuando la ventana principal está oculta.
-    pub fn notify_overlay(&self, title: &str, message: &str, image: Option<&str>) {
-        let toast_position = self.cfg.lock().unwrap().overlay_toast_position.clone();
+    fn notify_gamemode_overlay(&self, game: &Game) {
+        #[cfg(unix)]
+        {
+            let Some(socket) = self
+                .running
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|running| running.overlay_socket.clone())
+            else {
+                return;
+            };
+            let app = self.app.clone();
+            let id = game.id.clone();
+            let icon = game
+                .art
+                .icon
+                .as_ref()
+                .filter(|path| path.is_file())
+                .or_else(|| game.art.cover.as_ref().filter(|path| path.is_file()))
+                .and_then(|path| path.to_str().map(str::to_owned));
+            std::thread::spawn(move || {
+                let socket = PathBuf::from(socket);
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while Instant::now() < deadline {
+                    if !running_is(&app, &id) {
+                        return;
+                    }
+                    if socket.exists() {
+                        let service = app.state::<Service>();
+                        if service
+                            .try_notify_overlay(
+                                "GameMode",
+                                "Juego lanzado con GameMode",
+                                icon.as_deref(),
+                            )
+                            .is_ok()
+                        {
+                            return;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            });
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = game;
+        }
+    }
+
+    fn try_notify_overlay(
+        &self,
+        title: &str,
+        message: &str,
+        image: Option<&str>,
+    ) -> Result<(), String> {
+        let (toast_position, toast_style) = {
+            let cfg = self.cfg.lock().unwrap();
+            (
+                cfg.overlay_toast_position.clone(),
+                cfg.overlay_toast_style.clone(),
+            )
+        };
         let (hud, socket) = {
             let running = self.running.lock().unwrap();
             let hud = running
@@ -828,24 +890,11 @@ impl Service {
             (hud, socket)
         };
         if let Some(session) = hud {
-            match session.notify(title, message, image.map(Path::new)) {
-                Ok(()) => {
-                    self.overlay_log("toast enviado al juego (HUD)");
-                    return;
-                }
-                Err(error) => {
-                    self.overlay_log(&format!("toast falló: {error}"));
-                    self.log(format!("Overlay: {error}"));
-                    #[cfg(target_os = "windows")]
-                    if error.contains("no pudo dibujar") {
-                        if let Some(running) = self.running.lock().unwrap().as_mut() {
-                            running.overlay_socket = None;
-                            running.overlay_hud = None;
-                        }
-                    }
-                }
-            }
-        } else if let Some(socket) = socket {
+            session.notify(title, message, image.map(Path::new))?;
+            self.overlay_log("toast enviado al juego (HUD)");
+            return Ok(());
+        }
+        if let Some(socket) = socket {
             let scale = self
                 .app
                 .primary_monitor()
@@ -853,33 +902,36 @@ impl Service {
                 .flatten()
                 .map(|monitor| monitor.scale_factor())
                 .unwrap_or(1.0);
-            match crate::overlay::send_toast(
+            crate::overlay::send_toast(
                 Path::new(&socket),
                 title,
                 message,
                 image.map(Path::new),
                 &toast_position,
+                &toast_style,
                 scale as f32,
-            ) {
-                Ok(()) => {
-                    self.overlay_log("toast enviado al juego");
-                    return;
-                }
-                Err(error) => {
-                    self.overlay_log(&format!("toast falló: {error}"));
-                    self.log(format!("Overlay: {error}"));
-                    // El juego usa una API no soportada (por ejemplo DirectX 12):
-                    // no repetir el intento para que la caída sea inmediata.
-                    #[cfg(target_os = "windows")]
-                    if error.contains("no pudo dibujar") {
-                        if let Some(running) = self.running.lock().unwrap().as_mut() {
-                            if running.overlay_socket.as_deref() == Some(socket.as_str()) {
-                                running.overlay_socket = None;
-                            }
-                        }
-                    }
+            )?;
+            self.overlay_log("toast enviado al juego");
+            return Ok(());
+        }
+        Err("El overlay del juego no está disponible".into())
+    }
+
+    /// Muestra una notificación en la ventana overlay, que sí puede quedar
+    /// encima del juego cuando la ventana principal está oculta.
+    pub fn notify_overlay(&self, title: &str, message: &str, image: Option<&str>) {
+        if let Err(error) = self.try_notify_overlay(title, message, image) {
+            self.overlay_log(&format!("toast falló: {error}"));
+            self.log(format!("Overlay: {error}"));
+            #[cfg(target_os = "windows")]
+            if error.contains("no pudo dibujar") {
+                if let Some(running) = self.running.lock().unwrap().as_mut() {
+                    running.overlay_socket = None;
+                    running.overlay_hud = None;
                 }
             }
+        } else {
+            return;
         }
         if (image.is_none()
             || self.capture_covers_monitor(image)
@@ -889,12 +941,14 @@ impl Service {
             self.log("Notificación nativa enviada".into());
             return;
         }
+        let toast_style = self.cfg.lock().unwrap().overlay_toast_style.clone();
         let payload = serde_json::json!({
             "title": title,
             "message": message,
             "image": image.map(|path| {
                 crate::media::url(std::path::Path::new(path), 240)
             }),
+            "style": toast_style,
         });
         if let Some(window) = self.app.get_webview_window("notifications") {
             if let Ok(Some(monitor)) = self.app.primary_monitor() {
@@ -1384,6 +1438,9 @@ impl Service {
                 );
             }
         }
+        if plan.gamemode_active() && overlay.is_some() {
+            self.notify_gamemode_overlay(&game);
+        }
         self.apply_launch_behavior();
 
         #[cfg(target_os = "windows")]
@@ -1620,7 +1677,7 @@ impl Service {
                 ..Default::default()
             }
         };
-        crate::launch::apply_to_command(
+        let gamemode = crate::launch::apply_to_command(
             &mut launch.program,
             &mut launch.args,
             &mut launch.env,
@@ -1647,6 +1704,9 @@ impl Service {
         self.emit_running();
         if let Some(layer) = overlay.as_ref() {
             self.start_overlay_hud(&game, &layer.socket, &layer.stats, Some(pid));
+            if gamemode {
+                self.notify_gamemode_overlay(&game);
+            }
         }
         self.sync_screenshot_shortcut();
         self.log(format!(

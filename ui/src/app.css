@@ -2382,13 +2382,16 @@ button.btn-loading {
 }
 
 .hud-style-preview[data-style="glass"] .hud-preview-box {
-    background: rgba(20, 20, 26, 0.86);
+    background: rgba(18, 20, 28, 0.42);
     color: #f4f4fa;
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
 }
 
 .hud-style-preview[data-style="solid"] .hud-preview-box {
     background: #0c0c10;
     color: #f4f4fa;
+    box-shadow: none;
 }
 
 .hud-style-preview[data-style="outline"] .hud-preview-box {
