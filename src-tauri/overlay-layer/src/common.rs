@@ -13,14 +13,13 @@ static PANELS: OnceLock<Mutex<[Option<Toast>; 2]>> = OnceLock::new();
 static TOAST_ID: AtomicU64 = AtomicU64::new(1);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static STATS_STARTED: OnceLock<()> = OnceLock::new();
-#[cfg(windows)]
 static LAST_RENDERED: AtomicU64 = AtomicU64::new(0);
 static SOCKET_STARTED: OnceLock<()> = OnceLock::new();
 static LOG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 const SOCKET_MAGIC: u32 = 0x5245_5541;
-const SOCKET_VERSION: u32 = 2;
-const HEADER_LEN: usize = 36;
+const SOCKET_VERSION: u32 = 3;
+const HEADER_LEN: usize = 44;
 
 #[derive(Clone)]
 pub(crate) struct Toast {
@@ -31,6 +30,8 @@ pub(crate) struct Toast {
     pub(crate) height: u32,
     pub(crate) data: Arc<Vec<u8>>,
     pub(crate) scale: f32,
+    pub(crate) blur: bool,
+    pub(crate) radius: f32,
     pub(crate) expires: Instant,
 }
 
@@ -96,12 +97,10 @@ fn panel_slots() -> &'static Mutex<[Option<Toast>; 2]> {
 }
 
 /// Acuse de recibo del motor gráfico: la notificación ya se dibujó.
-#[cfg(windows)]
 pub(crate) fn mark_rendered(id: u64) {
     LAST_RENDERED.fetch_max(id, Ordering::Release);
 }
 
-#[cfg(windows)]
 fn wait_rendered(id: u64, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
@@ -144,7 +143,11 @@ pub(crate) fn start_socket_server() {
                     log("socket: accept error");
                     continue;
                 };
-                if let Some(toast) = read_toast(&mut stream) {
+                std::thread::spawn(move || {
+                    let Some(toast) = read_toast(&mut stream) else {
+                        return;
+                    };
+                    let id = toast.id;
                     let slot = toast.slot;
                     log(&format!(
                         "panel {slot}: {}x{} ancla {}",
@@ -153,8 +156,16 @@ pub(crate) fn start_socket_server() {
                     if let Ok(mut slots) = panel_slots().lock() {
                         slots[slot] = Some(toast);
                     }
-                    let _ = stream.write_all(&[1]);
-                }
+                    let rendered = slot != 0 || wait_rendered(id, Duration::from_millis(350));
+                    if !rendered {
+                        if let Ok(mut slots) = panel_slots().lock() {
+                            if slots[slot].as_ref().map(|panel| panel.id) == Some(id) {
+                                slots[slot] = None;
+                            }
+                        }
+                    }
+                    let _ = stream.write_all(&[u8::from(rendered)]);
+                });
             }
             let _ = std::fs::remove_file(&path);
         });
@@ -256,6 +267,8 @@ fn read_toast<R: Read>(stream: &mut R) -> Option<Toast> {
     let scale = f32::from_le_bytes(header[24..28].try_into().ok()?).clamp(0.5, 4.0);
     let slot = u32::from_le_bytes(header[28..32].try_into().ok()?);
     let anchor = u32::from_le_bytes(header[32..36].try_into().ok()?);
+    let blur = u32::from_le_bytes(header[36..40].try_into().ok()?) != 0;
+    let radius = f32::from_le_bytes(header[40..44].try_into().ok()?).clamp(0.0, 128.0);
     if magic != SOCKET_MAGIC || version != SOCKET_VERSION || slot > 1 || anchor > 8 {
         return None;
     }
@@ -277,6 +290,8 @@ fn read_toast<R: Read>(stream: &mut R) -> Option<Toast> {
         height,
         data: Arc::new(data),
         scale,
+        blur,
+        radius,
         expires: Instant::now() + Duration::from_millis(ttl),
     })
 }
@@ -380,6 +395,8 @@ mod tests {
             height,
             data: Arc::new(Vec::new()),
             scale: 1.0,
+            blur: false,
+            radius: 0.0,
             expires: Instant::now() + Duration::from_secs(10),
         }
     }

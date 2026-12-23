@@ -162,6 +162,7 @@ pub struct Config {
     pub overlay_fps: bool,
     pub overlay_resources: bool,
     pub overlay_style: String,
+    pub overlay_toast_style: String,
     pub overlay_layout: String,
     pub overlay_toast_position: String,
     pub overlay_hud_position: String,
@@ -208,6 +209,7 @@ impl Default for Config {
             overlay_fps: false,
             overlay_resources: false,
             overlay_style: "glass".to_string(),
+            overlay_toast_style: "glass".to_string(),
             overlay_layout: "default".to_string(),
             overlay_toast_position: "top_left".to_string(),
             overlay_hud_position: "top_left".to_string(),
@@ -247,6 +249,7 @@ mod tests {
         assert_eq!(cfg.startup_mode, StartupMode::Window);
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);
         assert_eq!(cfg.overlay_style, "glass");
+        assert_eq!(cfg.overlay_toast_style, "glass");
         assert_eq!(cfg.overlay_layout, "default");
         assert_eq!(cfg.overlay_toast_position, "top_left");
         assert_eq!(cfg.overlay_hud_position, "top_left");

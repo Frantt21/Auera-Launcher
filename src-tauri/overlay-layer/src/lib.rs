@@ -10,7 +10,7 @@ use ash::vk::Handle;
 mod common;
 mod render;
 
-use common::{current_panels, log, record_frame, start_socket_server};
+use common::{current_panels, log, mark_rendered, record_frame, start_socket_server};
 
 type PfnGetInstanceProcAddr = unsafe extern "system" fn(
     instance: vk::Instance,
@@ -398,7 +398,6 @@ pub unsafe extern "system" fn vkCreateInstance(
     let result = create(&local, allocator, instance);
     if result == vk::Result::SUCCESS && !instance.is_null() {
         log("layer: instance");
-        start_socket_server();
         if let Ok(mut map) = instances().lock() {
             map.insert(
                 (*instance).as_raw(),
@@ -663,10 +662,19 @@ pub unsafe extern "system" fn vkCreateSwapchainKHR(
     let Some(next_create) = next_create else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let result = next_create(device, create_info, allocator, swapchain);
-    if result != vk::Result::SUCCESS {
-        return result;
-    }
+    let mut capture_info = *create_info;
+    capture_info.image_usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+    let can_capture =
+        next_create(device, &capture_info, allocator, swapchain) == vk::Result::SUCCESS;
+    let result = if can_capture {
+        vk::Result::SUCCESS
+    } else {
+        let result = next_create(device, create_info, allocator, swapchain);
+        if result != vk::Result::SUCCESS {
+            return result;
+        }
+        result
+    };
     let Some(next_get) = next_get else {
         return result;
     };
@@ -689,6 +697,7 @@ pub unsafe extern "system" fn vkCreateSwapchainKHR(
         &images,
         family,
         memory,
+        can_capture,
     ) {
         Ok(renderer) => Some(renderer),
         Err(error) => {
@@ -697,6 +706,9 @@ pub unsafe extern "system" fn vkCreateSwapchainKHR(
         }
     };
     log(&format!("layer: swapchain renderer={}", renderer.is_some()));
+    if renderer.is_some() {
+        start_socket_server();
+    }
     if let Ok(mut map) = devices().lock() {
         if let Some(data) = map.get_mut(&device.as_raw()) {
             data.swapchains.insert(
@@ -789,6 +801,10 @@ pub unsafe extern "system" fn vkQueuePresentKHR(
                                     renderer.draw(&ash, queue, image, &panels, &[])
                                 {
                                     log(&format!("present: {error}"));
+                                } else {
+                                    for panel in &panels {
+                                        mark_rendered(panel.id);
+                                    }
                                 }
                             }
                         }

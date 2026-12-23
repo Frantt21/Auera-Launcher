@@ -10,12 +10,23 @@ struct PushConstants {
     origin: [f32; 2],
     size: [f32; 2],
     viewport: [f32; 2],
+    backdrop_size: [f32; 2],
+    blur: [f32; 4],
 }
 
 struct Texture {
     image: vk::Image,
     memory: vk::DeviceMemory,
     view: vk::ImageView,
+}
+
+struct Backdrop {
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+    view: vk::ImageView,
+    width: u32,
+    height: u32,
+    ready: bool,
 }
 
 struct PendingTexture {
@@ -32,14 +43,17 @@ pub struct OverlayRenderer {
     descriptor_pool: vk::DescriptorPool,
     descriptor_sets: [vk::DescriptorSet; 2],
     sampler: vk::Sampler,
+    swapchain_images: Vec<vk::Image>,
     image_views: Vec<vk::ImageView>,
     framebuffers: Vec<vk::Framebuffer>,
     command_pool: vk::CommandPool,
     queue_family: u32,
     fence: vk::Fence,
     extent: vk::Extent2D,
+    can_capture: bool,
     textures: [Option<Texture>; 2],
     texture_ids: [u64; 2],
+    backdrops: [Option<Backdrop>; 2],
     texture_format: vk::Format,
     memory_properties: vk::PhysicalDeviceMemoryProperties,
 }
@@ -52,6 +66,7 @@ impl OverlayRenderer {
         images: &[vk::Image],
         queue_family: u32,
         memory_properties: vk::PhysicalDeviceMemoryProperties,
+        can_capture: bool,
     ) -> Result<Self, String> {
         let attachment = vk::AttachmentDescription {
             format,
@@ -105,16 +120,25 @@ impl OverlayRenderer {
             .create_render_pass(&render_pass_info, None)
             .map_err(|error| format!("render pass: {error}"))?;
 
-        let binding = vk::DescriptorSetLayoutBinding {
-            binding: 0,
-            descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-            descriptor_count: 1,
-            stage_flags: vk::ShaderStageFlags::FRAGMENT,
-            ..Default::default()
-        };
+        let bindings = [
+            vk::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+            vk::DescriptorSetLayoutBinding {
+                binding: 1,
+                descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                descriptor_count: 1,
+                stage_flags: vk::ShaderStageFlags::FRAGMENT,
+                ..Default::default()
+            },
+        ];
         let descriptor_layout_info = vk::DescriptorSetLayoutCreateInfo {
-            binding_count: 1,
-            p_bindings: &binding,
+            binding_count: bindings.len() as u32,
+            p_bindings: bindings.as_ptr(),
             ..Default::default()
         };
         let descriptor_layout = device
@@ -122,7 +146,7 @@ impl OverlayRenderer {
             .map_err(|error| format!("descriptor layout: {error}"))?;
 
         let push_range = vk::PushConstantRange {
-            stage_flags: vk::ShaderStageFlags::VERTEX,
+            stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
             size: std::mem::size_of::<PushConstants>() as u32,
         };
@@ -243,7 +267,7 @@ impl OverlayRenderer {
 
         let pool_size = vk::DescriptorPoolSize {
             ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-            descriptor_count: 2,
+            descriptor_count: 4,
         };
         let pool_info = vk::DescriptorPoolCreateInfo {
             max_sets: 2,
@@ -327,14 +351,17 @@ impl OverlayRenderer {
             descriptor_pool,
             descriptor_sets,
             sampler,
+            swapchain_images: images.to_vec(),
             image_views,
             framebuffers,
             command_pool,
             queue_family,
             fence,
             extent,
+            can_capture,
             textures: [None, None],
             texture_ids: [0, 0],
+            backdrops: [None, None],
             texture_format: if is_srgb(format) {
                 vk::Format::R8G8B8A8_SRGB
             } else {
@@ -392,22 +419,93 @@ impl OverlayRenderer {
                 self.textures[slot] = Some(texture);
                 self.texture_ids[slot] = toast.id;
                 pending.push((upload, toast.width, toast.height));
+            }
+        }
 
-                let image_info = vk::DescriptorImageInfo {
+        for panel in &positioned {
+            let toast = &panel.toast;
+            if toast.width == 0
+                || toast.height == 0
+                || toast.data.is_empty()
+                || !toast.blur
+                || !self.can_capture
+            {
+                continue;
+            }
+            if toast.radius <= 0.0 {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            let margin = toast.radius.ceil() as u32;
+            let width = toast.width + margin * 2;
+            let height = toast.height + margin * 2;
+            let matches = self.backdrops[slot]
+                .as_ref()
+                .map(|backdrop| backdrop.width == width && backdrop.height == height)
+                .unwrap_or(false);
+            if !matches {
+                let backdrop = create_backdrop(
+                    device,
+                    &self.memory_properties,
+                    self.texture_format,
+                    width,
+                    height,
+                )?;
+                if let Some(old) = self.backdrops[slot].take() {
+                    destroy_backdrop(device, old);
+                }
+                self.backdrops[slot] = Some(backdrop);
+            }
+        }
+
+        for panel in &positioned {
+            let toast = &panel.toast;
+            if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                continue;
+            }
+            let slot = toast.slot.min(1);
+            let Some(texture) = self.textures[slot].as_ref() else {
+                continue;
+            };
+            let backdrop_view = if toast.blur && toast.radius > 0.0 && self.can_capture {
+                self.backdrops[slot]
+                    .as_ref()
+                    .map(|backdrop| backdrop.view)
+                    .unwrap_or(texture.view)
+            } else {
+                texture.view
+            };
+            let infos = [
+                vk::DescriptorImageInfo {
                     sampler: self.sampler,
-                    image_view: self.textures[slot].as_ref().expect("textura").view,
+                    image_view: texture.view,
                     image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                };
-                let write = vk::WriteDescriptorSet {
+                },
+                vk::DescriptorImageInfo {
+                    sampler: self.sampler,
+                    image_view: backdrop_view,
+                    image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                },
+            ];
+            let writes = [
+                vk::WriteDescriptorSet {
                     dst_set: self.descriptor_sets[slot],
                     dst_binding: 0,
                     descriptor_count: 1,
                     descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                    p_image_info: &image_info,
+                    p_image_info: &infos[0],
                     ..Default::default()
-                };
-                device.update_descriptor_sets(&[write], &[]);
-            }
+                },
+                vk::WriteDescriptorSet {
+                    dst_set: self.descriptor_sets[slot],
+                    dst_binding: 1,
+                    descriptor_count: 1,
+                    descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    p_image_info: &infos[1],
+                    ..Default::default()
+                },
+            ];
+            device.update_descriptor_sets(&writes, &[]);
         }
 
         let command = device
@@ -428,6 +526,175 @@ impl OverlayRenderer {
         device
             .begin_command_buffer(command, &begin)
             .map_err(|error| format!("begin command: {error}"))?;
+
+        let blur_panels: Vec<(&Toast, usize, u32, f32, f32)> = positioned
+            .iter()
+            .filter_map(|panel| {
+                let toast = &panel.toast;
+                if toast.width == 0 || toast.height == 0 || toast.data.is_empty() {
+                    return None;
+                }
+                if !toast.blur || toast.radius <= 0.0 || !self.can_capture {
+                    return None;
+                }
+                let slot = toast.slot.min(1);
+                self.backdrops[slot]
+                    .as_ref()
+                    .map(|_| (toast, slot, toast.radius.ceil() as u32, panel.x, panel.y))
+            })
+            .collect();
+        let mut blurred_slots = Vec::new();
+        if !blur_panels.is_empty() {
+            let color_range = vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            };
+            let to_transfer = vk::ImageMemoryBarrier {
+                src_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                dst_access_mask: vk::AccessFlags::TRANSFER_READ,
+                old_layout: vk::ImageLayout::PRESENT_SRC_KHR,
+                new_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                src_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                image: self.swapchain_images[image_index as usize],
+                subresource_range: color_range,
+                ..Default::default()
+            };
+            device.cmd_pipeline_barrier(
+                command,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[to_transfer],
+            );
+            for (toast, slot, margin, panel_x, panel_y) in &blur_panels {
+                let Some(backdrop) = self.backdrops[*slot].as_ref() else {
+                    continue;
+                };
+                let barrier = vk::ImageMemoryBarrier {
+                    src_access_mask: if backdrop.ready {
+                        vk::AccessFlags::SHADER_READ
+                    } else {
+                        vk::AccessFlags::empty()
+                    },
+                    dst_access_mask: vk::AccessFlags::TRANSFER_WRITE,
+                    old_layout: if backdrop.ready {
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+                    } else {
+                        vk::ImageLayout::UNDEFINED
+                    },
+                    new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    src_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                    image: backdrop.image,
+                    subresource_range: color_range,
+                    ..Default::default()
+                };
+                device.cmd_pipeline_barrier(
+                    command,
+                    if backdrop.ready {
+                        vk::PipelineStageFlags::FRAGMENT_SHADER
+                    } else {
+                        vk::PipelineStageFlags::TOP_OF_PIPE
+                    },
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[barrier],
+                );
+                let x = (toast.width + margin * 2) as i32;
+                let y = (toast.height + margin * 2) as i32;
+                let src_x = panel_x.round() as i32 - *margin as i32;
+                let src_y = panel_y.round() as i32 - *margin as i32;
+                let blit = vk::ImageBlit {
+                    src_subresource: vk::ImageSubresourceLayers {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        mip_level: 0,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    },
+                    src_offsets: [
+                        vk::Offset3D {
+                            x: src_x,
+                            y: src_y,
+                            z: 0,
+                        },
+                        vk::Offset3D {
+                            x: src_x + x,
+                            y: src_y + y,
+                            z: 1,
+                        },
+                    ],
+                    dst_subresource: vk::ImageSubresourceLayers {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        mip_level: 0,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    },
+                    dst_offsets: [
+                        vk::Offset3D { x: 0, y: 0, z: 0 },
+                        vk::Offset3D { x, y, z: 1 },
+                    ],
+                };
+                device.cmd_blit_image(
+                    command,
+                    self.swapchain_images[image_index as usize],
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    backdrop.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[blit],
+                    vk::Filter::NEAREST,
+                );
+                let to_shader = vk::ImageMemoryBarrier {
+                    src_access_mask: vk::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: vk::AccessFlags::SHADER_READ,
+                    old_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    src_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                    image: backdrop.image,
+                    subresource_range: color_range,
+                    ..Default::default()
+                };
+                device.cmd_pipeline_barrier(
+                    command,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_shader],
+                );
+                blurred_slots.push(*slot);
+            }
+            let back_to_present = vk::ImageMemoryBarrier {
+                src_access_mask: vk::AccessFlags::TRANSFER_READ,
+                dst_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                    | vk::AccessFlags::COLOR_ATTACHMENT_READ,
+                old_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                new_layout: vk::ImageLayout::PRESENT_SRC_KHR,
+                src_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+                image: self.swapchain_images[image_index as usize],
+                subresource_range: color_range,
+                ..Default::default()
+            };
+            device.cmd_pipeline_barrier(
+                command,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[back_to_present],
+            );
+        }
 
         for (upload, width, height) in &pending {
             let range = vk::ImageSubresourceRange {
@@ -527,15 +794,32 @@ impl OverlayRenderer {
                 &[self.descriptor_sets[slot]],
                 &[],
             );
+            let (backdrop_size, blur) = if toast.blur {
+                let margin = toast.radius.ceil();
+                self.backdrops[slot]
+                    .as_ref()
+                    .filter(|_| self.can_capture)
+                    .map(|backdrop| {
+                        (
+                            [backdrop.width as f32, backdrop.height as f32],
+                            [toast.radius, margin, 1.0, 1.0],
+                        )
+                    })
+                    .unwrap_or(([1.0, 1.0], [toast.radius, margin, 1.0, 0.0]))
+            } else {
+                ([1.0, 1.0], [0.0, 0.0, 0.0, 0.0])
+            };
             let push = PushConstants {
                 origin: [panel.x, panel.y],
                 size: [toast.width as f32, toast.height as f32],
                 viewport: [self.extent.width as f32, self.extent.height as f32],
+                backdrop_size,
+                blur,
             };
             device.cmd_push_constants(
                 command,
                 self.pipeline_layout,
-                vk::ShaderStageFlags::VERTEX,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
                 0,
                 std::slice::from_raw_parts(
                     &push as *const PushConstants as *const u8,
@@ -557,8 +841,10 @@ impl OverlayRenderer {
                 .queue_wait_idle(queue)
                 .map_err(|error| format!("queue wait: {error}"))?;
         }
-        let wait_stages =
-            vec![vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT; wait_semaphores.len()];
+        let wait_stages = vec![
+            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | vk::PipelineStageFlags::TRANSFER;
+            wait_semaphores.len()
+        ];
         let submit = vk::SubmitInfo {
             wait_semaphore_count: wait_semaphores.len() as u32,
             p_wait_semaphores: wait_semaphores.as_ptr(),
@@ -584,6 +870,11 @@ impl OverlayRenderer {
         for texture in old_textures {
             destroy_texture(device, texture);
         }
+        for slot in blurred_slots {
+            if let Some(backdrop) = self.backdrops[slot].as_mut() {
+                backdrop.ready = true;
+            }
+        }
         Ok(())
     }
 
@@ -591,6 +882,11 @@ impl OverlayRenderer {
         for slot in &mut self.textures {
             if let Some(texture) = slot.take() {
                 destroy_texture(device, texture);
+            }
+        }
+        for slot in &mut self.backdrops {
+            if let Some(backdrop) = slot.take() {
+                destroy_backdrop(device, backdrop);
             }
         }
         device.destroy_fence(self.fence, None);
@@ -759,4 +1055,81 @@ unsafe fn destroy_texture(device: &ash::Device, texture: Texture) {
     device.destroy_image_view(texture.view, None);
     device.destroy_image(texture.image, None);
     device.free_memory(texture.memory, None);
+}
+
+unsafe fn create_backdrop(
+    device: &ash::Device,
+    memory_properties: &vk::PhysicalDeviceMemoryProperties,
+    format: vk::Format,
+    width: u32,
+    height: u32,
+) -> Result<Backdrop, String> {
+    let image_info = vk::ImageCreateInfo {
+        image_type: vk::ImageType::TYPE_2D,
+        format,
+        extent: vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        mip_levels: 1,
+        array_layers: 1,
+        samples: vk::SampleCountFlags::TYPE_1,
+        tiling: vk::ImageTiling::OPTIMAL,
+        usage: vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+        sharing_mode: vk::SharingMode::EXCLUSIVE,
+        initial_layout: vk::ImageLayout::UNDEFINED,
+        ..Default::default()
+    };
+    let image = device
+        .create_image(&image_info, None)
+        .map_err(|error| format!("backdrop image: {error}"))?;
+    let requirements = device.get_image_memory_requirements(image);
+    let memory = device
+        .allocate_memory(
+            &vk::MemoryAllocateInfo {
+                allocation_size: requirements.size,
+                memory_type_index: find_memory_type(
+                    memory_properties,
+                    requirements.memory_type_bits,
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                )?,
+                ..Default::default()
+            },
+            None,
+        )
+        .map_err(|error| format!("backdrop memory: {error}"))?;
+    device
+        .bind_image_memory(image, memory, 0)
+        .map_err(|error| format!("bind backdrop: {error}"))?;
+    let view_info = vk::ImageViewCreateInfo {
+        image,
+        view_type: vk::ImageViewType::TYPE_2D,
+        format,
+        subresource_range: vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        },
+        ..Default::default()
+    };
+    let view = device
+        .create_image_view(&view_info, None)
+        .map_err(|error| format!("backdrop view: {error}"))?;
+    Ok(Backdrop {
+        image,
+        memory,
+        view,
+        width,
+        height,
+        ready: false,
+    })
+}
+
+unsafe fn destroy_backdrop(device: &ash::Device, backdrop: Backdrop) {
+    device.destroy_image_view(backdrop.view, None);
+    device.destroy_image(backdrop.image, None);
+    device.free_memory(backdrop.memory, None);
 }
