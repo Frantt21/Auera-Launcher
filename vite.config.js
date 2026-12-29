@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL("./ui/index.html", import.meta.url)),
         overlay: fileURLToPath(new URL("./ui/overlay.html", import.meta.url)),
+        "overlay-menu": fileURLToPath(new URL("./ui/overlay-menu.html", import.meta.url)),
       },
     },
   },

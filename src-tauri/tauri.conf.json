@@ -35,6 +35,24 @@
         "visible": false
       },
       {
+        "label": "overlay-menu",
+        "title": "Auera",
+        "url": "overlay-menu.html",
+        "width": 1280,
+        "height": 720,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": false
+      },
+      {
         "label": "notifications",
         "title": "Auera",
         "url": "overlay.html",

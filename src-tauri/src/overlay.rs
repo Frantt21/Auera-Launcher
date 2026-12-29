@@ -12,9 +12,9 @@ use crate::model::Game;
 use crate::overlay_metrics::{ResourceSampler, ResourceUsage};
 
 const TOAST_TTL_MS: u32 = 3500;
-const HUD_TTL_MS: u32 = 1800;
+const HUD_TTL_MS: u32 = 2200;
 const HUD_REFRESH: Duration = Duration::from_millis(500);
-const HUD_KEEPALIVE: Duration = Duration::from_millis(1600);
+const HUD_KEEPALIVE: Duration = Duration::from_millis(1000);
 const HUD_RADIUS: f32 = 18.0;
 const TOAST_RADIUS: f32 = 14.0;
 
@@ -469,10 +469,8 @@ struct SentState {
     hud: SentPanel,
 }
 
-struct SharedSession {
-    socket: PathBuf,
-    scale: f32,
-    stats: Option<PathBuf>,
+#[derive(Clone, Copy)]
+struct SessionSettings {
     show_fps: bool,
     show_resources: bool,
     style: HudStyle,
@@ -480,6 +478,27 @@ struct SharedSession {
     layout: HudLayout,
     toast_anchor: Anchor,
     hud_anchor: Anchor,
+}
+
+impl SessionSettings {
+    fn from_config(cfg: &config::Config) -> Self {
+        Self {
+            show_fps: cfg.overlay_fps,
+            show_resources: cfg.overlay_resources,
+            style: HudStyle::from_name(&cfg.overlay_style),
+            toast_style: HudStyle::from_toast_name(&cfg.overlay_toast_style),
+            layout: HudLayout::from_name(&cfg.overlay_layout),
+            toast_anchor: Anchor::from_name(&cfg.overlay_toast_position),
+            hud_anchor: Anchor::from_name(&cfg.overlay_hud_position),
+        }
+    }
+}
+
+struct SharedSession {
+    socket: PathBuf,
+    scale: f32,
+    stats: Option<PathBuf>,
+    settings: Mutex<SessionSettings>,
     state: Mutex<HudState>,
     sent: Mutex<SentState>,
     stop: AtomicBool,
@@ -498,13 +517,7 @@ impl OverlaySession {
         socket: PathBuf,
         scale: f32,
         stats: PathBuf,
-        show_fps: bool,
-        show_resources: bool,
-        style: &str,
-        toast_style: &str,
-        layout: &str,
-        toast_position: &str,
-        hud_position: &str,
+        cfg: &config::Config,
         game: Game,
         pid: Option<u32>,
     ) -> Arc<Self> {
@@ -513,13 +526,7 @@ impl OverlaySession {
             socket,
             scale,
             stats: Some(stats),
-            show_fps,
-            show_resources,
-            style: HudStyle::from_name(style),
-            toast_style: HudStyle::from_toast_name(toast_style),
-            layout: HudLayout::from_name(layout),
-            toast_anchor: Anchor::from_name(toast_position),
-            hud_anchor: Anchor::from_name(hud_position),
+            settings: Mutex::new(SessionSettings::from_config(cfg)),
             state: Mutex::new(HudState {
                 toast: None,
                 toast_seq: 0,
@@ -535,15 +542,36 @@ impl OverlaySession {
         Arc::new(Self { shared })
     }
 
+    pub fn update_settings(&self, cfg: &config::Config) -> Result<(), String> {
+        {
+            let mut settings = self
+                .shared
+                .settings
+                .lock()
+                .map_err(|_| "ajustes del overlay bloqueados")?;
+            *settings = SessionSettings::from_config(cfg);
+        }
+        if let Ok(mut sent) = self.shared.sent.lock() {
+            sent.toast.key = None;
+            sent.hud.key = None;
+        }
+        self.shared.wake.notify_all();
+        flush_session(&self.shared, false)
+    }
+
     pub fn notify(&self, title: &str, message: &str, image: Option<&Path>) -> Result<(), String> {
-        let blur =
-            cfg!(target_os = "linux") && self.shared.toast_style == HudStyle::Glass;
+        let settings = *self
+            .shared
+            .settings
+            .lock()
+            .map_err(|_| "ajustes del overlay bloqueados")?;
+        let blur = cfg!(target_os = "linux") && settings.toast_style == HudStyle::Glass;
         let rendered = toast_image(
             title,
             message,
             image,
             self.shared.scale,
-            self.shared.toast_style,
+            settings.toast_style,
             blur,
         )?;
         let seq = {
@@ -583,12 +611,16 @@ fn run_session(weak: Weak<SharedSession>, game: Game, pid: Option<u32>) {
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
-        let fps = if shared.show_fps {
+        let settings = match shared.settings.lock() {
+            Ok(settings) => *settings,
+            Err(_) => break,
+        };
+        let fps = if settings.show_fps {
             shared.stats.as_deref().and_then(read_fps)
         } else {
             None
         };
-        let usage = if shared.show_resources {
+        let usage = if settings.show_resources {
             sampler.sample(&game, pid)
         } else {
             None
@@ -628,6 +660,10 @@ fn run_session(weak: Weak<SharedSession>, game: Game, pid: Option<u32>) {
 }
 
 fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
+    let settings = *shared
+        .settings
+        .lock()
+        .map_err(|_| "ajustes del overlay bloqueados")?;
     let Ok(mut sent) = shared.sent.lock() else {
         return Err("estado de envío bloqueado".into());
     };
@@ -642,16 +678,17 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
             .filter(|toast| toast.expires > now)
             .map(|toast| (toast.image.clone(), toast.seq));
         let lines = hud_lines(
-            shared.show_fps,
+            settings.show_fps,
             state.fps,
-            shared.show_resources,
+            settings.show_resources,
             state.usage,
-            shared.layout,
+            settings.layout,
         );
+        let hud_blur = cfg!(target_os = "linux") && settings.style == HudStyle::Glass;
         let hud = if lines.is_empty() {
             None
         } else {
-            render_hud(&lines, shared.scale, shared.style)
+            render_hud(&lines, shared.scale, settings.style, hud_blur)
                 .map(|image| (image, lines.join("|")))
         };
         (toast, hud)
@@ -679,11 +716,18 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
         {
             return Ok(());
         }
-        let blur = slot == 0
-            && cfg!(target_os = "linux")
-            && shared.toast_style == HudStyle::Glass;
-        let radius = if slot == 0 {
-            TOAST_RADIUS * shared.scale
+        let style = if slot == 0 {
+            settings.toast_style
+        } else {
+            settings.style
+        };
+        let blur = cfg!(target_os = "linux") && style == HudStyle::Glass;
+        let radius = if blur {
+            if slot == 0 {
+                TOAST_RADIUS * shared.scale
+            } else {
+                HUD_RADIUS * shared.scale
+            }
         } else {
             0.0
         };
@@ -705,7 +749,7 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
     if let Some((image, seq)) = toast_payload {
         send_panel(
             0,
-            shared.toast_anchor,
+            settings.toast_anchor,
             seq.to_string(),
             &image,
             TOAST_TTL_MS,
@@ -715,7 +759,7 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
     if let Some((image, key)) = hud_payload {
         send_panel(
             1,
-            shared.hud_anchor,
+            settings.hud_anchor,
             key,
             &image,
             HUD_TTL_MS,
@@ -837,7 +881,7 @@ thread_local! {
     static HUD_FONTS: RefCell<Option<(FontVec, FontVec)>> = const { RefCell::new(None) };
 }
 
-fn render_hud(lines: &[String], scale: f32, style: HudStyle) -> Option<RgbaImage> {
+fn render_hud(lines: &[String], scale: f32, style: HudStyle, blur: bool) -> Option<RgbaImage> {
     HUD_FONTS.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_none() {
@@ -861,15 +905,19 @@ fn render_hud(lines: &[String], scale: f32, style: HudStyle) -> Option<RgbaImage
         let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
         let radius = HUD_RADIUS * scale;
         match style {
-            HudStyle::Glass => draw_round_rect(
-                &mut canvas,
-                0.0,
-                0.0,
-                width as f32,
-                height as f32,
-                radius,
-                [20, 20, 26, 220],
-            ),
+            HudStyle::Glass => {
+                if !blur {
+                    draw_round_rect(
+                        &mut canvas,
+                        0.0,
+                        0.0,
+                        width as f32,
+                        height as f32,
+                        radius,
+                        [0, 0, 0, 104],
+                    );
+                }
+            }
             HudStyle::Solid => draw_round_rect(
                 &mut canvas,
                 0.0,
@@ -1228,15 +1276,7 @@ fn draw_toast_background(canvas: &mut RgbaImage, scale: f32, style: HudStyle) {
             );
         }
         HudStyle::Glass | HudStyle::Minimal => {
-            draw_round_rect(
-                canvas,
-                0.0,
-                0.0,
-                width,
-                height,
-                radius,
-                [26, 26, 30, 242],
-            );
+            draw_round_rect(canvas, 0.0, 0.0, width, height, radius, [0, 0, 0, 104]);
         }
     }
 }
@@ -1646,9 +1686,19 @@ mod tests {
     }
 
     #[test]
+    fn hud_mantiene_vivo_el_panel_entre_envios() {
+        let ttl = Duration::from_millis(HUD_TTL_MS as u64);
+        let worst_keepalive = HUD_KEEPALIVE + HUD_REFRESH * 2;
+        assert!(
+            ttl > worst_keepalive,
+            "el TTL del HUD debe superar el intervalo máximo entre reenvíos"
+        );
+    }
+
+    #[test]
     fn hud_se_dibuja_con_transparencia() {
         let image =
-            render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass).expect("fuente del sistema");
+            render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass, false).expect("fuente del sistema");
         assert!(image.width() >= 120);
         assert!(image.height() >= 40);
         assert!(image.pixels().any(|pixel| pixel[3] > 0));
@@ -1657,11 +1707,19 @@ mod tests {
 
     #[test]
     fn hud_por_defecto_sin_borde_y_radio_18() {
-        let image = render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass).unwrap();
+        let image = render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass, false).unwrap();
         let top = image.get_pixel(image.width() / 2, 0);
-        assert_eq!(top[3], 220);
-        assert_eq!(top[0], 20);
+        assert_eq!(top[3], 104);
+        assert_eq!(top[0], 0);
         assert_eq!(image.get_pixel(1, 8)[3], 0);
+    }
+
+    #[test]
+    fn hud_glass_con_blur_deja_el_fondo_al_shader() {
+        let image =
+            render_hud(&["FPS 60".into()], 1.0, HudStyle::Glass, true).expect("fuente del sistema");
+        assert_eq!(image.get_pixel(image.width() / 2, 0)[3], 0);
+        assert!(image.pixels().any(|pixel| pixel[3] == 255));
     }
 
     #[test]
@@ -1674,15 +1732,15 @@ mod tests {
         assert_eq!(HudStyle::from_toast_name("outline"), HudStyle::Outline);
         assert_eq!(HudStyle::from_toast_name("minimal"), HudStyle::Glass);
 
-        let outline = render_hud(&["FPS 60".into()], 1.0, HudStyle::Outline).unwrap();
+        let outline = render_hud(&["FPS 60".into()], 1.0, HudStyle::Outline, false).unwrap();
         let border = outline.get_pixel(outline.width() / 2, 0);
         assert!(border[0] > 200);
         assert!(border[3] > 40);
 
-        let solid = render_hud(&["FPS 60".into()], 1.0, HudStyle::Solid).unwrap();
+        let solid = render_hud(&["FPS 60".into()], 1.0, HudStyle::Solid, false).unwrap();
         assert_eq!(solid.get_pixel(solid.width() / 2, 0)[3], 252);
 
-        let minimal = render_hud(&["FPS 60".into()], 1.0, HudStyle::Minimal).unwrap();
+        let minimal = render_hud(&["FPS 60".into()], 1.0, HudStyle::Minimal, false).unwrap();
         assert_eq!(minimal.get_pixel(0, 0)[3], 0);
         assert!(minimal.pixels().any(|pixel| pixel[3] > 0));
     }

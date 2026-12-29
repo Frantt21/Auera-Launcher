@@ -856,7 +856,7 @@ void main() {
             }
         }
         vec3 backdrop = sum / weights;
-        backdrop = backdrop * vec3(0.64, 0.66, 0.72) + vec3(0.012, 0.014, 0.02);
+        backdrop *= 0.592;
         float distance = rounded_distance(v_local, v_panel_size, u_radius);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
         gl_FragColor = vec4(mix(backdrop, toast.rgb, toast.a), mask);
@@ -923,7 +923,7 @@ void main() {
             }
         }
         vec3 backdrop = sum / weights;
-        backdrop = backdrop * vec3(0.64, 0.66, 0.72) + vec3(0.012, 0.014, 0.02);
+        backdrop *= 0.592;
         float distance = rounded_distance(v_local, v_panel_size, u_radius);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
         frag_color = vec4(mix(backdrop, toast.rgb, toast.a), mask);

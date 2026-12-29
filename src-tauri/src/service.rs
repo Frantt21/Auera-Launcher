@@ -26,6 +26,7 @@ use crate::supabase::{
 pub const DEFAULT_ACCENT: Rgb = Rgb { r: 230, g: 230, b: 236 };
 const CLOUD_PRESENCE_PULSE: Duration = Duration::from_secs(120);
 const CLOUD_BACKGROUND_TICK: Duration = Duration::from_secs(60);
+const OVERLAY_MENU_SHORTCUT: &str = "Alt+A";
 
 #[derive(Clone, serde::Serialize)]
 pub struct Busy {
@@ -372,6 +373,7 @@ impl Service {
     fn clear_running(&self) {
         let _ = self.running.lock().unwrap().take();
         self.sync_screenshot_shortcut();
+        hide_overlay_menu(&self.app);
         self.emit_running();
         self.queue_cloud_presence();
     }
@@ -379,6 +381,7 @@ impl Service {
     /// F10 solo existe mientras hay un juego abierto por Auera. Así no se
     /// queda secuestrado en el resto del escritorio.
     pub fn sync_screenshot_shortcut(&self) {
+        self.sync_overlay_menu_shortcut();
         let running = self.running.lock().unwrap().is_some();
         let enabled = self.cfg.lock().unwrap().screenshots_enabled;
         let shortcuts = self.app.global_shortcut();
@@ -408,6 +411,47 @@ impl Service {
             }
         } else if registered {
             let _ = shortcuts.unregister("F10");
+        }
+    }
+
+    fn sync_overlay_menu_shortcut(&self) {
+        let running = self.running.lock().unwrap().is_some();
+        let shortcuts = self.app.global_shortcut();
+        let registered = shortcuts.is_registered(OVERLAY_MENU_SHORTCUT);
+        if running {
+            if !registered {
+                let result = shortcuts.on_shortcut(OVERLAY_MENU_SHORTCUT, |app, _, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let app = app.clone();
+                    std::thread::spawn(move || toggle_overlay_menu(&app));
+                });
+                if let Err(error) = result {
+                    self.log(format!(
+                        "No se pudo registrar {OVERLAY_MENU_SHORTCUT}: {error}"
+                    ));
+                }
+            }
+        } else if registered {
+            let _ = shortcuts.unregister(OVERLAY_MENU_SHORTCUT);
+            hide_overlay_menu(&self.app);
+        }
+    }
+
+    pub fn apply_overlay_settings(&self) {
+        let session = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|running| running.overlay_hud.clone());
+        let Some(session) = session else {
+            return;
+        };
+        let cfg = self.cfg.lock().unwrap().clone();
+        if let Err(error) = session.update_settings(&cfg) {
+            self.overlay_log(&format!("no se aplicaron los ajustes: {error}"));
         }
     }
 
@@ -772,21 +816,7 @@ impl Service {
     }
 
     fn start_overlay_hud(&self, game: &Game, socket: &Path, stats: &Path, pid: Option<u32>) {
-        let (show_fps, show_resources, style, toast_style, layout, toast_position, hud_position) = {
-            let cfg = self.cfg.lock().unwrap();
-            (
-                cfg.overlay_fps,
-                cfg.overlay_resources,
-                cfg.overlay_style.clone(),
-                cfg.overlay_toast_style.clone(),
-                cfg.overlay_layout.clone(),
-                cfg.overlay_toast_position.clone(),
-                cfg.overlay_hud_position.clone(),
-            )
-        };
-        if !show_fps && !show_resources {
-            return;
-        }
+        let cfg = self.cfg.lock().unwrap().clone();
         let scale = self
             .app
             .primary_monitor()
@@ -798,13 +828,7 @@ impl Service {
             socket.to_path_buf(),
             scale,
             stats.to_path_buf(),
-            show_fps,
-            show_resources,
-            &style,
-            &toast_style,
-            &layout,
-            &toast_position,
-            &hud_position,
+            &cfg,
             game.clone(),
             pid,
         );
@@ -1960,6 +1984,61 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+}
+
+pub fn hide_overlay_menu(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay-menu") {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            crate::overlay_menu_blur::reset(&handle);
+            let _ = window.hide();
+        });
+    }
+}
+
+pub fn toggle_overlay_menu(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("overlay-menu") else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        hide_overlay_menu(app);
+        return;
+    }
+    {
+        let service = app.state::<Service>();
+        let running = service.running.lock().unwrap();
+        match running.as_ref() {
+            Some(game) if !game.launching => {}
+            _ => return,
+        }
+    }
+    let layer_shell = crate::overlay_menu_layer::active();
+    let active_output = if layer_shell {
+        crate::overlay_menu_layer::active_output()
+    } else {
+        None
+    };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !layer_shell {
+            if let Ok(Some(monitor)) = handle.primary_monitor() {
+                let position = monitor.position();
+                let size = monitor.size();
+                let _ = window.set_position(tauri::PhysicalPosition::new(position.x, position.y));
+                let _ = window.set_size(tauri::PhysicalSize::new(size.width, size.height));
+            }
+        } else {
+            let _ = crate::overlay_menu_layer::select_output(&window, active_output.as_deref());
+        }
+        let _ = window.set_focusable(true);
+        if !layer_shell {
+            let _ = window.set_always_on_top(true);
+        }
+        let _ = window.show();
+        let _ = window.set_ignore_cursor_events(false);
+        let _ = window.set_focus();
+        let _ = window.emit("overlay-menu-opened", ());
+    });
 }
 
 fn hide_main_window(app: &AppHandle) {
