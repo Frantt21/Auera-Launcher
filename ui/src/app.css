@@ -4073,6 +4073,23 @@ body.reorder-dragging * {
     backdrop-filter: none;
 }
 
+.shell.console .ctx-parent .ctx-chevron {
+    transition: transform 0.15s ease;
+}
+
+.shell.console .ctx-group:hover > .ctx-submenu,
+.shell.console .ctx-group:focus-within > .ctx-submenu {
+    display: none;
+}
+
+.shell.console .ctx-group.open > .ctx-submenu {
+    display: flex;
+}
+
+.shell.console .ctx-group.open > .ctx-parent .ctx-chevron {
+    transform: rotate(90deg);
+}
+
 .shell.console .library-empty {
     position: absolute;
     inset: 0;
