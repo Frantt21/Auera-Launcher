@@ -9,6 +9,7 @@ pub mod config;
 pub mod db;
 pub mod folders;
 pub mod gamepad;
+pub mod hyprland;
 pub mod i18n;
 pub mod launch;
 pub mod library;
@@ -36,6 +37,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
+
+pub(crate) const OVERLAY_MENU_ARG: &str = "--overlay-menu";
+pub(crate) const SCREENSHOT_ARG: &str = "--capture-screenshot";
 
 fn play_id_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     let mut args = args.into_iter();
@@ -66,11 +70,19 @@ pub fn run() {
     let from_autostart = args
         .iter()
         .any(|arg| arg == crate::autostart::AUTOSTART_ARG);
+    let action_only = args
+        .iter()
+        .any(|arg| arg == OVERLAY_MENU_ARG || arg == SCREENSHOT_ARG);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(id) = play_id_from_args(argv.iter().cloned()) {
                 launch_game_later(app, id);
+            } else if argv.iter().any(|arg| arg == OVERLAY_MENU_ARG) {
+                let handle = app.clone();
+                std::thread::spawn(move || service::toggle_overlay_menu(&handle));
+            } else if argv.iter().any(|arg| arg == SCREENSHOT_ARG) {
+                service::Service::capture_screenshot_shortcut(app);
             } else if !argv
                 .iter()
                 .any(|arg| arg == crate::autostart::AUTOSTART_ARG)
@@ -98,6 +110,11 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            if action_only && play_id.is_none() {
+                crate::hyprland::release_all();
+                app.handle().exit(0);
+                return Ok(());
+            }
             let service = service::Service::new(app.handle().clone());
             app.manage(service);
             crate::autostart::refresh(app.handle());
@@ -263,6 +280,7 @@ pub fn run() {
                     service.shutdown_game_on_exit();
                     service.clear_presence_before_exit();
                 }
+                crate::hyprland::release_all();
             }
         });
 }

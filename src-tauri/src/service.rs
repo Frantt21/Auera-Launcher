@@ -60,6 +60,14 @@ pub struct RunningGame {
     pub overlay_hud: Option<Arc<crate::overlay::OverlaySession>>,
 }
 
+#[derive(Default)]
+struct HyprBinds {
+    overlay_checked: bool,
+    overlay_owned: bool,
+    screenshot_checked: bool,
+    screenshot_owned: bool,
+}
+
 pub struct Service {
     pub app: AppHandle,
     pub cfg: Mutex<Config>,
@@ -80,6 +88,7 @@ pub struct Service {
     pub asset_queue: Mutex<Vec<String>>,
     pub asset_worker: AtomicBool,
     pub running: Mutex<Option<RunningGame>>,
+    hypr_binds: Mutex<HyprBinds>,
     pub cloud: Cloud,
     pub cloud_sync_pending: AtomicBool,
     pub cloud_sync_worker: AtomicBool,
@@ -91,6 +100,7 @@ pub struct Service {
 
 impl Service {
     pub fn new(app: AppHandle) -> Self {
+        crate::hyprland::release_all();
         let cfg = Config::load();
         let db = match Database::open() {
             Ok(db) => db,
@@ -137,6 +147,7 @@ impl Service {
             asset_queue: Mutex::new(Vec::new()),
             asset_worker: AtomicBool::new(false),
             running: Mutex::new(None),
+            hypr_binds: Mutex::new(HyprBinds::default()),
             cloud: Cloud::new(),
             cloud_sync_pending: AtomicBool::new(false),
             cloud_sync_worker: AtomicBool::new(false),
@@ -427,6 +438,10 @@ impl Service {
         self.sync_overlay_menu_shortcut();
         let running = self.running.lock().unwrap().is_some();
         let enabled = self.cfg.lock().unwrap().screenshots_enabled;
+        if crate::hyprland::available() {
+            self.sync_hyprland_screenshot_shortcut(running && enabled);
+            return;
+        }
         let shortcuts = self.app.global_shortcut();
         let registered = shortcuts.is_registered("F10");
         if running && enabled {
@@ -437,17 +452,7 @@ impl Service {
                 if event.state != ShortcutState::Pressed {
                     return;
                 }
-                let app = app.clone();
-                std::thread::spawn(move || {
-                    let service = app.state::<Service>();
-                    match service.capture_screenshot() {
-                        Ok(Some(_)) | Ok(None) => {}
-                        Err(error) => {
-                            service.log(format!("Captura: {error}"));
-                            service.notify_overlay("Captura no realizada", &error, None);
-                        }
-                    }
-                });
+                Self::capture_screenshot_shortcut(app);
             });
             if let Err(error) = result {
                 self.log(format!("No se pudo registrar F10: {error}"));
@@ -459,6 +464,10 @@ impl Service {
 
     fn sync_overlay_menu_shortcut(&self) {
         let running = self.running.lock().unwrap().is_some();
+        if crate::hyprland::available() {
+            self.sync_hyprland_overlay_shortcut(running);
+            return;
+        }
         let shortcuts = self.app.global_shortcut();
         let registered = shortcuts.is_registered(OVERLAY_MENU_SHORTCUT);
         if running {
@@ -480,6 +489,110 @@ impl Service {
             let _ = shortcuts.unregister(OVERLAY_MENU_SHORTCUT);
             hide_overlay_menu(&self.app);
         }
+    }
+
+    fn bind_hypr_shortcut(
+        &self,
+        label: &str,
+        handle: &str,
+        keys: &str,
+        modmask: u64,
+        key: &str,
+        flag: &str,
+    ) -> Option<bool> {
+        let command = match crate::hyprland::launch_command(flag) {
+            Ok(command) => command,
+            Err(error) => {
+                self.log(format!("No se pudo registrar {label} en Hyprland: {error}"));
+                return None;
+            }
+        };
+        match crate::hyprland::bind(handle, keys, modmask, key, &command) {
+            Ok(crate::hyprland::BindOutcome::Added) => Some(true),
+            Ok(crate::hyprland::BindOutcome::Existing) => {
+                self.log(format!(
+                    "No se registró {label}: Hyprland ya lo tiene asignado"
+                ));
+                Some(false)
+            }
+            Err(error) => {
+                self.log(format!("No se pudo registrar {label} en Hyprland: {error}"));
+                None
+            }
+        }
+    }
+
+    fn sync_hyprland_overlay_shortcut(&self, running: bool) {
+        let mut binds = self.hypr_binds.lock().unwrap();
+        if running {
+            if binds.overlay_checked {
+                return;
+            }
+            if let Some(owned) = self.bind_hypr_shortcut(
+                OVERLAY_MENU_SHORTCUT,
+                crate::hyprland::OVERLAY_HANDLE,
+                "ALT + A",
+                8,
+                "A",
+                crate::OVERLAY_MENU_ARG,
+            ) {
+                binds.overlay_checked = true;
+                binds.overlay_owned = owned;
+            }
+        } else {
+            if binds.overlay_owned {
+                if let Err(error) = crate::hyprland::unbind(crate::hyprland::OVERLAY_HANDLE) {
+                    self.log(format!(
+                        "No se pudo retirar {OVERLAY_MENU_SHORTCUT} de Hyprland: {error}"
+                    ));
+                }
+            }
+            binds.overlay_owned = false;
+            binds.overlay_checked = false;
+            hide_overlay_menu(&self.app);
+        }
+    }
+
+    fn sync_hyprland_screenshot_shortcut(&self, active: bool) {
+        let mut binds = self.hypr_binds.lock().unwrap();
+        if active {
+            if binds.screenshot_checked {
+                return;
+            }
+            if let Some(owned) = self.bind_hypr_shortcut(
+                "F10",
+                crate::hyprland::SCREENSHOT_HANDLE,
+                "F10",
+                0,
+                "F10",
+                crate::SCREENSHOT_ARG,
+            ) {
+                binds.screenshot_checked = true;
+                binds.screenshot_owned = owned;
+            }
+        } else {
+            if binds.screenshot_owned {
+                if let Err(error) = crate::hyprland::unbind(crate::hyprland::SCREENSHOT_HANDLE) {
+                    self.log(format!("No se pudo retirar F10 de Hyprland: {error}"));
+                }
+            }
+            binds.screenshot_owned = false;
+            binds.screenshot_checked = false;
+        }
+    }
+
+    pub fn capture_screenshot_shortcut(app: &AppHandle) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let service = app.state::<Service>();
+            match service.capture_screenshot() {
+                Ok(Some(_)) | Ok(None) => {}
+                Err(error) => {
+                    service.log(format!("Captura: {error}"));
+                    service.notify_overlay("Captura no realizada", &error, None);
+                }
+            }
+        });
     }
 
     pub fn apply_overlay_settings(&self) {
