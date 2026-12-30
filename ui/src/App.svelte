@@ -1974,6 +1974,7 @@
     }
   }}
   onclick={closeConsoleGalleryOutside}
+  oncontextmenu={(e) => e.preventDefault()}
   onresize={() => (viewport = { w: window.innerWidth, h: window.innerHeight })}
 />
 

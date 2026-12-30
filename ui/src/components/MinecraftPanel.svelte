@@ -1236,7 +1236,8 @@
     line-height: 1.45;
     white-space: pre-wrap;
     word-break: break-word;
-    user-select: text;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .mc-skin-grid {

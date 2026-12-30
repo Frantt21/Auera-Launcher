@@ -167,7 +167,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} onresize={syncMenuBlur} />
+<svelte:window onkeydown={onKeydown} oncontextmenu={(e) => e.preventDefault()} onresize={syncMenuBlur} />
 
 <div class="om-root" role="application" aria-label={$t("overlayMenu.title")}>
   {#if loading}

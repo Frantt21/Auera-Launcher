@@ -59,6 +59,8 @@
   });
 </script>
 
+<svelte:window oncontextmenu={(e) => e.preventDefault()} />
+
 <div class="overlay" aria-live="polite">
   {#if notice}
     {#key notice.id}
@@ -94,6 +96,7 @@
   :global(body) {
     font-family: "Segoe UI", "Inter", system-ui, sans-serif;
     color: #f0f0f5;
+    -webkit-user-select: none;
     user-select: none;
   }
 
