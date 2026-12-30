@@ -27,10 +27,26 @@ impl Platform {
     }
 
     pub fn from_executable(path: &PathBuf) -> Self {
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("exe") => Self::Windows,
-            _ => Self::Linux,
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("exe") {
+                return Self::Windows;
+            }
         }
+        let mut magic = [0u8; 4];
+        if let Ok(mut file) = std::fs::File::open(path) {
+            use std::io::Read;
+            if let Ok(read) = file.read(&mut magic) {
+                if read >= 2 && &magic[..2] == b"MZ" {
+                    return Self::Windows;
+                }
+                if (read >= 4 && &magic == b"\x7fELF")
+                    || (read >= 2 && &magic[..2] == b"#!")
+                {
+                    return Self::Linux;
+                }
+            }
+        }
+        Self::Linux
     }
 }
 
@@ -306,6 +322,12 @@ impl Game {
         }
     }
 
+    /// Un juego es nativo cuando su plataforma es Linux y no necesita Wine.
+    /// El prefijo no importa: un juego nativo puede conservar uno antiguo.
+    pub fn is_native_linux(&self) -> bool {
+        self.platform == Platform::Linux && !self.needs_wine()
+    }
+
     /// Un `.exe` necesita Wine/Proton aunque la plataforma se elija a mano.
     pub fn needs_wine(&self) -> bool {
         match self.executable.as_ref().and_then(|path| path.extension()) {
@@ -436,6 +458,50 @@ mod tests {
 
         game.executable = Some(PathBuf::from("/tmp/juego.sh"));
         assert!(!game.needs_wine());
+    }
+
+    #[test]
+    fn un_juego_nativo_ignora_un_prefijo_antiguo() {
+        let mut game = Game::new("x".into(), "X".into(), Source::Steam, PathBuf::from("/tmp"));
+        game.platform = Platform::Linux;
+        game.executable = Some(PathBuf::from("/tmp/juego/bin/linux_x64/juego"));
+        game.prefix = Some(PathBuf::from("/tmp/prefijo"));
+        assert!(!game.needs_wine());
+        assert!(game.is_native_linux());
+
+        game.executable = Some(PathBuf::from("/tmp/juego/juego.exe"));
+        assert!(game.needs_wine());
+        assert!(!game.is_native_linux());
+
+        game.executable = Some(PathBuf::from("/tmp/juego/juego"));
+        game.platform = Platform::Windows;
+        assert!(game.needs_wine());
+        assert!(!game.is_native_linux());
+
+        game.platform = Platform::Linux;
+        assert_eq!(
+            Platform::from_executable(&PathBuf::from("/tmp/juego/JUEGO.EXE")),
+            Platform::Windows
+        );
+    }
+
+    #[test]
+    fn detecta_plataforma_por_firma_sin_extension() {
+        let dir = std::env::temp_dir().join(format!("auera-platform-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let windows = dir.join("juego");
+        let linux = dir.join("script");
+        std::fs::write(&windows, b"MZ\x90\x00\x03").unwrap();
+        std::fs::write(&linux, b"#!/bin/sh\nexit 0\n").unwrap();
+
+        assert_eq!(Platform::from_executable(&windows), Platform::Windows);
+        assert_eq!(Platform::from_executable(&linux), Platform::Linux);
+        assert_eq!(
+            Platform::from_executable(&PathBuf::from("/tmp/auera-no-existe/JUEGO.EXE")),
+            Platform::Windows
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

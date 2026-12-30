@@ -114,15 +114,27 @@ impl Service {
         let mut library = Library::load(db.clone());
         let protons = prefix::detect_protons();
         let cache = crate::api::protondb::load_cache();
+        let mut tiers_changed = false;
         for game in &mut library.games {
-            if let Some(tier) = game.app_id.and_then(|id| cache.get(&id)) {
-                game.tier = *tier;
+            if game.is_native_linux() {
+                if game.tier != Tier::Unknown {
+                    game.tier = Tier::Unknown;
+                    tiers_changed = true;
+                }
+            } else if let Some(tier) = game.app_id.and_then(|id| cache.get(&id)) {
+                if game.tier != *tier {
+                    game.tier = *tier;
+                    tiers_changed = true;
+                }
             }
             if let Some(label) = game.proton.as_ref() {
                 if let Some(p) = prefix::best_proton(&protons, label) {
                     game.proton = Some(p);
                 }
             }
+        }
+        if tiers_changed {
+            library.save();
         }
         if cfg.minecraft_enabled {
             crate::minecraft::game_entry(&mut library);
@@ -2485,7 +2497,11 @@ pub fn start_tiers(app: AppHandle) {
         service.log("ProtonDB desactivado".into());
         return;
     }
-    let games = service.games();
+    let games: Vec<Game> = service
+        .games()
+        .into_iter()
+        .filter(|g| g.needs_wine())
+        .collect();
     run_tier_sync(app, games, true);
 }
 
@@ -2533,6 +2549,9 @@ fn run_tier_sync(app: AppHandle, games: Vec<Game>, log_done: bool) {
 }
 
 fn sync_game_tier(app: &AppHandle, game: &Game, cache: &mut HashMap<u32, Tier>) {
+    if !game.needs_wine() {
+        return;
+    }
     let app_id = game.app_id.or_else(|| {
         (game.source != Source::Desktop)
             .then(|| api::steamart::exact_app_id_by_title(&game.title))
@@ -2931,11 +2950,15 @@ pub fn pick_executable(app: AppHandle, id: String, chosen: String) {
             stored.manual_exe = true;
             stored.platform = platform;
             stored.platform_locked = true;
+            if stored.is_native_linux() {
+                stored.tier = Tier::Unknown;
+            }
         }
         lib.save();
     }
     service.emit_library();
     service.queue_cloud_sync();
+    start_missing_tiers(app.clone());
     service.toast("Ejecutable asignado".into());
 }
 
@@ -2974,11 +2997,15 @@ pub fn detect_executable(app: AppHandle, id: String) {
             stored.manual_exe = true;
             stored.platform = platform;
             stored.platform_locked = true;
+            if stored.is_native_linux() {
+                stored.tier = Tier::Unknown;
+            }
         }
         lib.save();
     }
     service.emit_library();
     service.queue_cloud_sync();
+    start_missing_tiers(app.clone());
     service.toast("Ejecutable detectado".into());
 }
 
@@ -2995,7 +3022,12 @@ pub fn clear_game_field(app: AppHandle, id: String, field: String) {
         let mut lib = service.library.lock().unwrap();
         if let Some(stored) = lib.get_mut(&id) {
             match field.as_str() {
-                "executable" => stored.clear_executable(),
+                "executable" => {
+                    stored.clear_executable();
+                    if stored.is_native_linux() {
+                        stored.tier = Tier::Unknown;
+                    }
+                }
                 "install_dir" => stored.clear_install_dir(),
                 "prefix" => stored.clear_prefix(),
                 _ => {}
@@ -3103,7 +3135,7 @@ pub fn add_manual_game(
     service.log(format!("Juego añadido manualmente: {}", game.title));
     compute_size(app.clone(), game.id.clone());
     start_asset_warmup(app.clone(), Some(game.id.clone()));
-    if cfg!(target_os = "linux") && service.cfg().protondb_enabled {
+    if cfg!(target_os = "linux") && service.cfg().protondb_enabled && game.needs_wine() {
         let app2 = app.clone();
         let game_for_tier = game.clone();
         std::thread::spawn(move || {
@@ -3181,11 +3213,15 @@ pub fn set_platform(app: AppHandle, id: String, platform: Option<String>) {
                     stored.platform = scan::detect_platform(stored.executable.as_ref());
                 }
             }
+            if stored.is_native_linux() {
+                stored.tier = Tier::Unknown;
+            }
         }
         lib.save();
     }
     service.emit_library();
     service.queue_cloud_sync();
+    start_missing_tiers(app.clone());
 }
 
 pub fn compute_size(app: AppHandle, id: String) {

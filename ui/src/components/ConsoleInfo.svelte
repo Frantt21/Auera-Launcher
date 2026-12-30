@@ -94,12 +94,10 @@
         : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
   $: isNativeLinux =
-    game.platform === "linux" && !game.prefix && !/\.exe$/i.test(game.executable ?? "");
+    game.platform === "linux" && !/\.exe$/i.test(game.executable ?? "");
   $: tier = (() => {
-    const label = TIERS[game.tier ?? ""];
-    if (label) return label;
     if (isNativeLinux) return $t("detail.tierNative");
-    return "—";
+    return TIERS[game.tier ?? ""] ?? "—";
   })();
 
   // La galería solo se carga cuando se abre; así navegar por las tarjetas no
