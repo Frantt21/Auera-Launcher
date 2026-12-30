@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { fly } from "svelte/transition";
   import { mediaUrl, accentInk, glowRgb, warmMedia, warmedMediaUrl, preloadImage, mediaBox, fitBox } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import GameOptions from "./GameOptions.svelte";
@@ -360,7 +361,7 @@
         <Icon name="settings" size={20} />
       </button>
       {#if versionMenuOpen && isMinecraft}
-        <div class="mc-version-menu glass" role="menu">
+        <div class="mc-version-menu glass" role="menu" transition:fly={{ y: -6, duration: 150 }}>
           <div class="mc-version-menu-head">{$t("minecraft.version")}</div>
           {#each mc?.versions ?? [] as version (version.id)}
             <button
