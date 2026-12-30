@@ -560,7 +560,7 @@ pub fn minecraft_read_log(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn set_config(state: State<Service>, cfg: Config) {
+pub fn set_config(state: State<Service>, mut cfg: Config) {
     let (prefix_root_changed, minecraft_changed, minecraft_enabled) = {
         let current = state.cfg.lock().unwrap();
         (
@@ -569,6 +569,9 @@ pub fn set_config(state: State<Service>, cfg: Config) {
             cfg.minecraft_enabled,
         )
     };
+    if minecraft_changed {
+        cfg.minecraft_sync_updated_at = crate::model::unix_millis();
+    }
     cfg.save();
     *state.cfg.lock().unwrap() = cfg;
     if minecraft_changed && minecraft_enabled {
@@ -582,6 +585,7 @@ pub fn set_config(state: State<Service>, cfg: Config) {
     }
     if minecraft_changed {
         state.emit_library();
+        state.queue_cloud_sync();
     }
     state.apply_overlay_settings();
     state.sync_screenshot_shortcut();
@@ -887,6 +891,7 @@ pub async fn cloud_sign_in(
         let service = app.state::<Service>();
         service.cloud.sign_in(&email, &password)?;
         let _ = service.sync_cloud();
+        service::start_asset_warmup(app.clone(), None);
         service.queue_cloud_presence();
         Ok(service.cloud_status())
     })
@@ -910,6 +915,7 @@ pub async fn cloud_sign_up(
             .sign_up(&email, &password, &password_confirm, &username, &nickname)?;
         if result.signed_in {
             let _ = service.sync_cloud();
+            service::start_asset_warmup(app.clone(), None);
             service.queue_cloud_presence();
         }
         Ok(SignUpOutcome {
@@ -950,7 +956,9 @@ pub async fn cloud_complete_auth(
 pub async fn cloud_sync(app: AppHandle) -> Result<CloudStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<Service>();
-        service.sync_cloud()
+        let status = service.sync_cloud()?;
+        service::start_asset_warmup(app.clone(), None);
+        Ok(status)
     })
     .await
     .map_err(|error| error.to_string())?

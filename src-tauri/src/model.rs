@@ -180,6 +180,17 @@ impl Art {
         missing(&self.cover) || missing(&self.hero) || missing(&self.logo) || missing(&self.icon)
     }
 
+    /// Arte que puede recuperarse desde las URLs guardadas, incluido un fondo
+    /// ausente. No incluye fondos sin URL: esos se buscan aparte en RAWG.
+    pub fn needs_fetch(&self) -> bool {
+        let background_missing = self
+            .background
+            .as_ref()
+            .map(|path| !path.is_file())
+            .unwrap_or(true);
+        self.needs_download() || (background_missing && self.urls.background.is_some())
+    }
+
     pub fn paths(&self) -> Vec<&PathBuf> {
         [&self.hero, &self.cover, &self.logo, &self.icon, &self.background]
             .into_iter()
@@ -475,6 +486,39 @@ mod tests {
             Some("https://cdn.example/logo.png")
         );
         let _ = std::fs::remove_file(existing);
+    }
+
+    #[test]
+    fn pide_buscar_el_fondo_si_falta_pero_tiene_url() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let slot = |name: &str| {
+            let path = std::env::temp_dir().join(format!(
+                "auera-fetch-{}-{stamp}-{name}.png",
+                std::process::id()
+            ));
+            std::fs::write(&path, b"png").unwrap();
+            path
+        };
+        let mut art = Art {
+            cover: Some(slot("cover")),
+            hero: Some(slot("hero")),
+            logo: Some(slot("logo")),
+            icon: Some(slot("icon")),
+            ..Art::default()
+        };
+        assert!(!art.needs_download());
+        assert!(!art.needs_fetch());
+        art.background = Some(PathBuf::from("/tmp/auera-no-existe/fondo.png"));
+        art.urls.background = Some("https://cdn.example/fondo.png".into());
+        assert!(art.needs_fetch());
+        art.urls.background = None;
+        assert!(!art.needs_fetch());
+        for path in art.paths() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]

@@ -139,6 +139,8 @@ pub struct Config {
     pub scan_hydra: bool,
     pub scan_desktop: bool,
     pub minecraft_enabled: bool,
+    #[serde(default)]
+    pub minecraft_sync_updated_at: i64,
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
     pub console_mode: bool,
@@ -186,6 +188,7 @@ impl Default for Config {
             scan_hydra: true,
             scan_desktop: true,
             minecraft_enabled: false,
+            minecraft_sync_updated_at: 0,
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
             console_mode: false,
@@ -245,6 +248,7 @@ mod tests {
     fn minecraft_desactivado_por_defecto() {
         let cfg: Config = serde_json::from_str("{}").unwrap();
         assert!(!cfg.minecraft_enabled);
+        assert_eq!(cfg.minecraft_sync_updated_at, 0);
         assert_eq!(cfg.launch_behavior, LaunchBehavior::Tray);
         assert_eq!(cfg.startup_mode, StartupMode::Window);
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);

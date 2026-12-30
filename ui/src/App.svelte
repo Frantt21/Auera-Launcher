@@ -640,6 +640,7 @@
           bind("library", (e) => applyLibrary(e.payload)),
           bind("folders", (e) => { folders = e.payload ?? []; }),
           bind("prefs", (e) => { if (e.payload) prefs = withViewPrefs(e.payload); }),
+          bind("config", (e) => { if (e.payload) cfg = e.payload; }),
           bind("cloud-status", (e) => { if (e.payload) cloud = e.payload; }),
           bind("busy", (e) => { busy = e.payload; }),
           bind("running", (e) => { running = e.payload ?? null; }),
@@ -1708,6 +1709,7 @@
 
   async function refreshCloudData() {
     const b = await invoke("bootstrap");
+    cfg = b.cfg ?? cfg;
     cloud = b.cloud ?? cloud;
     prefs = withViewPrefs(b.prefs ?? prefs);
     folders = b.folders ?? [];
