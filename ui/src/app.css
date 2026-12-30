@@ -2382,7 +2382,7 @@ button.btn-loading {
 }
 
 .hud-style-preview[data-style="glass"] .hud-preview-box {
-    background: rgba(18, 20, 28, 0.42);
+    background: var(--glass);
     color: #f4f4fa;
     -webkit-backdrop-filter: blur(10px) saturate(140%);
     backdrop-filter: blur(10px) saturate(140%);

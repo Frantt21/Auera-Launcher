@@ -325,7 +325,7 @@ pub(crate) fn layout_panels(
             continue;
         };
         let scale = panel.scale;
-        let margin = 16.0 * scale;
+        let margin = (16.0 * scale).max(panel.radius.ceil() + 1.0);
         let width = panel.width as f32;
         let height = panel.height as f32;
         let (x, mut y) = anchor_position(

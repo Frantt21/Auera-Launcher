@@ -7,6 +7,8 @@
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import MinecraftPanel from "./MinecraftPanel.svelte";
+  import OverlayScreenshotsPanel from "./OverlayScreenshotsPanel.svelte";
+  import OverlaySettingsPanel from "./OverlaySettingsPanel.svelte";
   import ScreenshotGallery from "./ScreenshotGallery.svelte";
   import Spinner from "./Spinner.svelte";
   import { t } from "../lib/i18n";
@@ -22,6 +24,12 @@
   export let onToast = () => {};
   export let onChanged = () => {};
   export let onAdjustBackground = () => {};
+  export let overlayMode = false;
+  export let overlayCfg = null;
+  export let overlaySaveState = "idle";
+  export let onOverlayPatch = () => {};
+  export let onOverlayCapture = () => {};
+  export let onClose = null;
 
   const ART_SHAPES = {
     hero: { ratio: "16 / 9", min: 160 },
@@ -77,23 +85,28 @@
   $: if (opened !== lastOpen) {
     lastOpen = opened;
     if (opened) {
-      const mc = game.source === "minecraft";
-      const available = mc
-        ? ["general", "skins", "content", "versions", "logs", "art", "screenshots"]
-        : linux
-          ? ["compat", "files", "art", "screenshots"]
-          : ["files", "art", "screenshots"];
-      const requested = available.includes(startTab) ? startTab : null;
-      tab = mc
-        ? requested ?? "general"
-        : linux
-          ? requested ?? "compat"
-          : requested ?? "files";
+      if (overlayMode) {
+        tab = startTab === "screenshots" ? "screenshots" : "overlay";
+      } else {
+        const mc = game.source === "minecraft";
+        const available = mc
+          ? ["general", "skins", "content", "versions", "logs", "art", "screenshots"]
+          : linux
+            ? ["compat", "files", "art", "screenshots"]
+            : ["files", "art", "screenshots"];
+        const requested = available.includes(startTab) ? startTab : null;
+        tab = mc
+          ? requested ?? "general"
+          : linux
+            ? requested ?? "compat"
+            : requested ?? "files";
+      }
       titleDraft = game.title;
     }
   }
 
-  $: if (!linux && tab === "compat") tab = "files";
+  $: if (overlayMode && tab !== "overlay" && tab !== "screenshots") tab = "overlay";
+  $: if (!overlayMode && !linux && tab === "compat") tab = "files";
 
   // Resultados de arte de Steam y SteamGridDB, por tandas.
   onMount(() => {
@@ -327,6 +340,11 @@
     tab = next;
     if (next === "art") await loadPreviews();
   }
+
+  function closeOptions() {
+    if (opened) opened = false;
+    if (onClose) onClose();
+  }
 </script>
 
 {#snippet artPreviewTile(slot)}
@@ -346,15 +364,15 @@
 {/snippet}
 
 {#if opened}
-  <div class="modal-backdrop" onclick={() => (opened = false)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass options-modal has-head" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop" onclick={closeOptions} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
+    <div class="modal glass options-modal has-head" class:overlay-mode={overlayMode} onclick={(e) => e.stopPropagation()}>
       <header class="modal-head">
         <h3>{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
         <button
           type="button"
           class="modal-close"
           data-gamepad-skip
-          onclick={() => (opened = false)}
+          onclick={closeOptions}
           aria-label={$t("common.close")}
           title={$t("common.close")}
         >
@@ -364,7 +382,16 @@
       <div class="modal-body">
       <div class="side-layout">
         <nav class="side-nav">
-          {#if isMinecraft}
+          {#if overlayMode}
+            <button class:active={tab === "overlay"} onclick={() => openTab("overlay")}>
+              <Icon name="monitor" size={16} />
+              {$t("settings.tabScreenshots")}
+            </button>
+            <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>
+              <Icon name="camera" size={16} />
+              {$t("detail.tabScreenshots")}
+            </button>
+          {:else if isMinecraft}
             <button class:active={tab === "general"} onclick={() => openTab("general")}>
               <Icon name="settings" size={16} />
               {$t("minecraft.tabGeneral")}
@@ -416,7 +443,23 @@
         </nav>
 
         <div class="side-pane">
-          {#if isMinecraft && ["general", "skins", "content", "versions", "logs"].includes(tab)}
+          {#if overlayMode && tab === "overlay"}
+            <OverlaySettingsPanel
+              cfg={overlayCfg}
+              saveState={overlaySaveState}
+              onPatch={onOverlayPatch}
+            />
+          {:else if overlayMode && tab === "screenshots"}
+            <OverlayScreenshotsPanel
+              cfg={overlayCfg}
+              {game}
+              {mediaBase}
+              saveState={overlaySaveState}
+              onPatch={onOverlayPatch}
+              onCapture={onOverlayCapture}
+              {onToast}
+            />
+          {:else if isMinecraft && ["general", "skins", "content", "versions", "logs"].includes(tab)}
             <MinecraftPanel
               mode={tab}
               status={minecraft}
