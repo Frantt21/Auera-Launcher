@@ -11,7 +11,6 @@ use crate::config;
 use crate::model::Game;
 use crate::overlay_metrics::{ResourceSampler, ResourceUsage};
 
-const TOAST_TTL_MS: u32 = 3500;
 const HUD_TTL_MS: u32 = 2200;
 const HUD_REFRESH: Duration = Duration::from_millis(500);
 const HUD_KEEPALIVE: Duration = Duration::from_millis(1000);
@@ -475,6 +474,7 @@ struct SessionSettings {
     show_resources: bool,
     style: HudStyle,
     toast_style: HudStyle,
+    toast_duration_ms: u32,
     layout: HudLayout,
     toast_anchor: Anchor,
     hud_anchor: Anchor,
@@ -487,6 +487,7 @@ impl SessionSettings {
             show_resources: cfg.overlay_resources,
             style: HudStyle::from_name(&cfg.overlay_style),
             toast_style: HudStyle::from_toast_name(&cfg.overlay_toast_style),
+            toast_duration_ms: config::overlay_toast_duration_ms(cfg),
             layout: HudLayout::from_name(&cfg.overlay_layout),
             toast_anchor: Anchor::from_name(&cfg.overlay_toast_position),
             hud_anchor: Anchor::from_name(&cfg.overlay_hud_position),
@@ -580,7 +581,7 @@ impl OverlaySession {
             let seq = state.toast_seq;
             state.toast = Some(ActiveToast {
                 image: rendered,
-                expires: Instant::now() + Duration::from_millis(TOAST_TTL_MS as u64),
+                expires: Instant::now() + Duration::from_millis(settings.toast_duration_ms as u64),
                 seq,
             });
             seq
@@ -676,7 +677,14 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
             .toast
             .as_ref()
             .filter(|toast| toast.expires > now)
-            .map(|toast| (toast.image.clone(), toast.seq));
+            .map(|toast| {
+                let remaining_ms = toast
+                    .expires
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(500, u32::MAX as u128) as u32;
+                (toast.image.clone(), toast.seq, remaining_ms)
+            });
         let lines = hud_lines(
             settings.show_fps,
             state.fps,
@@ -707,14 +715,15 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
                       entry: &mut SentPanel|
      -> Result<(), String> {
         let force_now = force && slot == 0;
-        if !force_now
-            && entry.key.as_deref() == Some(key.as_str())
-            && entry
-                .at
-                .map(|at| now.duration_since(at) < HUD_KEEPALIVE)
-                .unwrap_or(false)
-        {
-            return Ok(());
+        if !force_now && entry.key.as_deref() == Some(key.as_str()) {
+            if slot == 0
+                || entry
+                    .at
+                    .map(|at| now.duration_since(at) < HUD_KEEPALIVE)
+                    .unwrap_or(false)
+            {
+                return Ok(());
+            }
         }
         let style = if slot == 0 {
             settings.toast_style
@@ -746,13 +755,13 @@ fn flush_session(shared: &SharedSession, force: bool) -> Result<(), String> {
         entry.at = Some(now);
         Ok(())
     };
-    if let Some((image, seq)) = toast_payload {
+    if let Some((image, seq, ttl)) = toast_payload {
         send_panel(
             0,
             settings.toast_anchor,
             seq.to_string(),
             &image,
-            TOAST_TTL_MS,
+            ttl,
             &mut sent.toast,
         )?;
     }
@@ -1008,16 +1017,21 @@ pub fn send_toast(
     anchor: &str,
     style: &str,
     scale: f32,
+    duration_ms: u32,
 ) -> Result<(), String> {
     let scale = scale.clamp(1.0, 3.0);
     let style = HudStyle::from_toast_name(style);
     let blur = cfg!(target_os = "linux") && style == HudStyle::Glass;
     let rgba = toast_image(title, message, image, scale, style, blur)?;
+    let duration_ms = duration_ms.clamp(
+        config::OVERLAY_TOAST_MIN_MS,
+        config::OVERLAY_TOAST_MAX_MS,
+    );
     send_image(
         socket,
         &rgba,
         scale,
-        TOAST_TTL_MS,
+        duration_ms,
         0,
         Anchor::from_name(anchor).index(),
         blur,
@@ -1209,6 +1223,15 @@ fn toast_image(
                 scale,
             );
             text_x = padding + icon_size + gap;
+        } else if let Some(color) = gamepad_notice_color(title) {
+            draw_gamepad_icon(
+                &mut canvas,
+                padding,
+                (height as f32 - icon_size) * 0.5,
+                icon_size,
+                color,
+            );
+            text_x = padding + icon_size + gap;
         } else {
             draw_round_rect(
                 &mut canvas,
@@ -1279,6 +1302,74 @@ fn draw_toast_background(canvas: &mut RgbaImage, scale: f32, style: HudStyle) {
             draw_round_rect(canvas, 0.0, 0.0, width, height, radius, [0, 0, 0, 104]);
         }
     }
+}
+
+fn gamepad_notice_color(title: &str) -> Option<[u8; 4]> {
+    let lower = title.to_lowercase();
+    if lower.contains("crítica") || lower.contains("critical") {
+        Some([230, 80, 60, 255])
+    } else if lower.contains("bater") || lower.contains("battery") {
+        Some([226, 150, 60, 255])
+    } else if lower.contains("mando") || lower.contains("controller") {
+        Some([64, 120, 230, 255])
+    } else {
+        None
+    }
+}
+
+fn draw_gamepad_icon(
+    canvas: &mut RgbaImage,
+    x: f32,
+    y: f32,
+    size: f32,
+    color: [u8; 4],
+) {
+    draw_round_rect(canvas, x, y, size, size, size * 0.28, color);
+    draw_round_rect(
+        canvas,
+        x + size * 0.12,
+        y + size * 0.34,
+        size * 0.76,
+        size * 0.32,
+        size * 0.16,
+        [250, 250, 255, 255],
+    );
+    draw_round_rect(
+        canvas,
+        x + size * 0.24,
+        y + size * 0.47,
+        size * 0.18,
+        size * 0.05,
+        size * 0.02,
+        color,
+    );
+    draw_round_rect(
+        canvas,
+        x + size * 0.30,
+        y + size * 0.405,
+        size * 0.06,
+        size * 0.18,
+        size * 0.02,
+        color,
+    );
+    draw_round_rect(
+        canvas,
+        x + size * 0.58,
+        y + size * 0.40,
+        size * 0.09,
+        size * 0.09,
+        size * 0.045,
+        color,
+    );
+    draw_round_rect(
+        canvas,
+        x + size * 0.67,
+        y + size * 0.49,
+        size * 0.09,
+        size * 0.09,
+        size * 0.045,
+        color,
+    );
 }
 
 fn draw_game_mode_icon(canvas: &mut RgbaImage, x: f32, y: f32, size: f32, _scale: f32) {
@@ -1622,6 +1713,34 @@ mod tests {
         assert_eq!(image.get_pixel(0, 0)[3], 0);
         assert_eq!(image.get_pixel(340, 30)[3], 0);
         assert!(image.pixels().any(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
+    fn aviso_de_mando_tiene_icono_propio() {
+        let image = toast_image(
+            "Mando conectado",
+            "DualSense",
+            None,
+            1.0,
+            HudStyle::Glass,
+            false,
+        )
+        .unwrap();
+        let icon = image.get_pixel(15, 30);
+        assert_eq!(icon[3], 255);
+        assert!(icon[2] > icon[0]);
+        let battery = toast_image(
+            "Batería baja",
+            "DualSense · 20%",
+            None,
+            1.0,
+            HudStyle::Glass,
+            false,
+        )
+        .unwrap();
+        let icon = battery.get_pixel(15, 30);
+        assert_eq!(icon[3], 255);
+        assert!(icon[0] > icon[2]);
     }
 
     #[test]

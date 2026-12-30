@@ -6,6 +6,7 @@ layout(push_constant) uniform Push {
     vec2 viewport;
     vec2 backdrop_size;
     vec4 blur;
+    float opacity;
 } pc;
 
 layout(location = 0) out vec2 uv;

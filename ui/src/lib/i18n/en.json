@@ -445,6 +445,8 @@
     "overlayStyleHint": "Choose how the in-game performance HUD looks. The minimal style shows text without a background. Applies immediately.",
     "overlayToastStyle": "Notification style",
     "overlayToastStyleHint": "Choose how in-game notifications such as captures or GameMode look. Applies to the next notification without relaunching.",
+    "overlayToastDuration": "Notification duration",
+    "overlayToastDurationHint": "How long each in-game notification stays visible. Applies to the next notification without relaunching.",
     "overlayToastPreviewTitle": "Screenshot saved",
     "overlayStyleGlass": "Glass (default)",
     "overlayStyleSolid": "Solid",

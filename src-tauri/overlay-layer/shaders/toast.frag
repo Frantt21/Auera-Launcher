@@ -12,6 +12,7 @@ layout(push_constant) uniform Push {
     vec2 viewport;
     vec2 backdrop_size;
     vec4 blur;
+    float opacity;
 } pc;
 
 layout(location = 0) out vec4 color;
@@ -45,8 +46,8 @@ void main() {
         }
         float distance = rounded_distance(local, panel_size, pc.blur.x);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
-        color = vec4(mix(backdrop, toast.rgb, toast.a), mask);
+        color = vec4(mix(backdrop, toast.rgb, toast.a), mask * pc.opacity);
         return;
     }
-    color = toast;
+    color = vec4(toast.rgb, toast.a * pc.opacity);
 }

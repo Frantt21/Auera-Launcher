@@ -445,6 +445,8 @@
     "overlayStyleHint": "Elige el aspecto del HUD de rendimiento dentro del juego. El estilo minimalista muestra el texto sin fondo. Se aplica al instante.",
     "overlayToastStyle": "Estilo de las notificaciones",
     "overlayToastStyleHint": "Elige el aspecto de las notificaciones dentro del juego, como las capturas o GameMode. Se aplica a la siguiente notificación sin relanzar.",
+    "overlayToastDuration": "Duración de las notificaciones",
+    "overlayToastDurationHint": "Tiempo que permanece visible cada notificación dentro del juego. Se aplica a la siguiente notificación sin relanzar.",
     "overlayToastPreviewTitle": "Captura guardada",
     "overlayStyleGlass": "Cristal (predeterminado)",
     "overlayStyleSolid": "Sólido",

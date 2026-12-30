@@ -26,7 +26,7 @@ Tauri 2 (Rust) + Svelte 5 + Vite.
 
 - Node.js y Rust 1.90 o superior.
 - Windows: WebView2 y MSVC.
-- Linux: dependencias de Tauri/WebKitGTK, `pkg-config` y `libudev` para mandos.
+- Linux: dependencias de Tauri/WebKitGTK, `pkg-config`, `libudev` para mandos y `gst-plugins-base`/`gst-plugins-good` para los sonidos de navegación de WebKitGTK (en Arch/CachyOS: `sudo pacman -S --needed gst-plugins-base gst-plugins-good`).
 
 ## Desarrollo
 

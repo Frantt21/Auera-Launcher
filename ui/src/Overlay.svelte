@@ -2,34 +2,58 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { fade } from "svelte/transition";
   import Icon from "./components/Icon.svelte";
 
   const overlayWindow = getCurrentWindow();
+  const EXIT_MS = 220;
+  const DEFAULT_DURATION = 3500;
   let notice = null;
   let seq = 0;
-  let timer;
+  let hideTimer;
+  let exitTimer;
+
+  function iconFor(title) {
+    const value = String(title || "").toLowerCase();
+    if (value.includes("bater")) return "battery-low";
+    if (value.includes("mando") || value.includes("controller")) return "gamepad";
+    return "camera";
+  }
+
+  function beginHide() {
+    if (!notice || notice.leaving) return;
+    clearTimeout(exitTimer);
+    notice = { ...notice, leaving: true };
+    exitTimer = setTimeout(() => {
+      notice = null;
+      overlayWindow.hide().catch(() => {});
+    }, EXIT_MS);
+  }
 
   onMount(() => {
     const pending = listen("overlay-notify", (event) => {
       const payload = event.payload ?? {};
+      clearTimeout(hideTimer);
+      clearTimeout(exitTimer);
       seq += 1;
+      const requested = Number(payload.duration);
+      const duration = Math.max(
+        1000,
+        Math.min(10000, Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_DURATION),
+      );
       notice = {
         id: seq,
         title: payload.title || "Captura guardada",
         message: payload.message || "",
         image: payload.image || null,
         style: payload.style || "glass",
+        leaving: false,
       };
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        notice = null;
-        overlayWindow.hide().catch(() => {});
-      }, 3400);
+      hideTimer = setTimeout(beginHide, Math.max(0, duration - EXIT_MS));
     });
     pending.catch(() => {});
     return () => {
-      clearTimeout(timer);
+      clearTimeout(hideTimer);
+      clearTimeout(exitTimer);
       pending.then((unlisten) => unlisten()).catch(() => {});
     };
   });
@@ -37,23 +61,22 @@
 
 <div class="overlay" aria-live="polite">
   {#if notice}
-    <div
-      class="overlay-card style-{notice.style}"
-      transition:fade={{ duration: 160 }}
-    >
-      {#if notice.title === "GameMode" && notice.image}
-        <img class="overlay-icon-image" src={notice.image} alt="" draggable="false" />
-      {:else}
-        <div class="overlay-icon"><Icon name="camera" size={17} /></div>
-      {/if}
-      <div class="overlay-copy">
-        <strong>{notice.title}</strong>
-        {#if notice.message}<span>{notice.message}</span>{/if}
+    {#key notice.id}
+      <div class="overlay-card style-{notice.style}" class:leaving={notice.leaving}>
+        {#if notice.title === "GameMode" && notice.image}
+          <img class="overlay-icon-image" src={notice.image} alt="" draggable="false" />
+        {:else}
+          <div class="overlay-icon"><Icon name={iconFor(notice.title)} size={17} /></div>
+        {/if}
+        <div class="overlay-copy">
+          <strong>{notice.title}</strong>
+          {#if notice.message}<span>{notice.message}</span>{/if}
+        </div>
+        {#if notice.image && notice.title !== "GameMode"}
+          <img class="overlay-thumb" src={notice.image} alt="" draggable="false" />
+        {/if}
       </div>
-      {#if notice.image && notice.title !== "GameMode"}
-        <img class="overlay-thumb" src={notice.image} alt="" draggable="false" />
-      {/if}
-    </div>
+    {/key}
   {/if}
 </div>
 
@@ -93,6 +116,34 @@
     background: rgba(18, 20, 28, 0.52);
     -webkit-backdrop-filter: blur(24px) saturate(140%);
     backdrop-filter: blur(24px) saturate(140%);
+    animation: overlay-card-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    will-change: opacity, transform;
+  }
+
+  .overlay-card.leaving {
+    animation: overlay-card-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+
+  @keyframes overlay-card-in {
+    from {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes overlay-card-out {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.98);
+    }
   }
 
   .overlay-card.style-solid {

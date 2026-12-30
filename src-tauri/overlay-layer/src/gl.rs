@@ -436,6 +436,7 @@ impl GlState {
         let margin_location = gl.get_uniform_location(self.program, "u_margin");
         let radius_location = gl.get_uniform_location(self.program, "u_radius");
         let blur_location = gl.get_uniform_location(self.program, "u_blur");
+        let opacity_location = gl.get_uniform_location(self.program, "u_opacity");
         gl.uniform_2_f32_slice(viewport_location.as_ref(), &[viewport[2] as f32, viewport[3] as f32]);
         gl.uniform_1_i32(texture_location.as_ref(), 0);
         gl.uniform_1_i32(backdrop_location.as_ref(), 1);
@@ -543,6 +544,7 @@ impl GlState {
             gl.uniform_1_f32(margin_location.as_ref(), margin);
             gl.uniform_1_f32(radius_location.as_ref(), radius);
             gl.uniform_1_f32(blur_location.as_ref(), if blur { 1.0 } else { 0.0 });
+            gl.uniform_1_f32(opacity_location.as_ref(), panel.opacity);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             mark_rendered(toast.id);
         }
@@ -826,6 +828,7 @@ uniform vec2 u_backdrop_size;
 uniform float u_margin;
 uniform float u_radius;
 uniform float u_blur;
+uniform float u_opacity;
 varying vec2 v_uv;
 varying vec2 v_local;
 varying vec2 v_panel_size;
@@ -859,10 +862,10 @@ void main() {
         backdrop *= 0.592;
         float distance = rounded_distance(v_local, v_panel_size, u_radius);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
-        gl_FragColor = vec4(mix(backdrop, toast.rgb, toast.a), mask);
+        gl_FragColor = vec4(mix(backdrop, toast.rgb, toast.a), mask * u_opacity);
         return;
     }
-    gl_FragColor = toast;
+    gl_FragColor = vec4(toast.rgb, toast.a * u_opacity);
 }
 "#;
 
@@ -892,6 +895,7 @@ uniform vec2 u_backdrop_size;
 uniform float u_margin;
 uniform float u_radius;
 uniform float u_blur;
+uniform float u_opacity;
 in vec2 v_uv;
 in vec2 v_local;
 in vec2 v_panel_size;
@@ -926,9 +930,9 @@ void main() {
         backdrop *= 0.592;
         float distance = rounded_distance(v_local, v_panel_size, u_radius);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
-        frag_color = vec4(mix(backdrop, toast.rgb, toast.a), mask);
+        frag_color = vec4(mix(backdrop, toast.rgb, toast.a), mask * u_opacity);
         return;
     }
-    frag_color = toast;
+    frag_color = vec4(toast.rgb, toast.a * u_opacity);
 }
 "#;

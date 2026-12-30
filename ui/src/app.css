@@ -2297,6 +2297,13 @@ button.btn-loading {
     margin: 0;
 }
 
+.settings-range {
+    width: 100%;
+    margin: 2px 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
 .settings-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3964,7 +3971,7 @@ body.reorder-dragging * {
     scroll-behavior: smooth;
 }
 
-.shell.console .card-grid {
+.shell.console .library-screen .card-grid {
     display: flex;
     flex-direction: row;
     flex: 0 0 auto;
@@ -3975,11 +3982,25 @@ body.reorder-dragging * {
     padding-inline: 0;
 }
 
-.shell.console .card-grid .game-card {
+.shell.console .library-screen .card-grid .game-card {
     width: clamp(150px, 15vw, 230px);
     height: auto;
     aspect-ratio: 168 / 246;
     flex: 0 0 auto;
+}
+
+/* En el perfil los recientes van en cuadrícula, no en la fila de la biblioteca. */
+.shell.console .profile .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    width: 100%;
+    gap: 14px;
+}
+
+.shell.console .profile .card-grid .game-card {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 168 / 246;
 }
 
 /* El menú del mando ocupa la columna izquierda completa. */

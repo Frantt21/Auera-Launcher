@@ -141,6 +141,24 @@
     </div>
     <p class="side-hint">{$t("settings.overlayToastStyleHint")}</p>
 
+    <div class="settings-field" style="margin-top:14px;">
+      <span>
+        {$t("settings.overlayToastDuration")} · {((cfg.overlay_toast_duration_ms ?? 3500) / 1000).toFixed(1)} s
+      </span>
+      <input
+        class="settings-range"
+        type="range"
+        min="1000"
+        max="10000"
+        step="250"
+        value={cfg.overlay_toast_duration_ms ?? 3500}
+        oninput={(event) => onPatch({
+          overlay_toast_duration_ms: Number(event.currentTarget.value),
+        })}
+      />
+    </div>
+    <p class="side-hint">{$t("settings.overlayToastDurationHint")}</p>
+
     <div class="settings-grid">
       <label class="settings-field">
         <span>{$t("settings.overlayToastPosition")}</span>
