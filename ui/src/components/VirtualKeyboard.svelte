@@ -1,15 +1,17 @@
 <script>
-  import { onMount, tick } from "svelte";
+  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
   import { focusElement } from "../lib/gamepad";
   import { buttonGlyph } from "../lib/gamepad-labels";
   import { t } from "../lib/i18n";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
 
   export let value = "";
   export let caret = 0;
   export let family = "generic";
   export let onInput = () => {};
   export let onClose = () => {};
+  export let open = true;
 
   const ROWS = [
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -25,6 +27,12 @@
 
   function emit() {
     onInput(text, cursor);
+  }
+
+  function focusFirstKey() {
+    tick().then(() => {
+      if (open) focusElement(panel?.querySelector(".virtual-keyboard-key"));
+    });
   }
 
   function displayKey(key) {
@@ -62,20 +70,24 @@
     emit();
   }
 
-  onMount(async () => {
-    await tick();
-    focusElement(panel?.querySelector(".virtual-keyboard-key"));
-  });
+  $: if (open) {
+    text = value;
+    cursor = Math.max(0, Math.min(caret, value.length));
+  }
+  $: if (open) focusFirstKey();
 </script>
 
+{#if open}
 <div
   class="modal-backdrop virtual-keyboard-backdrop"
   onclick={(e) => { if (e.target === e.currentTarget) onClose(); }}
   data-gamepad-action="back"
   data-gamepad-label={$t("common.close")}
+  transition:modalBackdrop
 >
   <div
     class="virtual-keyboard glass"
+    in:modalPanelIn out:modalPanelOut
     role="dialog"
     aria-modal="true"
     aria-label={$t("keyboard.title")}
@@ -161,3 +173,4 @@
     </div>
   </div>
 </div>
+{/if}

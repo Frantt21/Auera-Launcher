@@ -14,6 +14,7 @@
   import desktopPanel from "../assets/launchers/desktop.png";
   import minecraftPanel from "../../../assets/minecraft.png";
   import { t } from "../lib/i18n";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
   import { GAMEPAD_BUTTON_KEYS, buttonGlyph } from "../lib/gamepad-labels";
 
   export let cfg;
@@ -1097,8 +1098,8 @@
 />
 
 {#if manualOpen}
-  <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass manual-modal has-head" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop" onclick={closeManualModal} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+    <div class="modal glass manual-modal has-head" onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
       <header class="modal-head">
         <h3>{$t("settings.manualGameTitle")}</h3>
         <button

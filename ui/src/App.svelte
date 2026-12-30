@@ -32,6 +32,7 @@
   import { playSound, setSoundEnabled } from "./lib/sound";
   import { locale, t } from "./lib/i18n";
   import { clearFocus, currentFocus, ensureFocus, focusables, focusElement, focusInitial, isVisible, navigate } from "./lib/gamepad";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "./lib/transitions";
 
   const DEFAULT_ACCENT = "#e6e6ec";
   const NEUTRAL_STOPS = ["#f7f7ff", "#c3c7d6", "#f7f7ff"];
@@ -107,6 +108,7 @@
   let hoverTarget = null;
   let focusTarget = null;
   let contextMenu = null;
+  let contextConsole = false;
   let pendingDelete = null;
   let detailOptions = false;
   let detailOptionsTab = null;
@@ -138,6 +140,7 @@
   let consoleGalleryGameId = null;
   let consoleOptions = null;
   let consoleOptionsOpen = false;
+  let consoleOptionsTimer = 0;
   let consoleOptionsTab = null;
   let systemMenuOpen = false;
   let lastHomeAt = 0;
@@ -209,12 +212,19 @@
   $: if (!cfg?.console_mode && keyboardOpen) keyboardOpen = false;
   $: if (!cfg?.console_mode && consoleSearchOpen) consoleSearchOpen = false;
   $: if (consoleOptionsOpen && consoleOptions) {
+    clearTimeout(consoleOptionsTimer);
+    consoleOptionsTimer = 0;
     const updated = games.find((g) => g.id === consoleOptions.id);
     if (updated && updated !== consoleOptions) consoleOptions = updated;
   }
   $: if (!consoleOptionsOpen && consoleOptions) {
-    focusCard(consoleOptions.id);
-    consoleOptions = null;
+    const id = consoleOptions.id;
+    focusCard(id);
+    clearTimeout(consoleOptionsTimer);
+    consoleOptionsTimer = setTimeout(() => {
+      consoleOptionsTimer = 0;
+      if (!consoleOptionsOpen) consoleOptions = null;
+    }, 260);
   }
   $: if (activeFolder && !folders.some((folder) => folder.id === activeFolder)) activeFolder = null;
   $: favoritePool = games.filter((g) => g.favorite);
@@ -794,6 +804,16 @@
       await tick();
       if (consoleSearchInput?.isConnected) focusElement(consoleSearchInput);
     }
+  }
+
+  function consoleSearchSlide(_node, { duration = 180 } = {}) {
+    return {
+      duration,
+      css: (_t, u) => {
+        const dy = -14 * u;
+        return `transform: translate(-50%, calc(-50% + ${dy}px));`;
+      },
+    };
   }
 
   async function openConsoleSearch() {
@@ -1567,6 +1587,7 @@
     // En consola el menú es un panel fijo a la izquierda, no un emergente.
     const onConsole = Boolean(cfg?.console_mode);
     if (onConsole) consoleGalleryOpen = false;
+    contextConsole = onConsole;
     contextMenu = {
       game,
       x: onConsole ? 0 : e.clientX,
@@ -2046,7 +2067,12 @@
     onDeleteFolder={(folder) => { if (folder) pendingFolderDelete = folder; }}
   />
   {#if cfg?.console_mode && consoleSearchOpen && view === "library"}
-    <div class="console-search" data-tauri-drag-region="false">
+    <div
+      class="console-search"
+      data-tauri-drag-region="false"
+      in:consoleSearchSlide={{ duration: 180 }}
+      out:consoleSearchSlide={{ duration: 150 }}
+    >
       <Icon name="search" size={18} />
       <input
         bind:this={consoleSearchInput}
@@ -2229,6 +2255,8 @@
     <div
       class="context-menu"
       style={contextMenu.console ? "" : `top:${contextMenu.y}px;left:${contextMenu.x}px;`}
+      in:fly={{ x: contextConsole ? -360 : 0, duration: contextConsole ? 220 : 0, opacity: 1 }}
+      out:fly={{ x: contextConsole ? -360 : 0, duration: contextConsole ? 180 : 0, opacity: 1 }}
       use:positionContextMenu={contextMenu}
     >
       {#if cfg?.console_mode}
@@ -2332,6 +2360,7 @@
   {#if systemMenuOpen}
     <div
       class="modal-backdrop"
+      transition:modalBackdrop
       role="presentation"
       onclick={(e) => { if (e.target === e.currentTarget) closeSystemMenu(); }}
       onkeydown={(e) => { if (e.key === "Escape") closeSystemMenu(); }}
@@ -2340,6 +2369,7 @@
     >
       <div
         class="modal glass system-menu"
+        in:modalPanelIn out:modalPanelOut
         role="dialog"
         aria-modal="true"
         aria-label={$t("systemMenu.title")}
@@ -2373,8 +2403,8 @@
   {/if}
 
   {#if folderModal}
-    <div class="modal-backdrop" onclick={() => (folderModal = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
+    <div class="modal-backdrop" onclick={() => (folderModal = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+      <div class="modal glass" onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
         <h3 style="margin-top:0;">{$t("folders.newTitle")}</h3>
         <input
           class="folder-input"
@@ -2391,8 +2421,8 @@
   {/if}
 
   {#if pendingFolderDelete}
-    <div class="modal-backdrop" onclick={() => (pendingFolderDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
+    <div class="modal-backdrop" onclick={() => (pendingFolderDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+      <div class="modal glass" onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
         <h3 style="margin-top:0;">{$t("folders.deleteTitle")}</h3>
         <div style="font-size:13px;opacity:.8;">
           {$t("folders.deleteBody", { values: { name: pendingFolderDelete.name } })}
@@ -2406,8 +2436,8 @@
   {/if}
 
   {#if pendingDelete}
-    <div class="modal-backdrop" onclick={() => (pendingDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-      <div class="modal glass" onclick={(e) => e.stopPropagation()}>
+    <div class="modal-backdrop" onclick={() => (pendingDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+      <div class="modal glass" onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
         <h3 style="margin-top:0;">{$t("deleteModal.title")}</h3>
         <div style="font-size:13px;opacity:.8;">
           {$t("deleteModal.body", { values: { name: pendingDelete.title } })}
@@ -2420,9 +2450,10 @@
     </div>
   {/if}
 
-  {#if cfg?.console_mode && keyboardOpen}
+  {#if cfg?.console_mode}
     <VirtualKeyboard
       bind:this={keyboardPanel}
+      open={keyboardOpen}
       value={keyboardValue}
       caret={keyboardCaret}
       family={gamepadInfo?.family ?? "generic"}

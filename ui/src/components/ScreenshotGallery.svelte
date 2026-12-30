@@ -7,6 +7,7 @@
   import Spinner from "./Spinner.svelte";
   import { mediaUrl, warmMedia } from "../lib/tauri";
   import { portal } from "../lib/portal";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
   import { t } from "../lib/i18n";
 
   export let gameId = null;
@@ -246,6 +247,7 @@
   <div
     class="modal-backdrop"
     use:portal
+    transition:modalBackdrop
     role="presentation"
     onclick={() => (shotPreview = null)}
     data-gamepad-action="back"
@@ -253,6 +255,7 @@
   >
     <div
       class="modal glass shot-preview-modal has-head"
+      in:modalPanelIn out:modalPanelOut
       role="dialog"
       aria-modal="true"
       tabindex="-1"

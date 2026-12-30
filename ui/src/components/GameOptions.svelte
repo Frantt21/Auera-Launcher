@@ -12,6 +12,7 @@
   import ScreenshotGallery from "./ScreenshotGallery.svelte";
   import Spinner from "./Spinner.svelte";
   import { t } from "../lib/i18n";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
 
   export let game;
   export let mediaBase = "";
@@ -364,8 +365,8 @@
 {/snippet}
 
 {#if opened}
-  <div class="modal-backdrop" onclick={closeOptions} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass options-modal has-head" class:overlay-mode={overlayMode} onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop" onclick={closeOptions} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+    <div class="modal glass options-modal has-head" class:overlay-mode={overlayMode} onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
       <header class="modal-head">
         <h3>{$t("detail.optionsTitle", { values: { name: game.title } })}</h3>
         <button
@@ -616,8 +617,8 @@
 {/if}
 
 {#if artOpen}
-  <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")}>
-    <div class="modal glass art-modal has-head" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop" onclick={closeArt} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>
+    <div class="modal glass art-modal has-head" onclick={(e) => e.stopPropagation()} in:modalPanelIn out:modalPanelOut>
       <header class="modal-head">
         <h3>{$t("detail.artTitle", { values: { name: game.title } })}</h3>
         <button
