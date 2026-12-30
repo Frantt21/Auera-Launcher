@@ -79,13 +79,17 @@ mod linux {
     }
 
     pub fn active_output() -> Option<String> {
-        let output = kwin_query(&[
+        if let Some(output) = kwin_query(&[
             "org.kde.KWin",
             "/KWin",
             "org.kde.KWin.activeOutputName",
-        ])?;
-        let name = output.trim();
-        (!name.is_empty()).then(|| name.to_string())
+        ]) {
+            let name = output.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        crate::hyprland::active_output()
     }
 
     fn parse_output_geometry(info: &str, output: &str) -> Option<OutputGeometry> {
@@ -112,8 +116,20 @@ mod linux {
     }
 
     fn output_geometry(output: &str) -> Option<OutputGeometry> {
-        let info = kwin_query(&["org.kde.KWin", "/KWin", "org.kde.KWin.supportInformation"])?;
-        parse_output_geometry(&info, output)
+        if let Some(info) =
+            kwin_query(&["org.kde.KWin", "/KWin", "org.kde.KWin.supportInformation"])
+        {
+            if let Some(geometry) = parse_output_geometry(&info, output) {
+                return Some(geometry);
+            }
+        }
+        let (x, y, width, height) = crate::hyprland::output_geometry(output)?;
+        Some(OutputGeometry {
+            x,
+            y,
+            width,
+            height,
+        })
     }
 
     fn select_monitor(window: &tauri::WebviewWindow, output: &str) -> bool {

@@ -269,13 +269,25 @@ fn capture_to(path: &Path) -> Result<(), String> {
     {
         let raw = path.to_string_lossy().to_string();
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let hyprland = crate::hyprland::available();
         let mut attempts: Vec<(&str, Vec<String>)> = Vec::new();
         if wayland {
+            if hyprland {
+                if let Some(output) = crate::hyprland::active_output() {
+                    attempts.push((
+                        "grim",
+                        args(&["-o", output.as_str(), raw.as_str()]),
+                    ));
+                }
+                attempts.push(("grim", args(&[raw.as_str()])));
+            }
             // En KDE Wayland, capturar la ventana activa con Spectacle puede
             // sacar del fullscreen o minimizar el juego; el monitor actual no.
             attempts.push(("spectacle", args(&["-b", "-n", "-m", "-o", &raw])));
             attempts.push(("spectacle", args(&["-b", "-n", "-f", "-o", &raw])));
-            attempts.push(("grim", args(&[&raw])));
+            if !hyprland {
+                attempts.push(("grim", args(&[&raw])));
+            }
         } else {
             attempts.push(("spectacle", args(&["-b", "-n", "-a", "-o", &raw])));
             attempts.push(("gnome-screenshot", args(&["-w", "-f", &raw])));
@@ -302,7 +314,7 @@ fn capture_to(path: &Path) -> Result<(), String> {
             }
         }
         return Err(
-            "No se encontró una herramienta de captura (spectacle, gnome-screenshot, scrot o ImageMagick)"
+            "No se encontró una herramienta de captura (grim, spectacle, gnome-screenshot, scrot o ImageMagick)"
                 .into(),
         );
     }
