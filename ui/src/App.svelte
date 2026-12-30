@@ -1000,7 +1000,8 @@
       const index = row.items.findIndex((item) => item.el === active);
       if (index === -1) return false;
       const next = clamp(index + (direction === "left" ? -1 : 1), 0, row.items.length - 1);
-      if (next !== index) focusElement(row.items[next].el);
+      if (next === index) return false;
+      focusElement(row.items[next].el);
       return true;
     }
     return false;
@@ -2365,45 +2366,47 @@
         <Icon name="image" size={15} />
         {$t("context.refreshHover")}
       </button>
-      <div
-        class="ctx-group"
-        class:open={contextMenu.console && contextMenu.submenu === "folders"}
-        data-ctx-group="folders"
-        role="group"
-        onmouseenter={(e) => placeSubmenu(e.currentTarget)}
-        onfocusin={(e) => placeSubmenu(e.currentTarget)}
-        onfocusout={(e) => leaveContextGroup(e, "folders")}
-      >
-        <button
-          class="ctx-parent"
-          data-gamepad-context={contextMenu.console ? "true" : undefined}
+      {#if !cfg?.console_mode}
+        <div
+          class="ctx-group"
+          class:open={contextMenu.console && contextMenu.submenu === "folders"}
+          data-ctx-group="folders"
+          role="group"
+          onmouseenter={(e) => placeSubmenu(e.currentTarget)}
+          onfocusin={(e) => placeSubmenu(e.currentTarget)}
+          onfocusout={(e) => leaveContextGroup(e, "folders")}
         >
-          <Icon name="folder" size={15} />
-          {$t("folders.addTo")}
-          <span class="ctx-chevron"><Icon name="next" size={13} /></span>
-        </button>
-        <div class="ctx-submenu glass">
-          <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>
-            <Icon name="plus" size={15} />
-            {$t("folders.new")}
+          <button
+            class="ctx-parent"
+            data-gamepad-context={contextMenu.console ? "true" : undefined}
+          >
+            <Icon name="folder" size={15} />
+            {$t("folders.addTo")}
+            <span class="ctx-chevron"><Icon name="next" size={13} /></span>
           </button>
-          <div class="ctx-separator"></div>
-          {#each folders as folder (folder.id)}
-            <button
-              disabled={folder.games.includes(contextMenu.game.id)}
-              onclick={() => addToFolder(folder.id)}
-            >
-              <Icon name="folder" size={15} />
-              {folder.name}
-              {#if folder.games.includes(contextMenu.game.id)}
-                <span class="ctx-check"><Icon name="check" size={14} /></span>
-              {/if}
+          <div class="ctx-submenu glass">
+            <button onclick={() => { folderModal = { name: "", gameId: contextMenu.game.id }; contextMenu = null; }}>
+              <Icon name="plus" size={15} />
+              {$t("folders.new")}
             </button>
-          {:else}
-            <div class="ctx-empty">{$t("folders.none")}</div>
-          {/each}
+            <div class="ctx-separator"></div>
+            {#each folders as folder (folder.id)}
+              <button
+                disabled={folder.games.includes(contextMenu.game.id)}
+                onclick={() => addToFolder(folder.id)}
+              >
+                <Icon name="folder" size={15} />
+                {folder.name}
+                {#if folder.games.includes(contextMenu.game.id)}
+                  <span class="ctx-check"><Icon name="check" size={14} /></span>
+                {/if}
+              </button>
+            {:else}
+              <div class="ctx-empty">{$t("folders.none")}</div>
+            {/each}
+          </div>
         </div>
-      </div>
+      {/if}
       {#if activeFolder}
         <button onclick={() => removeFromFolder(activeFolder)}>
           <Icon name="folder" size={15} />
