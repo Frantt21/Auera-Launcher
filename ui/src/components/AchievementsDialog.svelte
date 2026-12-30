@@ -1,24 +1,30 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
   import { locale, t } from "../lib/i18n";
   import Icon from "./Icon.svelte";
   import Spinner from "./Spinner.svelte";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
 
   export let game;
   export let onClose = () => {};
+  export let open = true;
 
   let data = null;
   let busy = true;
   let error = "";
   let filter = "all";
+  let loadedId = null;
 
   $: items = data
     ? data.items.filter((item) => filter === "all" || (filter === "unlocked" ? item.unlocked : !item.unlocked))
     : [];
   $: percent = data && data.total ? Math.round((data.unlocked / data.total) * 100) : 0;
 
-  onMount(load);
+  $: if (open && game?.id && loadedId !== game.id) {
+    loadedId = game.id;
+    load();
+  }
+  $: if (!open) loadedId = null;
 
   async function load() {
     busy = true;
@@ -53,6 +59,7 @@
   }
 </script>
 
+{#if open}
 <div
   class="modal-backdrop"
   onclick={(e) => {
@@ -60,9 +67,11 @@
   }}
   data-gamepad-action="back"
   data-gamepad-label={$t("common.close")}
+  transition:modalBackdrop
 >
   <div
     class="modal glass achievements-modal has-head"
+    in:modalPanelIn out:modalPanelOut
     role="dialog"
     aria-modal="true"
     aria-label={$t("detail.achievements.dialogTitle", { values: { name: game.title } })}
@@ -147,6 +156,7 @@
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .achievements-modal {

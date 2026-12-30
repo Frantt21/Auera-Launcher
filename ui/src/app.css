@@ -2836,7 +2836,6 @@ body.reorder-dragging * {
     display: flex;
     align-items: center;
     justify-content: center;
-    animation: modal-backdrop-in 140ms ease-out backwards;
 }
 
 .modal {
@@ -2844,17 +2843,6 @@ body.reorder-dragging * {
     max-height: 80vh;
     overflow: auto;
     padding: 20px;
-    animation: modal-rise-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-}
-
-@keyframes modal-backdrop-in {
-    from { background-color: transparent; }
-    to { background-color: rgba(0, 0, 0, 0.55); }
-}
-
-@keyframes modal-rise-in {
-    from { transform: translateY(10px) scale(0.98); }
-    to { transform: translateY(0) scale(1); }
 }
 
 .modal.has-head {
@@ -3002,7 +2990,6 @@ body.reorder-dragging * {
     border: none;
     background: rgba(18, 18, 22, 0.92);
     box-shadow: 0 18px 54px rgba(0, 0, 0, 0.55);
-    animation: modal-rise-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
 .virtual-keyboard-head {

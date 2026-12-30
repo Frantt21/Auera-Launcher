@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { fly } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import { mediaUrl, warmMedia, warmedMediaUrl, preloadImage, mediaBox, fitBox } from "../lib/tauri";
   import { navLog } from "../lib/navlog";
   import Icon from "./Icon.svelte";
@@ -278,6 +278,7 @@
 {#if lightboxOpen && shots.length}
   <div
     class="gallery"
+    transition:fade={{ duration: 180 }}
     role="dialog"
     aria-modal="true"
     aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}

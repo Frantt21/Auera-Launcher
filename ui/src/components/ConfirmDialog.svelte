@@ -2,6 +2,7 @@
   import Icon from "./Icon.svelte";
   import Spinner from "./Spinner.svelte";
   import { portal } from "../lib/portal";
+  import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
   import { t } from "../lib/i18n";
 
   export let open = false;
@@ -24,6 +25,7 @@
   <div
     class="modal-backdrop"
     use:portal
+    transition:modalBackdrop
     role="presentation"
     onclick={cancel}
     data-gamepad-action="back"
@@ -31,6 +33,7 @@
   >
     <div
       class="modal glass confirm-modal"
+      in:modalPanelIn out:modalPanelOut
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"

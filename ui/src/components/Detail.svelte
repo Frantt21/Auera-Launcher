@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { fly } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import { mediaUrl, accentInk, glowRgb, warmMedia, warmedMediaUrl, preloadImage, mediaBox, fitBox } from "../lib/tauri";
   import Icon from "./Icon.svelte";
   import GameOptions from "./GameOptions.svelte";
@@ -458,6 +458,7 @@
 {#if galleryOpen && shots.length}
   <div
     class="gallery"
+    transition:fade={{ duration: 180 }}
     role="dialog"
     aria-modal="true"
     aria-label={$t("detail.galleryLabel", { values: { name: game.title } })}
@@ -510,6 +511,4 @@
   {onAdjustBackground}
 />
 
-{#if achievementsOpen && isSteam}
-  <AchievementsDialog {game} onClose={() => (achievementsOpen = false)} />
-{/if}
+<AchievementsDialog {game} open={achievementsOpen && isSteam} onClose={() => (achievementsOpen = false)} />
