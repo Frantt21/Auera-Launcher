@@ -878,6 +878,7 @@
     if (el.closest(".console-gallery")) return "gallery";
     if (el.closest(".console-search")) return "search";
     if (el.closest(".console-topbar")) return "topbar";
+    if (el.closest(".profile")) return "profile";
     if (el.closest(".card-grid")) return "cards";
     if (el.closest(".console-side")) return "info";
     if (el.closest(".options-modal .side-nav")) return "options-nav";
@@ -892,6 +893,14 @@
     const target = nav?.querySelector("button.active") ?? nav?.querySelector("button");
     if (!target) return false;
     focusElement(target);
+    return true;
+  }
+
+  function focusProfileContent() {
+    const profile = document.querySelector(".profile");
+    const first = profile ? focusables(profile)[0] : null;
+    if (!first) return false;
+    focusElement(first);
     return true;
   }
 
@@ -1104,7 +1113,19 @@
         if (bar) navigate(direction, bar, view);
       } else if (direction === "down") {
         if (view === "settings") focusSettingsCategory();
+        else if (view === "profile") focusProfileContent();
         else focusNearest(".card-grid .game-card", active);
+      }
+      return true;
+    }
+
+    if (zone === "profile") {
+      const root = active.closest(".profile") ?? document.querySelector(".profile");
+      if (!root) return false;
+      const before = document.activeElement;
+      navigate(direction, root, "profile");
+      if (direction === "up" && document.activeElement === before) {
+        focusNearest(".console-topbar button", active);
       }
       return true;
     }
@@ -1747,6 +1768,7 @@
   }
 
   function openProfileGame(game) {
+    if (cfg?.console_mode) return;
     selectedId = game.id;
     detailOptions = false;
     view = "detail";

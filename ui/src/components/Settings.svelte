@@ -275,6 +275,14 @@
     await save();
   }
 
+  async function setOverlayToastDuration(value) {
+    const duration = Math.max(1000, Math.min(10000, Number(value) || 3500));
+    if (cfg.overlay_toast_duration_ms !== duration) {
+      patchCfg({ overlay_toast_duration_ms: duration });
+    }
+    await save();
+  }
+
   async function setOverlayLayout(value) {
     patchCfg({ overlay_layout: value });
     await save();
@@ -756,6 +764,24 @@
               </div>
             </div>
             <p class="side-hint">{$t("settings.overlayToastStyleHint")}</p>
+            <div class="settings-field" style="margin-top:14px;">
+              <span>
+                {$t("settings.overlayToastDuration")} · {((cfg.overlay_toast_duration_ms ?? 3500) / 1000).toFixed(1)} s
+              </span>
+              <input
+                class="settings-range"
+                type="range"
+                min="1000"
+                max="10000"
+                step="250"
+                value={cfg.overlay_toast_duration_ms ?? 3500}
+                oninput={(event) => patchCfg({
+                  overlay_toast_duration_ms: Number(event.currentTarget.value),
+                })}
+                onchange={(event) => setOverlayToastDuration(event.currentTarget.value)}
+              />
+            </div>
+            <p class="side-hint">{$t("settings.overlayToastDurationHint")}</p>
             <div class="settings-grid" style="margin-top:4px;">
               <label class="settings-field">
                 <span>{$t("settings.overlayToastPosition")}</span>

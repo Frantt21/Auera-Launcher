@@ -165,9 +165,19 @@ pub struct Config {
     pub overlay_resources: bool,
     pub overlay_style: String,
     pub overlay_toast_style: String,
+    pub overlay_toast_duration_ms: u32,
     pub overlay_layout: String,
     pub overlay_toast_position: String,
     pub overlay_hud_position: String,
+}
+
+pub const OVERLAY_TOAST_MIN_MS: u32 = 1_000;
+pub const OVERLAY_TOAST_MAX_MS: u32 = 10_000;
+pub const OVERLAY_TOAST_DEFAULT_MS: u32 = 3_500;
+
+pub fn overlay_toast_duration_ms(cfg: &Config) -> u32 {
+    cfg.overlay_toast_duration_ms
+        .clamp(OVERLAY_TOAST_MIN_MS, OVERLAY_TOAST_MAX_MS)
 }
 
 impl Default for Config {
@@ -213,6 +223,7 @@ impl Default for Config {
             overlay_resources: false,
             overlay_style: "glass".to_string(),
             overlay_toast_style: "glass".to_string(),
+            overlay_toast_duration_ms: OVERLAY_TOAST_DEFAULT_MS,
             overlay_layout: "default".to_string(),
             overlay_toast_position: "top_left".to_string(),
             overlay_hud_position: "top_left".to_string(),
@@ -254,9 +265,21 @@ mod tests {
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);
         assert_eq!(cfg.overlay_style, "glass");
         assert_eq!(cfg.overlay_toast_style, "glass");
+        assert_eq!(cfg.overlay_toast_duration_ms, OVERLAY_TOAST_DEFAULT_MS);
         assert_eq!(cfg.overlay_layout, "default");
         assert_eq!(cfg.overlay_toast_position, "top_left");
         assert_eq!(cfg.overlay_hud_position, "top_left");
+    }
+
+    #[test]
+    fn duracion_de_notificaciones_se_limita() {
+        let mut cfg = Config::default();
+        cfg.overlay_toast_duration_ms = 50;
+        assert_eq!(overlay_toast_duration_ms(&cfg), OVERLAY_TOAST_MIN_MS);
+        cfg.overlay_toast_duration_ms = 60_000;
+        assert_eq!(overlay_toast_duration_ms(&cfg), OVERLAY_TOAST_MAX_MS);
+        cfg.overlay_toast_duration_ms = 4_250;
+        assert_eq!(overlay_toast_duration_ms(&cfg), 4_250);
     }
 
     #[test]

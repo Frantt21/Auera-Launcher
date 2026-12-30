@@ -20,6 +20,9 @@ static LOG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 const SOCKET_MAGIC: u32 = 0x5245_5541;
 const SOCKET_VERSION: u32 = 3;
 const HEADER_LEN: usize = 44;
+const ANIMATE_IN_MS: f32 = 180.0;
+const ANIMATE_OUT_MS: f32 = 220.0;
+const SLIDE_DISTANCE: f32 = 12.0;
 
 #[derive(Clone)]
 pub(crate) struct Toast {
@@ -32,6 +35,7 @@ pub(crate) struct Toast {
     pub(crate) scale: f32,
     pub(crate) blur: bool,
     pub(crate) radius: f32,
+    pub(crate) created: Instant,
     pub(crate) expires: Instant,
 }
 
@@ -39,6 +43,28 @@ pub(crate) struct PositionedPanel {
     pub(crate) toast: Toast,
     pub(crate) x: f32,
     pub(crate) y: f32,
+    pub(crate) opacity: f32,
+}
+
+fn ease_out_cubic(value: f32) -> f32 {
+    let inverted = 1.0 - value;
+    1.0 - inverted * inverted * inverted
+}
+
+fn toast_animation(toast: &Toast, now: Instant) -> (f32, f32, f32) {
+    let elapsed_ms = now.saturating_duration_since(toast.created).as_secs_f32() * 1000.0;
+    let remaining_ms = toast.expires.saturating_duration_since(now).as_secs_f32() * 1000.0;
+    let enter = (elapsed_ms / ANIMATE_IN_MS).clamp(0.0, 1.0);
+    let exit = (1.0 - remaining_ms / ANIMATE_OUT_MS).clamp(0.0, 1.0);
+    let enter_eased = ease_out_cubic(enter);
+    let exit_eased = exit * exit;
+    let opacity = (enter_eased * (1.0 - exit_eased)).clamp(0.0, 1.0);
+    let direction = if toast.anchor / 3 == 2 { 1.0 } else { -1.0 };
+    let offset_y = direction
+        * SLIDE_DISTANCE
+        * toast.scale
+        * ((1.0 - enter_eased) + exit_eased);
+    (opacity, 0.0, offset_y)
 }
 
 
@@ -282,6 +308,7 @@ fn read_toast<R: Read>(stream: &mut R) -> Option<Toast> {
     let mut data = vec![0_u8; expected];
     stream.read_exact(&mut data).ok()?;
     let ttl = ttl.clamp(500, 10_000) as u64;
+    let created = Instant::now();
     Some(Toast {
         id: TOAST_ID.fetch_add(1, Ordering::Relaxed),
         slot: slot as usize,
@@ -292,7 +319,8 @@ fn read_toast<R: Read>(stream: &mut R) -> Option<Toast> {
         scale,
         blur,
         radius,
-        expires: Instant::now() + Duration::from_millis(ttl),
+        created,
+        expires: created + Duration::from_millis(ttl),
     })
 }
 
@@ -349,10 +377,16 @@ pub(crate) fn layout_panels(
                 }
             }
         }
+        let (opacity, offset_x, offset_y) = if panel.slot == 0 {
+            toast_animation(panel, Instant::now())
+        } else {
+            (1.0, 0.0, 0.0)
+        };
         positioned.push(PositionedPanel {
             toast: panel.clone(),
-            x,
-            y,
+            x: x + offset_x,
+            y: y + offset_y,
+            opacity,
         });
     }
     positioned
@@ -387,6 +421,7 @@ mod tests {
     use super::*;
 
     fn panel(slot: usize, anchor: u8, width: u32, height: u32) -> Toast {
+        let now = Instant::now();
         Toast {
             id: 1,
             slot,
@@ -397,7 +432,8 @@ mod tests {
             scale: 1.0,
             blur: false,
             radius: 0.0,
-            expires: Instant::now() + Duration::from_secs(10),
+            created: now - Duration::from_secs(1),
+            expires: now + Duration::from_secs(10),
         }
     }
 
@@ -419,6 +455,31 @@ mod tests {
         assert_eq!(panels[0].y, 84.0);
         assert_eq!(panels[1].toast.slot, 0);
         assert_eq!(panels[1].y, 16.0);
+        assert_eq!(panels[1].opacity, 1.0);
+    }
+
+    #[test]
+    fn anima_entrada_y_salida() {
+        let now = Instant::now();
+        let mut toast = panel(0, 0, 200, 60);
+        toast.created = now;
+        toast.expires = now + Duration::from_millis(1000);
+        let (opacity, _, offset_y) = toast_animation(&toast, now);
+        assert!(opacity < 0.05);
+        assert!(offset_y < 0.0);
+
+        let (opacity, _, offset_y) =
+            toast_animation(&toast, now + Duration::from_millis(250));
+        assert!((opacity - 1.0).abs() < 0.001);
+        assert!(offset_y.abs() < 0.001);
+
+        let (opacity, _, offset_y) =
+            toast_animation(&toast, now + Duration::from_millis(950));
+        assert!(opacity < 0.5);
+        assert!(offset_y < 0.0);
+
+        let (opacity, _, _) = toast_animation(&toast, now + Duration::from_millis(1000));
+        assert!(opacity < 0.01);
     }
 }
 

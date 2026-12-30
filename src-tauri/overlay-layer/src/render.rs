@@ -12,6 +12,8 @@ struct PushConstants {
     viewport: [f32; 2],
     backdrop_size: [f32; 2],
     blur: [f32; 4],
+    opacity: f32,
+    _padding: [f32; 3],
 }
 
 struct Texture {
@@ -815,6 +817,8 @@ impl OverlayRenderer {
                 viewport: [self.extent.width as f32, self.extent.height as f32],
                 backdrop_size,
                 blur,
+                opacity: panel.opacity,
+                _padding: [0.0; 3],
             };
             device.cmd_push_constants(
                 command,

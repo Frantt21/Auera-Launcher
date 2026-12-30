@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gilrs::{Axis, Button, EventType, Gilrs, PowerInfo};
+use gilrs::{Axis, Button, EventType, GamepadId, Gilrs, PowerInfo};
 use serde::Serialize;
 
 use crate::config::{GamepadBindings, GamepadLayout};
@@ -57,6 +57,13 @@ impl Default for GamepadBattery {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GamepadEvent {
+    Connected { name: String },
+    Disconnected { name: String },
+    LowBattery { name: String, percent: u8, threshold: u8 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GamepadInfo {
     pub name: String,
@@ -77,11 +84,13 @@ struct Bindings {
 
 pub struct Gamepad {
     gilrs: Gilrs,
+    pad_id: Option<GamepadId>,
     name: String,
     vendor: Option<u16>,
     product: Option<u16>,
     bindings: Bindings,
     battery: GamepadBattery,
+    battery_alerts: BatteryAlerts,
     battery_at: Instant,
     battery_ready: bool,
     stick_x: bool,
@@ -95,17 +104,58 @@ const PRESS: f32 = 0.55;
 const RELEASE: f32 = 0.35;
 const REPEAT: Duration = Duration::from_millis(180);
 const BATTERY_REFRESH: Duration = Duration::from_secs(5);
+const BATTERY_THRESHOLDS: [u8; 3] = [5, 15, 20];
+
+#[derive(Default)]
+struct BatteryAlerts {
+    alerted: [bool; 3],
+}
+
+impl BatteryAlerts {
+    fn reset(&mut self) {
+        self.alerted = [false; 3];
+    }
+
+    fn observe(&mut self, battery: GamepadBattery) -> Option<(u8, u8)> {
+        let percent = battery.percent?;
+        for (index, threshold) in BATTERY_THRESHOLDS.iter().enumerate() {
+            if percent > *threshold {
+                self.alerted[index] = false;
+            }
+        }
+        if battery.state != BatteryState::Discharging {
+            return None;
+        }
+        let mut crossed = None;
+        for (index, threshold) in BATTERY_THRESHOLDS.iter().enumerate() {
+            if percent <= *threshold && !self.alerted[index] {
+                if crossed.is_none() {
+                    crossed = Some(*threshold);
+                }
+            }
+        }
+        let threshold = crossed?;
+        for (index, limit) in BATTERY_THRESHOLDS.iter().enumerate() {
+            if percent <= *limit {
+                self.alerted[index] = true;
+            }
+        }
+        Some((threshold, percent))
+    }
+}
 
 impl Gamepad {
     pub fn new() -> Option<Self> {
         let gilrs = Gilrs::new().ok()?;
         let mut pad = Self {
             gilrs,
+            pad_id: None,
             name: String::new(),
             vendor: None,
             product: None,
             bindings: resolve_bindings(&GamepadBindings::default()),
             battery: GamepadBattery::default(),
+            battery_alerts: BatteryAlerts::default(),
             battery_at: Instant::now(),
             battery_ready: false,
             stick_x: false,
@@ -119,22 +169,31 @@ impl Gamepad {
     }
 
     fn refresh_identity(&mut self) {
-        let next = self
-            .gilrs
-            .gamepads()
-            .next()
-            .map(|(_, pad)| (pad.name().to_string(), pad.vendor_id(), pad.product_id()))
-            .unwrap_or_default();
-        if next.0.is_empty() {
+        let next = self.gilrs.gamepads().next().map(|(id, pad)| {
+            (
+                Some(id),
+                pad.name().to_string(),
+                pad.vendor_id(),
+                pad.product_id(),
+            )
+        });
+        let (next_id, next_name, next_vendor, next_product) = match next {
+            Some((id, name, vendor, product)) => (id, name, vendor, product),
+            None => (None, String::new(), None, None),
+        };
+        if next_id != self.pad_id || next_name != self.name {
             self.stick_x = false;
             self.stick_y = false;
             self.held = None;
+            self.held_buttons.clear();
             self.battery = GamepadBattery::default();
+            self.battery_alerts.reset();
             self.battery_ready = false;
         }
-        self.name = next.0;
-        self.vendor = next.1;
-        self.product = next.2;
+        self.pad_id = next_id;
+        self.name = next_name;
+        self.vendor = next_vendor;
+        self.product = next_product;
     }
 
     pub fn name(&self) -> &str {
@@ -177,7 +236,12 @@ impl Gamepad {
         }
     }
 
-    pub fn info(&mut self, family: ControllerFamily, bindings: GamepadBindings) -> GamepadInfo {
+    pub fn info(
+        &mut self,
+        family: ControllerFamily,
+        bindings: GamepadBindings,
+    ) -> (GamepadInfo, Option<GamepadEvent>) {
+        let mut event = None;
         if !self.battery_ready || self.battery_at.elapsed() >= BATTERY_REFRESH {
             self.battery = self
                 .gilrs
@@ -187,13 +251,25 @@ impl Gamepad {
                 .unwrap_or_default();
             self.battery_at = Instant::now();
             self.battery_ready = true;
+            if let Some((threshold, percent)) = self.battery_alerts.observe(self.battery) {
+                if !self.name.is_empty() {
+                    event = Some(GamepadEvent::LowBattery {
+                        name: self.name.clone(),
+                        percent,
+                        threshold,
+                    });
+                }
+            }
         }
-        GamepadInfo {
-            name: self.name.clone(),
-            family,
-            bindings,
-            battery: self.battery,
-        }
+        (
+            GamepadInfo {
+                name: self.name.clone(),
+                family,
+                bindings,
+                battery: self.battery,
+            },
+            event,
+        )
     }
 
     pub fn set_bindings(&mut self, keys: &GamepadBindings) {
@@ -201,8 +277,9 @@ impl Gamepad {
     }
 
     /// Mapeado común para mandos XInput/DualShock/DualSense.
-    pub fn poll(&mut self) -> Vec<Nav> {
+    pub fn poll(&mut self) -> (Vec<Nav>, Vec<GamepadEvent>) {
         let mut navs = Vec::new();
+        let mut events = Vec::new();
         while let Some(event) = self.gilrs.next_event() {
             match event.event {
                 EventType::ButtonPressed(button, _) => {
@@ -225,12 +302,34 @@ impl Gamepad {
                 EventType::AxisChanged(axis, value, _) => {
                     self.handle_axis(axis, value, &mut navs);
                 }
-                EventType::Connected | EventType::Disconnected => self.refresh_identity(),
+                EventType::Connected => {
+                    let next_name = self
+                        .gilrs
+                        .connected_gamepad(event.id)
+                        .map(|pad| pad.name().to_string())
+                        .unwrap_or_default();
+                    self.refresh_identity();
+                    if self.pad_id == Some(event.id) && !next_name.is_empty() {
+                        events.push(GamepadEvent::Connected { name: next_name });
+                    }
+                }
+                EventType::Disconnected => {
+                    let previous = (self.pad_id == Some(event.id)).then(|| self.name.clone());
+                    self.refresh_identity();
+                    if let Some(name) = previous.filter(|name| !name.is_empty()) {
+                        events.push(GamepadEvent::Disconnected { name });
+                        if !self.name.is_empty() {
+                            events.push(GamepadEvent::Connected {
+                                name: self.name.clone(),
+                            });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         self.repeat(&mut navs);
-        navs
+        (navs, events)
     }
 
     fn handle_axis(&mut self, axis: Axis, value: f32, navs: &mut Vec<Nav>) {
@@ -464,5 +563,71 @@ mod tests {
         };
         let bindings = effective_bindings(&custom, ControllerFamily::Playstation);
         assert_eq!(bindings.confirm, "south");
+    }
+
+    fn battery(state: BatteryState, percent: Option<u8>) -> GamepadBattery {
+        GamepadBattery { state, percent }
+    }
+
+    #[test]
+    fn avisa_una_vez_por_cada_umbral_de_bateria() {
+        let mut alerts = BatteryAlerts::default();
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(80))),
+            None
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(20))),
+            Some((20, 20))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(19))),
+            None
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(15))),
+            Some((15, 15))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(14))),
+            None
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(5))),
+            Some((5, 5))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(4))),
+            None
+        );
+    }
+
+    #[test]
+    fn bateria_baja_salta_umbrales_y_se_rearma() {
+        let mut alerts = BatteryAlerts::default();
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(18))),
+            Some((20, 18))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(12))),
+            Some((15, 12))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(9))),
+            None
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Charging, Some(30))),
+            None
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Discharging, Some(18))),
+            Some((20, 18))
+        );
+        assert_eq!(
+            alerts.observe(battery(BatteryState::Wired, None)),
+            None
+        );
     }
 }

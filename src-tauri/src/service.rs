@@ -12,7 +12,7 @@ use crate::api;
 use crate::backdrop;
 use crate::config::{Config, LaunchBehavior};
 use crate::db::Database;
-use crate::gamepad::{effective_bindings, Gamepad, GamepadInfo, Nav};
+use crate::gamepad::{effective_bindings, Gamepad, GamepadEvent, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
 use crate::model::{unix_millis, unix_now, Game, Platform, Source, Tier};
@@ -1064,11 +1064,12 @@ impl Service {
         message: &str,
         image: Option<&str>,
     ) -> Result<(), String> {
-        let (toast_position, toast_style) = {
+        let (toast_position, toast_style, toast_duration) = {
             let cfg = self.cfg.lock().unwrap();
             (
                 cfg.overlay_toast_position.clone(),
                 cfg.overlay_toast_style.clone(),
+                crate::config::overlay_toast_duration_ms(&cfg),
             )
         };
         let (hud, socket) = {
@@ -1102,6 +1103,7 @@ impl Service {
                 &toast_position,
                 &toast_style,
                 scale as f32,
+                toast_duration,
             )?;
             self.overlay_log("toast enviado al juego");
             return Ok(());
@@ -1133,7 +1135,13 @@ impl Service {
             self.log("Notificación nativa enviada".into());
             return;
         }
-        let toast_style = self.cfg.lock().unwrap().overlay_toast_style.clone();
+        let (toast_style, toast_duration) = {
+            let cfg = self.cfg.lock().unwrap();
+            (
+                cfg.overlay_toast_style.clone(),
+                crate::config::overlay_toast_duration_ms(&cfg),
+            )
+        };
         let payload = serde_json::json!({
             "title": title,
             "message": message,
@@ -1141,6 +1149,7 @@ impl Service {
                 crate::media::url(std::path::Path::new(path), 240)
             }),
             "style": toast_style,
+            "duration": toast_duration,
         });
         if let Some(window) = self.app.get_webview_window("notifications") {
             if let Ok(Some(monitor)) = self.app.primary_monitor() {
@@ -1222,12 +1231,16 @@ impl Service {
 
     #[cfg(target_os = "linux")]
     fn native_notification(&self, title: &str, message: &str, icon: Option<&str>) -> bool {
+        let duration = {
+            let cfg = self.cfg.lock().unwrap();
+            crate::config::overlay_toast_duration_ms(&cfg)
+        };
         let mut command = std::process::Command::new("notify-send");
         command
             .arg("--app-name")
             .arg("Auera")
             .arg("--expire-time")
-            .arg("3500");
+            .arg(duration.to_string());
         if let Some(icon) = icon {
             command.arg("--icon").arg(icon);
         }
@@ -3322,6 +3335,43 @@ pub fn detect_prefix(app: AppHandle, id: String) {
     });
 }
 
+fn notify_gamepad_event(app: &AppHandle, event: GamepadEvent) {
+    let service = app.state::<Service>();
+    let (enabled, lang) = {
+        let cfg = service.cfg.lock().unwrap();
+        (cfg.gamepad_enabled, cfg.lang)
+    };
+    if !enabled || service.running.lock().unwrap().is_none() {
+        return;
+    }
+    let spanish = lang == crate::config::Lang::Es;
+    let (title, message) = match event {
+        GamepadEvent::Connected { name } => (
+            if spanish { "Mando conectado" } else { "Controller connected" }.to_string(),
+            name,
+        ),
+        GamepadEvent::Disconnected { name } => (
+            if spanish { "Mando desconectado" } else { "Controller disconnected" }.to_string(),
+            name,
+        ),
+        GamepadEvent::LowBattery {
+            name,
+            percent,
+            threshold,
+        } => {
+            let title = if threshold <= 5 {
+                if spanish { "Batería crítica" } else { "Battery critical" }
+            } else if spanish {
+                "Batería baja"
+            } else {
+                "Low battery"
+            };
+            (title.to_string(), format!("{name} · {percent}%"))
+        }
+    };
+    service.notify_overlay(&title, &message, None);
+}
+
 pub fn start_gamepad(app: AppHandle) {
     std::thread::spawn(move || {
         let Some(mut pad) = Gamepad::new() else { return; };
@@ -3340,8 +3390,11 @@ pub fn start_gamepad(app: AppHandle) {
             let family = pad.family(layout);
             let bindings = effective_bindings(&custom, family);
             pad.set_bindings(&bindings);
-            let navs = pad.poll();
-            let info = pad.info(family, bindings);
+            let (navs, events) = pad.poll();
+            let (info, battery_event) = pad.info(family, bindings);
+            for event in events.into_iter().chain(battery_event) {
+                notify_gamepad_event(&app, event);
+            }
             if last_info.as_ref() != Some(&info) || last_info_at.elapsed() >= Duration::from_secs(1) {
                 last_info = Some(info.clone());
                 last_info_at = Instant::now();

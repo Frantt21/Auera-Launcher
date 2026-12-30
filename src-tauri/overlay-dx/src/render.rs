@@ -29,6 +29,7 @@ struct ToastTexture {
     width: u32,
     height: u32,
     srgb: bool,
+    opacity: f32,
     _texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
 }
@@ -273,6 +274,7 @@ impl DxRenderer {
                 continue;
             }
             let slot = toast.slot.min(1);
+            let opacity = (panel.opacity.clamp(0.0, 1.0) * 128.0).round() / 128.0;
             let needs_texture = self
                 .textures[slot]
                 .as_ref()
@@ -281,10 +283,11 @@ impl DxRenderer {
                         || texture.width != toast.width
                         || texture.height != toast.height
                         || texture.srgb != srgb
+                        || (texture.opacity - opacity).abs() > 0.0001
                 })
                 .unwrap_or(true);
             if needs_texture {
-                let texture = self.create_toast_texture(toast, srgb)?;
+                let texture = self.create_toast_texture(toast, srgb, opacity)?;
                 self.textures[slot] = Some(texture);
             }
             let srv = self
@@ -373,6 +376,7 @@ impl DxRenderer {
         &self,
         toast: &Toast,
         srgb: bool,
+        opacity: f32,
     ) -> Result<ToastTexture, String> {
         let format = if srgb {
             DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
@@ -394,8 +398,16 @@ impl DxRenderer {
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
+        let faded = (opacity < 0.999).then(|| {
+            let mut data = (*toast.data).clone();
+            for pixel in data.chunks_exact_mut(4) {
+                pixel[3] = (pixel[3] as f32 * opacity).round() as u8;
+            }
+            data
+        });
+        let bytes = faded.as_deref().unwrap_or(toast.data.as_slice());
         let initial = D3D11_SUBRESOURCE_DATA {
-            pSysMem: toast.data.as_ptr() as *const c_void,
+            pSysMem: bytes.as_ptr() as *const c_void,
             SysMemPitch: toast.width * 4,
             SysMemSlicePitch: 0,
         };
@@ -414,6 +426,7 @@ impl DxRenderer {
             width: toast.width,
             height: toast.height,
             srgb,
+            opacity,
             _texture: texture,
             view,
         })
