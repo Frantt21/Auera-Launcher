@@ -169,7 +169,7 @@
         : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
   $: isNativeLinux =
-    game.platform === "linux" && !game.prefix && !/\.exe$/i.test(game.executable ?? "");
+    game.platform === "linux" && !/\.exe$/i.test(game.executable ?? "");
   $: compat = (() => {
     const labels = {
       platinum: "Platinum",
@@ -178,9 +178,9 @@
       bronze: "Bronze",
       borked: "Borked",
     };
+    if (isNativeLinux) return { key: "native", label: $t("detail.tierNative"), title: undefined };
     const key = game.tier ?? "unknown";
     if (labels[key]) return { key, label: labels[key], title: `ProtonDB: ${labels[key]}` };
-    if (isNativeLinux) return { key: "native", label: $t("detail.tierNative"), title: undefined };
     return { key: "unknown", label: "—", title: $t("detail.noTier") };
   })();
   $: isRunning = running?.id === game.id;
