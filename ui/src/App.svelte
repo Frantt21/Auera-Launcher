@@ -1436,6 +1436,13 @@
         }
         const menu = lastVisible(".context-menu");
         if (menu) {
+          if (contextMenu?.console && contextMenu.submenu) {
+            const key = contextMenu.submenu;
+            const parent = menu.querySelector(`.ctx-group[data-ctx-group="${key}"] .ctx-parent`);
+            contextMenu = { ...contextMenu, submenu: null };
+            if (parent) focusElement(parent);
+            break;
+          }
           const card = contextMenu?.game?.id;
           document.querySelector(".ctx-scrim")?.click();
           focusCard(card);
@@ -1470,8 +1477,22 @@
         else refocusSoon();
         break;
       }
+      case "delete":
       case "context": {
         const active = currentFocus(scope);
+        if (
+          cfg?.console_mode
+          && active
+          && active.matches(".context-menu .ctx-parent")
+        ) {
+          const key = active.closest(".ctx-group")?.dataset.ctxGroup;
+          if (key) {
+            playSound("confirm");
+            toggleContextSubmenu(key);
+            break;
+          }
+        }
+        if (nav !== "context") break;
         if (!active?.matches("[data-gamepad-context='true']")) break;
         playSound("confirm");
         const rect = active.getBoundingClientRect();
@@ -1583,6 +1604,21 @@
     }
   }
 
+  function toggleContextSubmenu(key) {
+    if (!contextMenu?.console || !key) return;
+    contextMenu = {
+      ...contextMenu,
+      submenu: contextMenu.submenu === key ? null : key,
+    };
+  }
+
+  function leaveContextGroup(event, key) {
+    if (!contextMenu?.console || contextMenu.submenu !== key) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    contextMenu = { ...contextMenu, submenu: null };
+  }
+
   function openContext(e, game) {
     // En consola el menú es un panel fijo a la izquierda, no un emergente.
     const onConsole = Boolean(cfg?.console_mode);
@@ -1593,6 +1629,7 @@
       x: onConsole ? 0 : e.clientX,
       y: onConsole ? 0 : e.clientY,
       console: onConsole,
+      submenu: null,
     };
   }
 
@@ -2281,8 +2318,20 @@
           {$t("context.play")}
         </button>
       {/if}
-      <div class="ctx-group" role="group" onmouseenter={(e) => placeSubmenu(e.currentTarget)} onfocusin={(e) => placeSubmenu(e.currentTarget)}>
-        <button class="ctx-parent" onclick={() => openGameOptions()}>
+      <div
+        class="ctx-group"
+        class:open={contextMenu.console && contextMenu.submenu === "settings"}
+        data-ctx-group="settings"
+        role="group"
+        onmouseenter={(e) => placeSubmenu(e.currentTarget)}
+        onfocusin={(e) => placeSubmenu(e.currentTarget)}
+        onfocusout={(e) => leaveContextGroup(e, "settings")}
+      >
+        <button
+          class="ctx-parent"
+          data-gamepad-context={contextMenu.console ? "true" : undefined}
+          onclick={() => openGameOptions()}
+        >
           <Icon name="settings" size={15} />
           {$t("context.settings")}
           <span class="ctx-chevron"><Icon name="next" size={13} /></span>
@@ -2316,8 +2365,19 @@
         <Icon name="image" size={15} />
         {$t("context.refreshHover")}
       </button>
-      <div class="ctx-group" role="group" onmouseenter={(e) => placeSubmenu(e.currentTarget)} onfocusin={(e) => placeSubmenu(e.currentTarget)}>
-        <button class="ctx-parent">
+      <div
+        class="ctx-group"
+        class:open={contextMenu.console && contextMenu.submenu === "folders"}
+        data-ctx-group="folders"
+        role="group"
+        onmouseenter={(e) => placeSubmenu(e.currentTarget)}
+        onfocusin={(e) => placeSubmenu(e.currentTarget)}
+        onfocusout={(e) => leaveContextGroup(e, "folders")}
+      >
+        <button
+          class="ctx-parent"
+          data-gamepad-context={contextMenu.console ? "true" : undefined}
+        >
           <Icon name="folder" size={15} />
           {$t("folders.addTo")}
           <span class="ctx-chevron"><Icon name="next" size={13} /></span>
