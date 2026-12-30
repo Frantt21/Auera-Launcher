@@ -32,6 +32,14 @@ pub struct Bootstrap {
 }
 
 #[derive(serde::Serialize)]
+pub struct OverlayMenuState {
+    pub cfg: Config,
+    pub running: Option<service::RunningGame>,
+    pub game: Option<Game>,
+    pub media_base: String,
+}
+
+#[derive(serde::Serialize)]
 pub struct SystemBattery {
     pub percent: Option<u8>,
     pub state: String,
@@ -94,6 +102,20 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         os: std::env::consts::OS.to_string(),
         minecraft: state.minecraft_status(),
         cloud: state.cloud_status(),
+    }
+}
+
+#[tauri::command]
+pub fn overlay_menu_state(state: State<Service>) -> OverlayMenuState {
+    let running = state.running();
+    let game = running
+        .as_ref()
+        .and_then(|current| state.library.lock().unwrap().get(&current.id).cloned());
+    OverlayMenuState {
+        cfg: state.cfg(),
+        running,
+        game,
+        media_base: crate::media::base().to_string(),
     }
 }
 
@@ -561,6 +583,7 @@ pub fn set_config(state: State<Service>, cfg: Config) {
     if minecraft_changed {
         state.emit_library();
     }
+    state.apply_overlay_settings();
     state.sync_screenshot_shortcut();
 }
 
@@ -599,6 +622,41 @@ pub fn show_launcher(app: AppHandle) {
 #[tauri::command]
 pub fn quit_launcher(app: AppHandle) {
     app.exit(0);
+}
+
+#[tauri::command]
+pub fn hide_overlay_menu(app: AppHandle) {
+    service::hide_overlay_menu(&app);
+}
+
+#[tauri::command]
+pub fn overlay_menu_blur(app: AppHandle, region: Option<crate::overlay_menu_blur::BlurRegion>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::overlay_menu_blur::apply(&handle, region);
+    });
+}
+
+#[tauri::command]
+pub fn overlay_menu_capture(app: AppHandle) {
+    service::hide_overlay_menu(&app);
+    std::thread::spawn(move || {
+        for attempt in 0..5 {
+            let delay = if attempt == 0 { 220 } else { 150 };
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let service = app.state::<Service>();
+            match service.capture_screenshot() {
+                Ok(Some(_)) => return,
+                Ok(None) if attempt == 4 => return,
+                Ok(None) => continue,
+                Err(error) => {
+                    service.log(format!("Captura desde menú: {error}"));
+                    service.notify_overlay("Captura no realizada", &error, None);
+                    return;
+                }
+            }
+        }
+    });
 }
 
 #[tauri::command]

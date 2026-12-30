@@ -15,6 +15,8 @@ pub mod library;
 pub mod minecraft;
 pub mod model;
 pub mod overlay;
+mod overlay_menu_blur;
+mod overlay_menu_layer;
 pub mod overlay_metrics;
 pub mod prefix;
 pub mod prefs;
@@ -89,6 +91,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                if window.label() == "overlay-menu" {
+                    crate::overlay_menu_blur::reset(window.app_handle());
+                }
                 let _ = window.hide();
             }
         })
@@ -97,6 +102,9 @@ pub fn run() {
             app.manage(service);
             crate::autostart::refresh(app.handle());
             screenshots::allow_asset_dirs(app.handle());
+            if let Some(window) = app.get_webview_window("overlay-menu") {
+                crate::overlay_menu_layer::prepare(&window);
+            }
             service::start_background(app.handle().clone());
 
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -222,6 +230,10 @@ pub fn run() {
             commands::set_gamepad_priority,
             commands::show_launcher,
             commands::quit_launcher,
+            commands::overlay_menu_state,
+            commands::hide_overlay_menu,
+            commands::overlay_menu_capture,
+            commands::overlay_menu_blur,
             commands::system_power,
             commands::set_backdrop_view,
             commands::set_banner_background,

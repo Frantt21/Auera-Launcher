@@ -28,7 +28,7 @@ void main() {
         vec2 backdrop_uv = (local + vec2(pc.blur.y)) / pc.backdrop_size;
         vec2 step_uv = vec2(1.0) / pc.backdrop_size;
         float spacing = max(pc.blur.x, 1.0) * 0.5;
-        vec3 backdrop = vec3(0.1, 0.1, 0.12);
+        vec3 backdrop = vec3(0.0, 0.0, 0.0);
         if (pc.blur.w > 0.5) {
             vec3 sum = vec3(0.0);
             float weights = 0.0;
@@ -41,7 +41,7 @@ void main() {
                 }
             }
             backdrop = sum / weights;
-            backdrop = backdrop * vec3(0.64, 0.66, 0.72) + vec3(0.012, 0.014, 0.02);
+            backdrop *= 0.592;
         }
         float distance = rounded_distance(local, panel_size, pc.blur.x);
         float mask = 1.0 - smoothstep(-0.75, 0.75, distance);
