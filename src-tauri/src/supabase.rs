@@ -92,6 +92,11 @@ pub struct CloudSnapshot {
     /// Borrados locales que deben propagarse a otros equipos.
     #[serde(default)]
     pub deleted_games: HashMap<String, i64>,
+    /// Ajustes de integraciones que deben viajar entre equipos.
+    #[serde(default)]
+    pub minecraft_enabled: Option<bool>,
+    #[serde(default)]
+    pub minecraft_updated_at: i64,
 }
 
 impl Default for CloudSnapshot {
@@ -102,6 +107,8 @@ impl Default for CloudSnapshot {
             folders: Vec::new(),
             prefs: Prefs::default(),
             deleted_games: HashMap::new(),
+            minecraft_enabled: None,
+            minecraft_updated_at: 0,
         }
     }
 }
@@ -1095,12 +1102,24 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
         local.prefs.clone()
     };
 
+    let remote_settings_win = remote.minecraft_updated_at > local.minecraft_updated_at
+        || (remote.minecraft_updated_at == local.minecraft_updated_at
+            && local.minecraft_enabled.is_none()
+            && remote.minecraft_enabled.is_some());
+    let (minecraft_enabled, minecraft_updated_at) = if remote_settings_win {
+        (remote.minecraft_enabled, remote.minecraft_updated_at)
+    } else {
+        (local.minecraft_enabled, local.minecraft_updated_at)
+    };
+
     CloudSnapshot {
         version: SYNC_VERSION,
         games,
         folders,
         prefs,
         deleted_games: deleted,
+        minecraft_enabled,
+        minecraft_updated_at,
     }
 }
 
@@ -1139,15 +1158,24 @@ fn merge_game(local: &Game, remote: &Game) -> Game {
     if merged.accent.is_none() {
         merged.accent = remote.accent.clone();
     }
-    // El arte puede venir de otro equipo con rutas distintas. Se conserva la
-    // ruta local si existe y se completan las URLs de origen para poder
-    // volver a descargar la imagen que falte.
+    // El arte puede venir de otro equipo con rutas distintas. Solo se acepta
+    // una ruta si el archivo existe en este equipo; las URLs de origen se
+    // completan siempre para poder volver a descargar lo que falte.
     let merge_slot = |local_path: &Option<std::path::PathBuf>,
                       local_url: &Option<String>,
                       remote_path: &Option<std::path::PathBuf>,
                       remote_url: &Option<String>|
      -> (Option<std::path::PathBuf>, Option<String>) {
-        let path = local_path.clone().or_else(|| remote_path.clone());
+        let path = local_path
+            .as_ref()
+            .filter(|path| path.is_file())
+            .cloned()
+            .or_else(|| {
+                remote_path
+                    .as_ref()
+                    .filter(|path| path.is_file())
+                    .cloned()
+            });
         let url = local_url.clone().or_else(|| remote_url.clone());
         (path, url)
     };
@@ -1359,9 +1387,18 @@ mod tests {
 
     #[test]
     fn conserva_orden_manual_y_acento_al_fusionar() {
+        let local_cover = std::env::temp_dir().join(format!(
+            "auera-cover-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&local_cover, b"cover").unwrap();
         let mut local_game = game("steam:1", "Alpha", false, 0);
         local_game.accent = None;
-        local_game.art.cover = Some(PathBuf::from("/art/local/cover.png"));
+        local_game.art.cover = Some(local_cover.clone());
         local_game.art.urls.cover = None;
         let mut remote_game = game("steam:1", "Alpha", false, 0);
         remote_game.accent = Some("#c49cff".into());
@@ -1394,7 +1431,7 @@ mod tests {
         assert_eq!(merged.games[0].accent.as_deref(), Some("#c49cff"));
         assert_eq!(
             merged.games[0].art.cover.as_deref(),
-            Some(std::path::Path::new("/art/local/cover.png"))
+            Some(local_cover.as_path())
         );
         assert_eq!(
             merged.games[0].art.urls.cover.as_deref(),
@@ -1404,6 +1441,68 @@ mod tests {
             merged.games[0].art.urls.hero.as_deref(),
             Some("https://cdn.example/hero.jpg")
         );
+        let _ = std::fs::remove_file(local_cover);
+    }
+
+    #[test]
+    fn descarta_rutas_de_arte_remotas_que_no_existen_en_este_equipo() {
+        let mut remote_game = game("steam:1", "Alpha", false, 0);
+        remote_game.art.cover = Some(PathBuf::from("/art/otro-equipo/cover.png"));
+        remote_game.art.background = Some(PathBuf::from("/art/otro-equipo/fondo.jpg"));
+        remote_game.art.urls.cover = Some("https://cdn.example/cover.png".into());
+        remote_game.art.urls.background = Some("https://cdn.example/fondo.jpg".into());
+
+        let merged = merge_snapshots(
+            &CloudSnapshot {
+                games: vec![game("steam:1", "Alpha", false, 0)],
+                ..CloudSnapshot::default()
+            },
+            &CloudSnapshot {
+                games: vec![remote_game],
+                ..CloudSnapshot::default()
+            },
+        );
+
+        assert!(merged.games[0].art.cover.is_none());
+        assert!(merged.games[0].art.background.is_none());
+        assert_eq!(
+            merged.games[0].art.urls.cover.as_deref(),
+            Some("https://cdn.example/cover.png")
+        );
+        assert_eq!(
+            merged.games[0].art.urls.background.as_deref(),
+            Some("https://cdn.example/fondo.jpg")
+        );
+    }
+
+    #[test]
+    fn sincroniza_minecraft_por_la_marca_mas_reciente() {
+        let local = CloudSnapshot {
+            minecraft_enabled: Some(false),
+            minecraft_updated_at: 100,
+            ..CloudSnapshot::default()
+        };
+        let remote = CloudSnapshot {
+            minecraft_enabled: Some(true),
+            minecraft_updated_at: 200,
+            ..CloudSnapshot::default()
+        };
+        let merged = merge_snapshots(&local, &remote);
+        assert_eq!(merged.minecraft_enabled, Some(true));
+        assert_eq!(merged.minecraft_updated_at, 200);
+
+        let merged = merge_snapshots(&remote, &local);
+        assert_eq!(merged.minecraft_enabled, Some(true));
+        assert_eq!(merged.minecraft_updated_at, 200);
+
+        let local_newer = CloudSnapshot {
+            minecraft_enabled: Some(false),
+            minecraft_updated_at: 300,
+            ..CloudSnapshot::default()
+        };
+        let merged = merge_snapshots(&local_newer, &remote);
+        assert_eq!(merged.minecraft_enabled, Some(false));
+        assert_eq!(merged.minecraft_updated_at, 300);
     }
     #[test]
     fn un_borrado_local_no_se_resucita_con_el_remoto() {

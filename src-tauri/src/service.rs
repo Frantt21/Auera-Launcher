@@ -184,6 +184,7 @@ impl Service {
                 if let Err(error) = self.sync_cloud() {
                     self.log(format!("Sincronización tras verificar correo: {error}"));
                 }
+                start_asset_warmup(self.app.clone(), None);
                 self.queue_cloud_presence();
                 AuthCallbackOutcome {
                     status: self.emit_cloud_status(),
@@ -243,6 +244,7 @@ impl Service {
     }
 
     fn cloud_local_snapshot(&self) -> CloudSnapshot {
+        let cfg = self.cfg();
         let library = self.library.lock().unwrap();
         CloudSnapshot {
             version: 2,
@@ -250,12 +252,25 @@ impl Service {
             folders: self.folders(),
             prefs: self.prefs(),
             deleted_games: library.deleted.clone(),
+            minecraft_enabled: Some(cfg.minecraft_enabled),
+            minecraft_updated_at: cfg.minecraft_sync_updated_at,
         }
     }
 
     fn apply_cloud_snapshot(&self, merged: CloudSnapshot) -> CloudSnapshot {
         let live = self.cloud_local_snapshot();
-        let snapshot = merge_snapshots(&live, &merged);
+        let mut snapshot = merge_snapshots(&live, &merged);
+        let warm_art = snapshot.games.iter().any(|game| match live
+            .games
+            .iter()
+            .find(|local| local.id == game.id)
+        {
+            Some(local) => local.art != game.art,
+            None => true,
+        });
+        for game in &mut snapshot.games {
+            game.art.prune_missing();
+        }
         {
             let mut library = self.library.lock().unwrap();
             library.games = snapshot.games.clone();
@@ -275,9 +290,37 @@ impl Service {
                 prefs.save(&self.db);
             }
         }
+        let mut cfg_changed = false;
+        let mut minecraft_enabled = false;
+        if let Some(enabled) = snapshot.minecraft_enabled {
+            let mut cfg = self.cfg.lock().unwrap();
+            if cfg.minecraft_enabled != enabled
+                || snapshot.minecraft_updated_at > cfg.minecraft_sync_updated_at
+            {
+                cfg.minecraft_enabled = enabled;
+                cfg.minecraft_sync_updated_at =
+                    cfg.minecraft_sync_updated_at.max(snapshot.minecraft_updated_at);
+                cfg.save();
+                cfg_changed = true;
+                minecraft_enabled = enabled;
+            }
+        }
+        if cfg_changed && minecraft_enabled {
+            let mut library = self.library.lock().unwrap();
+            library.deleted.remove(crate::minecraft::GAME_ID);
+            library.save_deleted();
+            crate::minecraft::game_entry(&mut library);
+            library.save();
+        }
         self.emit_library();
         self.emit_folders();
         let _ = self.app.emit("prefs", self.prefs());
+        if cfg_changed {
+            let _ = self.app.emit("config", self.cfg());
+        }
+        if warm_art {
+            start_asset_warmup(self.app.clone(), None);
+        }
         snapshot
     }
 
@@ -2223,7 +2266,7 @@ pub fn start_art(app: AppHandle, only: Option<String>) {
         let games: Vec<Game> = if let Some(id) = &only {
             all.into_iter().filter(|g| g.id == *id).collect()
         } else {
-            all.into_iter().filter(|g| g.art.needs_download()).collect()
+            all.into_iter().filter(|g| g.art.needs_fetch()).collect()
         };
         if games.is_empty() {
             finish_art(&app2);
