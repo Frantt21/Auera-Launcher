@@ -127,6 +127,9 @@ fn build_game(dir: &Path) -> Option<Game> {
         .to_string_lossy()
         .to_string();
     let executable = find_executable(dir, &[title.clone()])?;
+    if super::is_emulator_app(&title, &executable) {
+        return None;
+    }
     Some(build(dir, &title, executable))
 }
 

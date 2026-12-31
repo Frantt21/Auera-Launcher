@@ -141,6 +141,12 @@ pub struct Config {
     pub minecraft_enabled: bool,
     #[serde(default)]
     pub minecraft_sync_updated_at: i64,
+    pub dolphin_enabled: bool,
+    pub dolphin_path: Option<PathBuf>,
+    pub dolphin_games_path: Option<PathBuf>,
+    pub pcsx2_enabled: bool,
+    pub pcsx2_path: Option<PathBuf>,
+    pub pcsx2_games_path: Option<PathBuf>,
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
     pub console_mode: bool,
@@ -199,6 +205,12 @@ impl Default for Config {
             scan_desktop: true,
             minecraft_enabled: false,
             minecraft_sync_updated_at: 0,
+            dolphin_enabled: false,
+            dolphin_path: None,
+            dolphin_games_path: None,
+            pcsx2_enabled: false,
+            pcsx2_path: None,
+            pcsx2_games_path: None,
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
             console_mode: false,
@@ -260,6 +272,10 @@ mod tests {
         let cfg: Config = serde_json::from_str("{}").unwrap();
         assert!(!cfg.minecraft_enabled);
         assert_eq!(cfg.minecraft_sync_updated_at, 0);
+        assert!(!cfg.dolphin_enabled);
+        assert!(!cfg.pcsx2_enabled);
+        assert!(cfg.dolphin_path.is_none());
+        assert!(cfg.pcsx2_path.is_none());
         assert_eq!(cfg.launch_behavior, LaunchBehavior::Tray);
         assert_eq!(cfg.startup_mode, StartupMode::Window);
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);

@@ -22,6 +22,9 @@ impl Library {
             HashMap::new()
         });
         let mut changed = false;
+        let before = games.len();
+        games.retain(|game| !game.is_emulator_application());
+        changed |= games.len() != before;
         for game in &mut games {
             changed = game.sanitize_stale_paths() || changed;
         }
@@ -73,6 +76,7 @@ impl Library {
 
     /// Fusiona un escaneo con la biblioteca existente conservando los ajustes manuales.
     pub fn merge(&mut self, scanned: Vec<Game>) -> usize {
+        self.games.retain(|game| !game.is_emulator_application());
         let fresh_dirs: Vec<PathBuf> = scanned
             .iter()
             .map(|game| game.install_dir.clone())
@@ -132,6 +136,21 @@ impl Library {
                     }
                     if existing.app_id.is_none() {
                         existing.app_id = fresh.app_id;
+                    }
+                    if fresh.source == Source::Emulation {
+                        existing.emulator = fresh.emulator;
+                        if fresh.console.is_some() {
+                            existing.console = fresh.console.clone();
+                        }
+                        let has_cover = existing
+                            .art
+                            .cover
+                            .as_ref()
+                            .map(|path| path.is_file())
+                            .unwrap_or(false);
+                        if !has_cover {
+                            existing.art.cover = fresh.art.cover.clone();
+                        }
                     }
                 }
                 None => {
@@ -201,6 +220,39 @@ mod tests {
         assert_eq!(library.games.len(), 1);
         assert_eq!(library.games[0].title, "Rocket League");
         assert_eq!(library.games[0].source, Source::Epic);
+    }
+
+    #[test]
+    fn merge_descarta_emuladores_como_juegos() {
+        let emulator = game(json!({
+            "id": "desktop:pcsx2",
+            "title": "PCSX2",
+            "source": "desktop",
+            "executable": "/home/fran/Applications/pcsx2-v2.8.2.AppImage",
+            "install_dir": "/home/fran/Applications",
+            "platform": "linux"
+        }));
+        let emulated = game(json!({
+            "id": "emulation:pcsx2:abc",
+            "title": "Gran Turismo 4",
+            "source": "emulation",
+            "emulator": "pcsx2",
+            "console": "PS2",
+            "executable": "/games/gt4.iso",
+            "install_dir": "/games",
+            "platform": "linux"
+        }));
+        let db = Database::open_memory().unwrap();
+        let mut library = Library {
+            games: vec![emulator],
+            deleted: HashMap::new(),
+            db,
+        };
+
+        library.merge(vec![emulated]);
+        assert_eq!(library.games.len(), 1);
+        assert_eq!(library.games[0].title, "Gran Turismo 4");
+        assert_eq!(library.games[0].source, Source::Emulation);
     }
 
     #[test]

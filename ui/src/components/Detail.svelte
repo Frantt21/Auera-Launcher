@@ -187,6 +187,7 @@
   $: isRunning = running?.id === game.id;
   $: otherRunning = running && !isRunning ? running : null;
   $: isMinecraft = game.source === "minecraft";
+  $: isEmulation = game.source === "emulation";
   $: isSteam = game.source === "steam";
   $: if (!isSteam) achievementsOpen = false;
   $: selectedVersion = mc?.selected ?? mc?.settings?.version ?? null;
@@ -444,12 +445,19 @@
     <div class="detail-info">
       <div><span>{$t("detail.playtime")}</span><b>{playtime}</b></div>
       <div><span>{$t("detail.weight")}</span><b>{size}</b></div>
-      <div><span>{$t("detail.platform")}</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
-      {#if linux}
+      {#if isEmulation}
         <div>
-          <span>{$t("detail.compatibility")}</span>
-          <b class="detail-tier" data-tier={compat.key} title={compat.title}>{compat.label}</b>
+          <span>{$t("detail.console")}</span>
+          <b class="detail-platform">{game.console || (game.emulator === "pcsx2" ? "PCSX2" : "Dolphin")}</b>
         </div>
+      {:else}
+        <div><span>{$t("detail.platform")}</span><b class="detail-platform">{game.platform === "linux" ? "Linux" : "Windows"}</b></div>
+        {#if linux}
+          <div>
+            <span>{$t("detail.compatibility")}</span>
+            <b class="detail-tier" data-tier={compat.key} title={compat.title}>{compat.label}</b>
+          </div>
+        {/if}
       {/if}
     </div>
   </div>

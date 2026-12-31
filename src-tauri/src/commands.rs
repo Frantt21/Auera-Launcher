@@ -155,13 +155,30 @@ pub fn game_achievements(
 
 #[tauri::command]
 pub fn library_query(state: State<Service>, mut query: GameQuery) -> Result<Vec<Game>, String> {
-    query.include_minecraft = state.cfg.lock().unwrap().minecraft_enabled;
+    {
+        let cfg = state.cfg.lock().unwrap();
+        query.include_minecraft = cfg.minecraft_enabled;
+        query.include_dolphin = cfg.dolphin_enabled;
+        query.include_pcsx2 = cfg.pcsx2_enabled;
+    }
     state.library.lock().unwrap().query(&query)
 }
 
 #[tauri::command]
 pub async fn scan(app: AppHandle) -> Result<Vec<Game>, String> {
     match tauri::async_runtime::spawn_blocking(move || service::scan_blocking(app)).await {
+        Ok(result) => result,
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn scan_emulation(app: AppHandle) -> Result<Vec<Game>, String> {
+    match tauri::async_runtime::spawn_blocking(move || {
+        service::scan_emulation_blocking(app)
+    })
+    .await
+    {
         Ok(result) => result,
         Err(err) => Err(err.to_string()),
     }
@@ -561,12 +578,23 @@ pub fn minecraft_read_log(path: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn set_config(state: State<Service>, mut cfg: Config) {
-    let (prefix_root_changed, minecraft_changed, minecraft_enabled) = {
+    let (
+        prefix_root_changed,
+        minecraft_changed,
+        minecraft_enabled,
+        emulation_changed,
+    ) = {
         let current = state.cfg.lock().unwrap();
         (
             current.prefix_root != cfg.prefix_root,
             current.minecraft_enabled != cfg.minecraft_enabled,
             cfg.minecraft_enabled,
+            current.dolphin_enabled != cfg.dolphin_enabled
+                || current.dolphin_path != cfg.dolphin_path
+                || current.dolphin_games_path != cfg.dolphin_games_path
+                || current.pcsx2_enabled != cfg.pcsx2_enabled
+                || current.pcsx2_path != cfg.pcsx2_path
+                || current.pcsx2_games_path != cfg.pcsx2_games_path,
         )
     };
     if minecraft_changed {
@@ -586,6 +614,9 @@ pub fn set_config(state: State<Service>, mut cfg: Config) {
     if minecraft_changed {
         state.emit_library();
         state.queue_cloud_sync();
+    }
+    if emulation_changed {
+        state.emit_library();
     }
     state.apply_overlay_settings();
     state.sync_screenshot_shortcut();

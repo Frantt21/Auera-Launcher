@@ -9,10 +9,11 @@
     desktop: "Desktop",
     manual: "Manual",
     minecraft: "Minecraft",
+    emulation: "Emulación",
   };
 
   let label = $derived(labels[source] ?? source);
-</script>
+  </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-label={label} title={label} role="img">
   {#if source === "steam"}
@@ -27,6 +28,8 @@
     <path d="M3 4h18v11H3V4Zm2 2v7h14V6H5Zm3 11h3v2h2v-2h3v2H8v-2Z" />
   {:else if source === "minecraft"}
     <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3 6.6 3.7L12 11.7 5.4 8 12 4.3ZM5 9.7l6 3.4v6.2l-6-3.4V9.7Zm8 9.6v-6.2l6-3.4v6.2l-6 3.4Z" />
+  {:else if source === "emulation"}
+    <path d="M7.1 7h9.8c2.3 0 3.9 1.5 4.4 3.8l.7 4.1c.3 1.7-1.6 2.8-2.8 1.5l-1.8-2H6.6l-1.8 2c-1.2 1.3-3.1.2-2.8-1.5l.7-4.1C3.2 8.5 4.8 7 7.1 7Zm1.4 2.2v1.6H6.9v1.6h1.6v1.6H10v-1.6h1.6v-1.6H10V9.2H8.5Zm7.2.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm1.7 2.7a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" />
   {:else}
     <path d="M3 5h6l2 2h10v12H3V5Zm2 4v8h14V9H5Z" />
   {/if}

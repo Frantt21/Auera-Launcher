@@ -195,6 +195,7 @@ pub fn run() {
             commands::nav_log,
             commands::system_battery,
             commands::scan,
+            commands::scan_emulation,
             commands::fetch_art,
             commands::fetch_tiers,
             commands::game_screenshots,

@@ -130,6 +130,7 @@
     { value: "epic", label: "Epic" },
     { value: "heroic", label: "Heroic" },
     { value: "hydra", label: "Hydra" },
+    { value: "emulation", label: $t("titlebar.sourceEmulation") },
     {
       value: "folders",
       label: $t("titlebar.sourceFolders"),
@@ -323,6 +324,18 @@
           options={platforms}
           onChange={(platform) => update({ platform: platform || null })}
         />
+        <button
+          type="button"
+          class="title-filter-toggle"
+          class:active={prefs.source === "emulation"}
+          aria-pressed={prefs.source === "emulation"}
+          title={$t("titlebar.sourceEmulation")}
+          data-tauri-drag-region="false"
+          onclick={() => update({ source: prefs.source === "emulation" ? null : "emulation" })}
+        >
+          <Icon name="gamepad" size={14} />
+          <span>{$t("titlebar.sourceEmulation")}</span>
+        </button>
       </div>
     {/if}
     <div class="title-actions">
