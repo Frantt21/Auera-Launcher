@@ -1,4 +1,5 @@
 pub mod desktop;
+pub mod emulation;
 pub mod epic;
 pub mod folders;
 pub mod heroic;
@@ -61,12 +62,21 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
         desktop::scan(&mut games);
         folders::scan(&cfg.watched_folders, &mut games);
     }
+    games.extend(emulation::scan(cfg));
 
     // Un mismo juego puede llegar por launcher y por carpeta vigilada: se
     // conserva el primero (más metadatos) y se descarta el resto.
     let mut seen_dirs = HashSet::new();
     let mut seen_exes = HashSet::new();
     games.retain(|g| {
+        if g.source == crate::model::Source::Emulation {
+            // Varios ISOs pueden compartir carpeta: solo se deduplica por ejecutable.
+            return g
+                .executable
+                .as_ref()
+                .map(|exe| seen_exes.insert(exe.clone()))
+                .unwrap_or(true);
+        }
         seen_dirs.insert(g.install_dir.clone())
             && g
                 .executable
@@ -76,6 +86,51 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
     });
     games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
     games
+}
+
+/// Aplicaciones emuladoras que algunos escritorios publican con categoría
+/// `Game` (PCSX2, RetroArch...) o que pueden aparecer en carpetas vigiladas.
+/// No son juegos y no deben entrar en la biblioteca.
+pub(crate) fn is_emulator_app(title: &str, executable: &Path) -> bool {
+    const EMULATORS: [&str; 24] = [
+        "dolphin",
+        "pcsx2",
+        "rpcs3",
+        "retroarch",
+        "duckstation",
+        "ppsspp",
+        "yuzu",
+        "ryujinx",
+        "cemu",
+        "citra",
+        "lime3ds",
+        "azahar",
+        "desmume",
+        "melonds",
+        "mgba",
+        "nestopia",
+        "snes9x",
+        "bsnes",
+        "mupen64plus",
+        "primehack",
+        "shadps4",
+        "flycast",
+        "emulationstation",
+        "xemu",
+    ];
+    let binary = executable
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let title = normalize(title);
+    EMULATORS.iter().any(|name| {
+        binary == *name
+            || binary.starts_with(&format!("{name}-"))
+            || binary.starts_with(&format!("{name}_"))
+            || binary.starts_with(&format!("{name}."))
+            || title == normalize(name)
+    }) || title.contains("emulator")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -319,6 +374,15 @@ pub fn dir_size(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconoce_aplicaciones_emuladoras() {
+        assert!(is_emulator_app("PCSX2", Path::new("/apps/pcsx2-v2.0.AppImage")));
+        assert!(is_emulator_app("Dolphin Emulator", Path::new("/apps/Dolphin-x64.AppImage")));
+        assert!(is_emulator_app("RetroArch", Path::new("/usr/bin/retroarch")));
+        assert!(!is_emulator_app("Celeste", Path::new("/games/Celeste/Celeste")));
+        assert!(!is_emulator_app("Dolphin's Dream", Path::new("/games/DolphinDream/DolphinDream")));
+    }
 
     #[cfg(unix)]
     #[test]

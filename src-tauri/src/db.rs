@@ -14,7 +14,7 @@ use crate::minecraft::{CatalogEntry, InstalledVersion};
 use crate::model::{Art, ArtUrls, Game, Platform, Source, Tier};
 use crate::prefs::Prefs;
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Tabla de juegos con una columna por campo: sin blob JSON, se puede
 /// filtrar, ordenar e indexar directamente desde SQL.
@@ -58,7 +58,9 @@ CREATE TABLE IF NOT EXISTS games (
     art_icon_url TEXT,
     art_background_url TEXT,
     sync_updated_at INTEGER NOT NULL DEFAULT 0,
-    custom_title INTEGER NOT NULL DEFAULT 0 CHECK (custom_title IN (0, 1))
+    custom_title INTEGER NOT NULL DEFAULT 0 CHECK (custom_title IN (0, 1)),
+    emulator TEXT,
+    console TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_games_source ON games(source);
@@ -73,7 +75,7 @@ const GAME_COLUMNS: &str = "id, title, source, app_id, executable, manual_exe, i
     last_played, last_session_min, favorite, favorite_updated_at, art_hero, art_cover, \
     art_logo, art_icon, art_background, sgdb_id, rawg_id, art_rev, banner_background, \
     tier, bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url, art_logo_url, \
-    art_icon_url, art_background_url, sync_updated_at, custom_title";
+    art_icon_url, art_background_url, sync_updated_at, custom_title, emulator, console";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -143,6 +145,10 @@ pub struct GameQuery {
     pub library_order: Vec<String>,
     #[serde(skip)]
     pub include_minecraft: bool,
+    #[serde(skip)]
+    pub include_dolphin: bool,
+    #[serde(skip)]
+    pub include_pcsx2: bool,
 }
 
 impl Default for GameQuery {
@@ -156,6 +162,8 @@ impl Default for GameQuery {
             folder_id: None,
             library_order: Vec::new(),
             include_minecraft: false,
+            include_dolphin: false,
+            include_pcsx2: false,
         }
     }
 }
@@ -317,6 +325,8 @@ impl Database {
                     )
                   )
                   AND (?6 = 1 OR source <> 'minecraft')
+                  AND (?8 = 1 OR COALESCE(emulator, '') <> 'dolphin')
+                  AND (?9 = 1 OR COALESCE(emulator, '') <> 'pcsx2')
                 ORDER BY
                   CASE WHEN ?7 = 'name' THEN title END COLLATE NOCASE ASC,
                   CASE WHEN ?7 = 'recent' THEN COALESCE(last_played, 0) END DESC,
@@ -340,6 +350,8 @@ impl Database {
                     folder,
                     query.include_minecraft as i64,
                     query.sort.as_str(),
+                    query.include_dolphin as i64,
+                    query.include_pcsx2 as i64,
                 ],
                 game_from_row,
             )
@@ -682,6 +694,8 @@ fn migrate_schema(conn: &Connection) -> Result<(), String> {
         "custom_title",
         "INTEGER NOT NULL DEFAULT 0",
     )?;
+    ensure_column(conn, "games", "emulator", "TEXT")?;
+    ensure_column(conn, "games", "console", "TEXT")?;
     Ok(())
 }
 
@@ -879,10 +893,13 @@ fn game_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
     let source_raw: String = row.get(2)?;
     let platform_raw: String = row.get(7)?;
     let tier_raw: String = row.get(27)?;
+    let emulator_raw: Option<String> = row.get(39)?;
     Ok(Game {
         id: row.get(0)?,
         title: row.get(1)?,
         source: decode_key(&source_raw).unwrap_or(Source::Manual),
+        emulator: emulator_raw.as_deref().and_then(decode_key),
+        console: row.get(40)?,
         app_id: row.get::<_, Option<i64>>(3)?.map(|value| value.max(0) as u32),
         executable: path(4)?,
         manual_exe: row.get::<_, i64>(5)? != 0,
@@ -930,6 +947,7 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
     let source = encode_key(&game.source);
     let platform = encode_key(&game.platform);
     let tier = encode_key(&game.tier);
+    let emulator = game.emulator.as_ref().map(encode_key);
     let install_dir = game.install_dir.to_string_lossy().into_owned();
     let executable = path_text(&game.executable);
     let prefix = path_text(&game.prefix);
@@ -957,10 +975,12 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
              favorite_updated_at, art_hero, art_cover, art_logo, art_icon,
              art_background, sgdb_id, rawg_id, art_rev, banner_background, tier,
              bg_x, bg_y, bg_zoom, accent, art_hero_url, art_cover_url,
-             art_logo_url, art_icon_url, art_background_url, sync_updated_at, custom_title)
+             art_logo_url, art_icon_url, art_background_url, sync_updated_at, custom_title,
+             emulator, console)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
-                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)
+                 ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39,
+                 ?40, ?41)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             source = excluded.source,
@@ -999,7 +1019,9 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_icon_url = excluded.art_icon_url,
             art_background_url = excluded.art_background_url,
             sync_updated_at = excluded.sync_updated_at,
-            custom_title = excluded.custom_title",
+            custom_title = excluded.custom_title,
+            emulator = excluded.emulator,
+            console = excluded.console",
         params![
             game.id,
             game.title,
@@ -1040,6 +1062,8 @@ fn upsert_game(conn: &Connection, game: &Game) -> rusqlite::Result<()> {
             art_background_url,
             game.sync_updated_at,
             game.custom_title as i64,
+            emulator,
+            game.console,
         ],
     )?;
     Ok(())

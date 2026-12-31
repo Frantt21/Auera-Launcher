@@ -60,6 +60,9 @@ pub enum Source {
     Desktop,
     Manual,
     Minecraft,
+    Emulation,
+    /// Origen virtual de la interfaz: agrupa Manual y Desktop.
+    Folders,
 }
 
 impl Source {
@@ -72,10 +75,12 @@ impl Source {
             Self::Desktop => "Desktop",
             Self::Manual => "Manual",
             Self::Minecraft => "Minecraft",
+            Self::Emulation => "Emulación",
+            Self::Folders => "Carpetas",
         }
     }
 
-    pub const ALL: [Source; 7] = [
+    pub const ALL: [Source; 9] = [
         Source::Steam,
         Source::Epic,
         Source::Heroic,
@@ -83,7 +88,32 @@ impl Source {
         Source::Desktop,
         Source::Manual,
         Source::Minecraft,
+        Source::Emulation,
+        Source::Folders,
     ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Emulator {
+    Dolphin,
+    Pcsx2,
+}
+
+impl Emulator {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dolphin => "Dolphin",
+            Self::Pcsx2 => "PCSX2",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dolphin => "dolphin",
+            Self::Pcsx2 => "pcsx2",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -223,6 +253,12 @@ pub struct Game {
     #[serde(default)]
     pub custom_title: bool,
     pub source: Source,
+    /// Emulador que abre este juego (solo para `Source::Emulation`).
+    #[serde(default)]
+    pub emulator: Option<Emulator>,
+    /// Consola detectada (GameCube, Wii, PS2).
+    #[serde(default)]
+    pub console: Option<String>,
     #[serde(default)]
     pub app_id: Option<u32>,
     pub executable: Option<PathBuf>,
@@ -293,6 +329,8 @@ impl Game {
             title,
             custom_title: false,
             source,
+            emulator: None,
+            console: None,
             app_id: None,
             executable: None,
             manual_exe: false,
@@ -328,8 +366,25 @@ impl Game {
         self.platform == Platform::Linux && !self.needs_wine()
     }
 
+    /// Aplicación emuladora detectada por error como juego (accesos `.desktop`
+    /// o carpetas vigiladas). Los juegos de emulación sí son válidos.
+    pub fn is_emulator_application(&self) -> bool {
+        if self.source == Source::Emulation {
+            return false;
+        }
+        crate::scan::is_emulator_app(
+            &self.title,
+            self.executable
+                .as_deref()
+                .unwrap_or_else(|| std::path::Path::new("")),
+        )
+    }
+
     /// Un `.exe` necesita Wine/Proton aunque la plataforma se elija a mano.
     pub fn needs_wine(&self) -> bool {
+        if self.source == Source::Emulation {
+            return false;
+        }
         match self.executable.as_ref().and_then(|path| path.extension()) {
             Some(ext) => ext.eq_ignore_ascii_case("exe"),
             None => self.platform == Platform::Windows,
@@ -339,12 +394,13 @@ impl Game {
     /// Un juego marcado como Linux puede seguir usando un prefijo (Steam,
     /// Heroic, Hydra, ejecutable añadido a mano...). No se limita a `needs_wine`.
     pub fn may_use_prefix(&self) -> bool {
-        self.needs_wine()
-            || self.app_id.is_some()
-            || matches!(
-                self.source,
-                Source::Steam | Source::Epic | Source::Heroic | Source::Hydra
-            )
+        self.source != Source::Emulation
+            && (self.needs_wine()
+                || self.app_id.is_some()
+                || matches!(
+                    self.source,
+                    Source::Steam | Source::Epic | Source::Heroic | Source::Hydra
+                ))
     }
 
     /// Un juego de Windows es lanzable en Linux mediante Proton.

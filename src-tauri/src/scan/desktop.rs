@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::{detect_platform, home_dir, normalize};
+use super::{detect_platform, home_dir, is_emulator_app, normalize};
 use crate::model::{Game, Source};
 
 pub fn scan(out: &mut Vec<Game>) {
@@ -33,7 +33,13 @@ fn read_entry(path: &std::path::Path) -> Option<Game> {
         .get("Categories")
         .map(String::as_str)
         .unwrap_or_default();
-    if !categories.split(';').any(|c| c == "Game") || fields.contains_key("NoDisplay") {
+    let emulator = categories
+        .split(';')
+        .any(|c| c.eq_ignore_ascii_case("Emulator"));
+    if !categories.split(';').any(|c| c == "Game")
+        || fields.contains_key("NoDisplay")
+        || emulator
+    {
         return None;
     }
 
@@ -55,8 +61,8 @@ fn read_entry(path: &std::path::Path) -> Option<Game> {
             .to_string_lossy()
             .into()
     });
-    // Los propios launchers también publican accesos .desktop.
-    if is_launcher(&title, &executable) {
+    // Los propios launchers y emuladores también publican accesos .desktop.
+    if is_launcher(&title, &executable) || is_emulator_app(&title, &executable) {
         return None;
     }
 

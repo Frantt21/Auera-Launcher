@@ -13,6 +13,8 @@
   import hydraPanel from "../assets/launchers/hydra-launcher.png";
   import desktopPanel from "../assets/launchers/desktop.png";
   import minecraftPanel from "../../../assets/minecraft.png";
+  import dolphinPanel from "../../../assets/dolphin.png";
+  import pcsx2Panel from "../../../assets/pcsx2.png";
   import { t } from "../lib/i18n";
   import { modalBackdrop, modalPanelIn, modalPanelOut } from "../lib/transitions";
   import { GAMEPAD_BUTTON_KEYS, buttonGlyph } from "../lib/gamepad-labels";
@@ -23,6 +25,7 @@
   export let log = [];
   export let busy = { scanning: false, art: false, tiers: false, prefix: false };
   export let onScan = () => {};
+  export let onScanEmulation = () => {};
   export let onFetchArt = () => {};
   export let onFetchTiers = () => {};
   export let onToast = () => {};
@@ -101,6 +104,27 @@
     { key: "scan_heroic", label: "Heroic", image: heroicPanel, glow: "#eba128" },
     { key: "scan_hydra", label: "Hydra", image: hydraPanel, glow: "#2f7d68" },
     { key: "scan_desktop", label: $t("settings.launcherDesktop"), image: desktopPanel, glow: "#039be6" },
+  ];
+  $: emulatorsActive = !!(cfg?.dolphin_enabled || cfg?.pcsx2_enabled);
+  $: emulators = [
+    {
+      key: "dolphin",
+      enabledKey: "dolphin_enabled",
+      pathKey: "dolphin_path",
+      gamesKey: "dolphin_games_path",
+      label: "Dolphin",
+      image: dolphinPanel,
+      glow: "#31a8d8",
+    },
+    {
+      key: "pcsx2",
+      enabledKey: "pcsx2_enabled",
+      pathKey: "pcsx2_path",
+      gamesKey: "pcsx2_games_path",
+      label: "PCSX2",
+      image: pcsx2Panel,
+      glow: "#8b7dff",
+    },
   ];
   $: effectOptions = [
     { value: "light_rays", label: $t("settings.backgroundEffectRays") },
@@ -343,6 +367,58 @@
       patchCfg({ minecraft_enabled: !next });
       onToast(String(error));
     }
+  }
+
+  async function toggleEmulator(emulator) {
+    const next = !cfg[emulator.enabledKey];
+    patchCfg({ [emulator.enabledKey]: next });
+    try {
+      await save();
+      onToast(
+        $t(next ? "settings.emulatorIntegrationOn" : "settings.emulatorIntegrationOff", {
+          values: { name: emulator.label },
+        }),
+      );
+    } catch (error) {
+      patchCfg({ [emulator.enabledKey]: !next });
+      onToast(String(error));
+    }
+  }
+
+  async function pickEmulatorInstall(emulator) {
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        title: $t("settings.pickEmulatorInstallTitle", { values: { name: emulator.label } }),
+      });
+      if (!selected || Array.isArray(selected)) return;
+      patchCfg({ [emulator.pathKey]: selected });
+      await save();
+    } catch (error) {
+      onToast(String(error));
+    }
+  }
+
+  async function pickEmulatorGames(emulator) {
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: true,
+        title: $t("settings.pickEmulatorGamesTitle", { values: { name: emulator.label } }),
+      });
+      if (!selected || Array.isArray(selected)) return;
+      patchCfg({ [emulator.gamesKey]: selected });
+      await save();
+    } catch (error) {
+      onToast(String(error));
+    }
+  }
+
+  async function clearEmulatorPath(emulator, which) {
+    const key = which === "games" ? emulator.gamesKey : emulator.pathKey;
+    patchCfg({ [key]: null });
+    await save();
   }
 
   async function setBackgroundEffect(value) {
@@ -624,6 +700,24 @@
               </span>
               <span class="launcher-check" aria-hidden="true"><Icon name="check" size={13} /></span>
             </button>
+            {#each emulators as emulator (emulator.key)}
+              <button
+                type="button"
+                class="game-card launcher-card"
+                class:active={cfg[emulator.enabledKey]}
+                style={`--glow:${emulator.glow};`}
+                aria-pressed={cfg[emulator.enabledKey]}
+                title={$t(cfg[emulator.enabledKey] ? "settings.launcherDisable" : "settings.launcherEnable", {
+                  values: { name: emulator.label },
+                })}
+                onclick={() => toggleEmulator(emulator)}
+              >
+                <span class="launcher-panel">
+                  <img class="launcher-image" src={emulator.image} alt="" loading="lazy" draggable="false" />
+                </span>
+                <span class="launcher-check" aria-hidden="true"><Icon name="check" size={13} /></span>
+              </button>
+            {/each}
           </div>
           <div class="side-row" style="margin-top:12px;">
             <button
@@ -635,7 +729,67 @@
               {#if busy.scanning}<Spinner size={14} />{/if}
               {busy.scanning ? $t("settings.scanning") : $t("settings.scanNow")}
             </button>
+            <button
+              type="button"
+              class="ghost"
+              disabled={!emulatorsActive || busy.scanning}
+              title={!emulatorsActive ? $t("settings.scanEmulationDisabled") : $t("settings.scanEmulationHint")}
+              onclick={onScanEmulation}
+            >
+              {$t("settings.scanEmulation")}
+            </button>
           </div>
+        </section>
+
+        <section class="side-section">
+          <h4><Icon name="gamepad" size={16} />{$t("settings.emulators")}</h4>
+          <p class="side-hint">{$t("settings.emulatorsHint")}</p>
+          <div class="emulator-paths">
+            {#each emulators as emulator (emulator.key)}
+              <div class="emulator-path-card" class:inactive={!cfg[emulator.enabledKey]}>
+                <div class="emulator-path-head">
+                  <img src={emulator.image} alt="" loading="lazy" draggable="false" />
+                  <div>
+                    <strong>{emulator.label}</strong>
+                    <span>{cfg[emulator.enabledKey] ? $t("settings.emulatorActive") : $t("settings.emulatorInactive")}</span>
+                  </div>
+                </div>
+                <div class="emulator-path-row">
+                  <span>{$t("settings.emulatorInstallPath")}</span>
+                  <code class:empty={!cfg[emulator.pathKey]}>
+                    {cfg[emulator.pathKey] || $t("settings.emulatorAuto")}
+                  </code>
+                  <div class="side-row">
+                    <button type="button" class="ghost" onclick={() => pickEmulatorInstall(emulator)}>
+                      {$t("settings.chooseExecutable")}
+                    </button>
+                    {#if cfg[emulator.pathKey]}
+                      <button type="button" class="ghost" onclick={() => clearEmulatorPath(emulator, "path")}>
+                        {$t("common.delete")}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+                <div class="emulator-path-row">
+                  <span>{$t("settings.emulatorGamesPath")}</span>
+                  <code class:empty={!cfg[emulator.gamesKey]}>
+                    {cfg[emulator.gamesKey] || $t("settings.emulatorGamesAuto")}
+                  </code>
+                  <div class="side-row">
+                    <button type="button" class="ghost" onclick={() => pickEmulatorGames(emulator)}>
+                      {$t("settings.chooseFolder")}
+                    </button>
+                    {#if cfg[emulator.gamesKey]}
+                      <button type="button" class="ghost" onclick={() => clearEmulatorPath(emulator, "games")}>
+                        {$t("common.delete")}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {/each}
+          </div>
+          <p class="side-hint">{$t("settings.emulatorPathsHint")}</p>
         </section>
 
         <section class="side-section">

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-use crate::model::{Game, Source};
+use crate::model::{Emulator, Game, Source};
 use crate::prefix::{self, Proton};
 
 /// Ajustes globales de lanzamiento (solo se usan en Linux para Wine, MangoHud
@@ -18,6 +18,8 @@ pub struct LaunchOptions {
     pub overlay_socket: Option<PathBuf>,
     pub overlay_stats: Option<PathBuf>,
     pub overlay_gl_library: Option<PathBuf>,
+    pub dolphin_path: Option<PathBuf>,
+    pub pcsx2_path: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -34,6 +36,8 @@ impl Default for LaunchOptions {
             overlay_socket: None,
             overlay_stats: None,
             overlay_gl_library: None,
+            dolphin_path: None,
+            pcsx2_path: None,
         }
     }
 }
@@ -410,6 +414,9 @@ fn prefer_direct(game: &Game, protons: &[Proton], options: &LaunchOptions) -> bo
 
 /// Construye el comando de arranque, usando Proton para juegos de Windows en Linux.
 pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<Plan, String> {
+    if game.source == Source::Emulation {
+        return emulation_plan(game, options);
+    }
     let prefer_direct = prefer_direct(game, protons, options);
 
     if !prefer_direct {
@@ -489,6 +496,56 @@ pub fn plan(game: &Game, protons: &[Proton], options: &LaunchOptions) -> Result<
 
     Ok(Plan {
         program: proton.script(),
+        args,
+        cwd,
+        env,
+        gamemode: options.gamemode && cfg!(unix),
+        mangohud: options.mangohud && cfg!(unix),
+        kind: PlanKind::Direct,
+    })
+}
+
+fn emulation_plan(game: &Game, options: &LaunchOptions) -> Result<Plan, String> {
+    let emulator = game
+        .emulator
+        .ok_or("El juego no tiene un emulador asociado")?;
+    let executable = match emulator {
+        Emulator::Dolphin => options.dolphin_path.clone(),
+        Emulator::Pcsx2 => options.pcsx2_path.clone(),
+    }
+    .ok_or_else(|| format!("No se encontró {} instalado", emulator.label()))?;
+    if !executable.is_file() {
+        return Err(format!(
+            "No se encontró {} en {}",
+            emulator.label(),
+            executable.display()
+        ));
+    }
+    let rom = game
+        .executable
+        .as_ref()
+        .filter(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned());
+    let args = match (emulator, rom) {
+        (Emulator::Dolphin, Some(rom)) => vec!["-e".into(), rom],
+        (Emulator::Pcsx2, Some(rom)) => vec![rom],
+        _ => Vec::new(),
+    };
+    let cwd = executable
+        .parent()
+        .filter(|path| path.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            game.install_dir
+                .is_dir()
+                .then(|| game.install_dir.clone())
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut env = Vec::new();
+    mangohud_env(&mut env, options);
+    overlay_env(&mut env, options);
+    Ok(Plan {
+        program: executable,
         args,
         cwd,
         env,
@@ -838,6 +895,50 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn emulacion_usa_configuracion_del_emulador_y_la_rom() {
+        let emulator = std::env::current_exe().expect("ejecutable de pruebas");
+        let rom = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let options = LaunchOptions {
+            dolphin_path: Some(emulator.clone()),
+            pcsx2_path: Some(emulator.clone()),
+            mangohud: true,
+            mangohud_config: "fps_limit=60".into(),
+            gamemode: true,
+            ..Default::default()
+        };
+
+        let mut dolphin = Game::new(
+            "emulation:dolphin:1".into(),
+            "GameCube".into(),
+            Source::Emulation,
+            rom.parent().unwrap().to_path_buf(),
+        );
+        dolphin.emulator = Some(Emulator::Dolphin);
+        dolphin.executable = Some(rom.clone());
+        let dolphin_plan = plan(&dolphin, &[], &options).expect("plan de Dolphin");
+        assert_eq!(dolphin_plan.program, emulator);
+        assert_eq!(
+            dolphin_plan.args,
+            vec!["-e".to_string(), rom.to_string_lossy().to_string()]
+        );
+        assert!(dolphin_plan
+            .env
+            .contains(&("MANGOHUD_CONFIG".into(), "fps_limit=60".into())));
+        assert_eq!(dolphin_plan.gamemode, cfg!(unix));
+
+        let mut pcsx2 = Game::new(
+            "emulation:pcsx2:1".into(),
+            "PS2".into(),
+            Source::Emulation,
+            rom.parent().unwrap().to_path_buf(),
+        );
+        pcsx2.emulator = Some(Emulator::Pcsx2);
+        pcsx2.executable = Some(rom.clone());
+        let plan = plan(&pcsx2, &[], &options).expect("plan de PCSX2");
+        assert_eq!(plan.args, vec![rom.to_string_lossy().to_string()]);
     }
 
     #[test]

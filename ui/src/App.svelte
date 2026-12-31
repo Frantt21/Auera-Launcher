@@ -1544,6 +1544,14 @@
       pushToast(String(e));
     }
   }
+  async function scanEmulation() {
+    try {
+      const next = await invoke("scan_emulation");
+      if (Array.isArray(next)) applyLibrary(next);
+    } catch (e) {
+      pushToast(String(e));
+    }
+  }
   async function fetchArt() {
     await invoke("fetch_art", { only: null });
   }
@@ -2033,7 +2041,6 @@
     }
   }}
   onclick={closeConsoleGalleryOutside}
-  oncontextmenu={(e) => e.preventDefault()}
   onresize={() => (viewport = { w: window.innerWidth, h: window.innerHeight })}
 />
 
@@ -2247,6 +2254,7 @@
           {gamepadInfo}
           linux={os === "linux"}
           onScan={scan}
+          onScanEmulation={scanEmulation}
           onFetchArt={fetchArt}
           onFetchTiers={fetchTiers}
           onToast={pushToast}

@@ -15,7 +15,7 @@ use crate::db::Database;
 use crate::gamepad::{effective_bindings, Gamepad, GamepadEvent, GamepadInfo, Nav};
 use crate::folders::{Folder, Folders};
 use crate::library::Library;
-use crate::model::{unix_millis, unix_now, Game, Platform, Source, Tier};
+use crate::model::{unix_millis, unix_now, Emulator, Game, Platform, Source, Tier};
 use crate::prefix::{self, Proton};
 use crate::prefs::Prefs;
 use crate::scan;
@@ -845,13 +845,29 @@ impl Service {
     }
 
     pub fn games(&self) -> Vec<Game> {
-        let minecraft_enabled = self.cfg.lock().unwrap().minecraft_enabled;
+        let (minecraft_enabled, dolphin_enabled, pcsx2_enabled) = {
+            let cfg = self.cfg.lock().unwrap();
+            (
+                cfg.minecraft_enabled,
+                cfg.dolphin_enabled,
+                cfg.pcsx2_enabled,
+            )
+        };
         self.library
             .lock()
             .unwrap()
             .games
             .iter()
-            .filter(|game| minecraft_enabled || game.source != Source::Minecraft)
+            .filter(|game| !game.is_emulator_application())
+            .filter(|game| match game.source {
+                Source::Minecraft => minecraft_enabled,
+                Source::Emulation => match game.emulator {
+                    Some(Emulator::Dolphin) => dolphin_enabled,
+                    Some(Emulator::Pcsx2) => pcsx2_enabled,
+                    None => false,
+                },
+                _ => true,
+            })
             .cloned()
             .collect()
     }
@@ -1428,6 +1444,18 @@ impl Service {
         if game.source == Source::Minecraft && !self.cfg.lock().unwrap().minecraft_enabled {
             return Err("La integración de Minecraft está desactivada".into());
         }
+        if game.source == Source::Emulation {
+            let emulator = game
+                .emulator
+                .ok_or_else(|| format!("{} no tiene un emulador asociado", game.title))?;
+            let cfg = self.cfg.lock().unwrap();
+            if !scan::emulation::emulator_enabled(emulator, &cfg) {
+                return Err(format!(
+                    "La integración de {} está desactivada",
+                    emulator.label()
+                ));
+            }
+        }
         if !game.compatible() {
             return Err(format!("{} no se puede lanzar en este sistema", game.title));
         }
@@ -1599,6 +1627,12 @@ impl Service {
                 overlay_socket: overlay.as_ref().map(|layer| layer.socket.clone()),
                 overlay_stats: overlay.as_ref().map(|layer| layer.stats.clone()),
                 overlay_gl_library: overlay.as_ref().map(|layer| layer.gl_library.clone()),
+                dolphin_path: (game.source == Source::Emulation)
+                    .then(|| scan::emulation::resolve_executable(Emulator::Dolphin, &cfg))
+                    .flatten(),
+                pcsx2_path: (game.source == Source::Emulation)
+                    .then(|| scan::emulation::resolve_executable(Emulator::Pcsx2, &cfg))
+                    .flatten(),
             }
         };
         let plan = match crate::launch::plan(&game, &self.protons, &options) {
@@ -2356,26 +2390,65 @@ fn store_rawg_id(app: &AppHandle, game_id: &str, rawg_id: u32) {
 }
 
 pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
+    scan_with_scope(app, false)
+}
+
+pub fn scan_emulation_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
+    scan_with_scope(app, true)
+}
+
+fn scan_with_scope(app: AppHandle, emulation_only: bool) -> Result<Vec<Game>, String> {
     let service = app.state::<Service>();
     if service.scanning.swap(true, Ordering::SeqCst) {
         return Ok(service.games());
     }
     service.emit_busy();
     let cfg = service.cfg();
-    let found = scan::scan_all(&cfg);
+    let found = if emulation_only {
+        scan::emulation::scan(&cfg)
+    } else {
+        scan::scan_all(&cfg)
+    };
     let count = found.len();
     {
         let mut lib = service.library.lock().unwrap();
+        lib.games.retain(|game| {
+            if game.is_emulator_application() {
+                return false;
+            }
+            if game.source != Source::Emulation {
+                return true;
+            }
+            let active = match game.emulator {
+                Some(Emulator::Dolphin) => cfg.dolphin_enabled,
+                Some(Emulator::Pcsx2) => cfg.pcsx2_enabled,
+                None => false,
+            };
+            !active
+                || game
+                    .executable
+                    .as_ref()
+                    .map(|path| path.is_file())
+                    .unwrap_or(false)
+        });
         lib.merge(found);
     }
-    service.log(format!("Escaneo completado: {count} juegos detectados"));
+    if emulation_only {
+        service.log(format!(
+            "Escaneo de emuladores completado: {count} juegos detectados"
+        ));
+    } else {
+        service.log(format!("Escaneo completado: {count} juegos detectados"));
+    }
     service.scanning.store(false, Ordering::SeqCst);
     service.emit_library();
     service.emit_busy();
     service.queue_cloud_sync();
     start_asset_warmup(app.clone(), None);
-    start_tiers(app.clone());
-    start_prefix_scan(app.clone());
+    if !emulation_only {
+        start_tiers(app.clone());
+        start_prefix_scan(app.clone());
+    }
     start_size_scan(app.clone());
     Ok(service.games())
 }
@@ -2453,9 +2526,20 @@ fn apply_art(app: &AppHandle, id: &str, art: &crate::model::Art, sgdb_id: Option
     {
         let mut lib = service.library.lock().unwrap();
         if let Some(stored) = lib.get_mut(id) {
-            if stored.art != *art {
+            let mut next_art = art.clone();
+            if stored.source == Source::Emulation
+                && stored
+                    .art
+                    .cover
+                    .as_ref()
+                    .map(|path| path.is_file())
+                    .unwrap_or(false)
+            {
+                next_art.cover = stored.art.cover.clone();
+            }
+            if stored.art != next_art {
                 old_paths = stored.art.paths().into_iter().cloned().collect();
-                stored.art = art.clone();
+                stored.art = next_art;
                 stored.art_rev = stored.art_rev.wrapping_add(1);
                 // El acento guardado dependía del arte anterior.
                 stored.accent = None;
@@ -2652,7 +2736,11 @@ pub fn start_size_scan(app: AppHandle) {
         let lib = service.library.lock().unwrap();
         lib.games
             .iter()
-            .filter(|game| game.size_bytes.is_none() && game.install_dir.is_dir())
+            .filter(|game| {
+                game.source != Source::Emulation
+                    && game.size_bytes.is_none()
+                    && game.install_dir.is_dir()
+            })
             .map(|game| (game.id.clone(), game.install_dir.clone()))
             .collect()
     };
@@ -3241,9 +3329,21 @@ pub fn compute_size(app: AppHandle, id: String) {
     let app2 = app.clone();
     std::thread::spawn(move || {
         let service = app2.state::<Service>();
-        let path = service.games().into_iter().find(|g| g.id == id).map(|g| g.install_dir.clone());
-        let Some(path) = path else { return; };
-        let size = scan::dir_size(&path);
+        let target = service
+            .games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| (g.install_dir.clone(), g.executable.clone(), g.source));
+        let Some((path, executable, source)) = target else { return; };
+        let size = if source == Source::Emulation {
+            executable
+                .as_ref()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+        } else {
+            scan::dir_size(&path)
+        };
         let service = app2.state::<Service>();
         {
             let mut lib = service.library.lock().unwrap();

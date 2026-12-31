@@ -96,6 +96,7 @@ button.ghost {
     border-radius: var(--radius);
     padding: 6px 12px;
     cursor: pointer;
+    backdrop-filter: blur(18px);
 }
 
 button.danger {
@@ -624,6 +625,41 @@ button.btn-loading {
     gap: 8px;
 }
 
+.title-filter-toggle {
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.35);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+}
+
+.title-filter-toggle:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.title-filter-toggle.active {
+    background: color-mix(in srgb, var(--accent) 28%, rgba(0, 0, 0, 0.35));
+    color: var(--text);
+}
+
+.title-filter-toggle svg {
+    flex: 0 0 auto;
+}
+
 .window-cluster {
     width: 80px;
     height: 28px;
@@ -1011,8 +1047,9 @@ button.btn-loading {
     scrollbar-width: none;
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 6px;
-    padding-right: 2px;
+    padding: 0;
 }
 
 .rail-favorites::-webkit-scrollbar {
@@ -2548,6 +2585,83 @@ button.btn-loading {
     opacity: 1;
 }
 
+.emulator-paths {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.emulator-path-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.045);
+}
+
+.emulator-path-card.inactive {
+    opacity: 0.72;
+}
+
+.emulator-path-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.emulator-path-head img {
+    width: 42px;
+    height: 60px;
+    border-radius: 8px;
+    object-fit: cover;
+    display: block;
+}
+
+.emulator-path-head div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.emulator-path-head strong {
+    font-size: 14px;
+}
+
+.emulator-path-head span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.emulator-path-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.emulator-path-row > span {
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.02em;
+}
+
+.emulator-path-row code {
+    display: block;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+}
+
+.emulator-path-row code.empty {
+    color: var(--muted);
+    font-style: italic;
+}
+
 .folder-add {
     display: flex;
     gap: 8px;
@@ -2737,6 +2851,39 @@ button.btn-loading {
 }
 
 .game-card:hover .title { opacity: 1; }
+.game-card .card-console {
+    position: absolute;
+    left: 8px;
+    bottom: 36px;
+    z-index: 2;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.68);
+    border: none;
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+        opacity 0.16s ease,
+        transform 0.16s ease;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+.game-card:hover .card-console,
+.game-card:focus-visible .card-console,
+.game-card.gp-focus .card-console {
+    opacity: 1;
+    transform: translateY(0);
+}
+
 
 .game-card .card-stats {
     position: absolute;
@@ -4318,6 +4465,12 @@ body.reorder-dragging * {
 .shell.console .game-card .title {
     padding: 18px 12px 12px;
     font-size: 14px;
+}
+
+.shell.console .game-card .card-console {
+    left: 12px;
+    bottom: 48px;
+    font-size: 10.5px;
 }
 
 .shell.console .gp-focus,

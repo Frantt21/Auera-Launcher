@@ -82,6 +82,7 @@
   ];
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
   $: isMinecraft = game.source === "minecraft";
+  $: isEmulation = game.source === "emulation";
 
   $: if (opened !== lastOpen) {
     lastOpen = opened;
@@ -90,17 +91,22 @@
         tab = startTab === "screenshots" ? "screenshots" : "overlay";
       } else {
         const mc = game.source === "minecraft";
+        const emulation = game.source === "emulation";
         const available = mc
           ? ["general", "skins", "content", "versions", "logs", "art", "screenshots"]
-          : linux
-            ? ["compat", "files", "art", "screenshots"]
-            : ["files", "art", "screenshots"];
+          : emulation
+            ? ["art", "screenshots"]
+            : linux
+              ? ["compat", "files", "art", "screenshots"]
+              : ["files", "art", "screenshots"];
         const requested = available.includes(startTab) ? startTab : null;
         tab = mc
           ? requested ?? "general"
-          : linux
-            ? requested ?? "compat"
-            : requested ?? "files";
+          : emulation
+            ? requested ?? "art"
+            : linux
+              ? requested ?? "compat"
+              : requested ?? "files";
       }
       titleDraft = game.title;
     }
@@ -422,16 +428,18 @@
               {$t("detail.tabScreenshots")}
             </button>
           {:else}
-            {#if linux}
+            {#if linux && !isEmulation}
               <button class:active={tab === "compat"} onclick={() => openTab("compat")}>
                 <Icon name="wine" size={16} />
                 {$t("detail.tabCompat")}
               </button>
             {/if}
-            <button class:active={tab === "files"} onclick={() => openTab("files")}>
-              <Icon name="folder" size={16} />
-              {$t("detail.tabFiles")}
-            </button>
+            {#if !isEmulation}
+              <button class:active={tab === "files"} onclick={() => openTab("files")}>
+                <Icon name="folder" size={16} />
+                {$t("detail.tabFiles")}
+              </button>
+            {/if}
             <button class:active={tab === "art"} onclick={() => openTab("art")}>
               <Icon name="image" size={16} />
               {$t("detail.tabArt")}

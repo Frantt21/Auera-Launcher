@@ -26,6 +26,9 @@
   $: playtime = game.playtime_min < 60
     ? `${game.playtime_min} min`
     : `${Math.floor(game.playtime_min / 60)} h ${game.playtime_min % 60} min`;
+  $: isEmulation = game.source === "emulation";
+  $: consoleLabel = game.console
+    || (game.emulator === "pcsx2" ? "PS2" : game.emulator === "dolphin" ? "Dolphin" : null);
 </script>
 
 <div
@@ -62,6 +65,9 @@
     <div class="cover" style="display:flex;align-items:center;justify-content:center;background:var(--surface-high);">
       <span style="opacity:.5;">{game.title.slice(0,2).toUpperCase()}</span>
     </div>
+  {/if}
+  {#if isEmulation && consoleLabel}
+    <span class="card-console" aria-hidden="true">{consoleLabel}</span>
   {/if}
   <div class="card-stats" aria-hidden="true">
     <span class="card-playtime"><Icon name="clock" size={11} />{playtime}</span>
