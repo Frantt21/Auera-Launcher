@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{detect_platform, find_executable, home_dir, normalize, parse_timestamp};
+use super::{detect_platform, executable_ignore_reason, find_executable_tracked, home_dir, normalize, parse_timestamp, push_ignored, IgnoredExecutable};
 use crate::model::{Game, Platform, Source};
 
 #[derive(Debug, Deserialize)]
@@ -149,7 +149,7 @@ pub struct EglInstallation {
     pub launch_executable: Option<String>,
 }
 
-pub fn scan(out: &mut Vec<Game>) {
+pub fn scan(out: &mut Vec<Game>, ignored: &mut Vec<IgnoredExecutable>) {
     let titles = catalog_titles();
     let stats = epic_stats();
     let mut seen = std::collections::HashSet::new();
@@ -158,7 +158,7 @@ pub fn scan(out: &mut Vec<Game>) {
         if !seen.insert(entry.dir.clone()) {
             continue;
         }
-        if let Some(game) = read_egl(&entry, &titles, &stats) {
+        if let Some(game) = read_egl(&entry, &titles, &stats, ignored) {
             out.push(game);
         }
     }
@@ -171,7 +171,7 @@ pub fn scan(out: &mut Vec<Game>) {
             if entry.path().extension().and_then(|e| e.to_str()) != Some("item") {
                 continue;
             }
-            if let Some(game) = read_manifest(&entry.path(), &stats) {
+            if let Some(game) = read_manifest(&entry.path(), &stats, ignored) {
                 if seen.insert(game.install_dir.clone()) {
                     out.push(game);
                 }
@@ -427,20 +427,34 @@ fn read_egl(
     entry: &EglInstallation,
     titles: &HashMap<String, String>,
     stats: &EpicStats,
+    ignored: &mut Vec<IgnoredExecutable>,
 ) -> Option<Game> {
-    let executable = entry
-        .launch_executable
-        .as_ref()
-        .map(|exe| entry.dir.join(exe))
-        .filter(|path| path.is_file())
-        .or_else(|| find_executable(&entry.dir, &[entry.artifact_id.clone()]));
-
     let title = titles
         .get(&entry.item_id)
         .cloned()
         .or_else(|| alias_title(&entry.artifact_id))
         .or_else(|| alias_title(&entry.dir.file_name()?.to_string_lossy()))
         .unwrap_or_else(|| entry.artifact_id.clone());
+
+    let direct = entry
+        .launch_executable
+        .as_ref()
+        .map(|exe| entry.dir.join(exe))
+        .filter(|path| path.is_file());
+    let executable = direct
+        .filter(|path| {
+            if let Some(reason) = executable_ignore_reason(&title, path) {
+                push_ignored(ignored, path, None, reason);
+                false
+            } else {
+                true
+            }
+        })
+        .or_else(|| find_executable_tracked(
+            &entry.dir,
+            &[title.clone(), entry.artifact_id.clone()],
+            ignored,
+        ));
 
     let mut game = Game::new(
         format!("epic:{}", entry.item_id),
@@ -470,7 +484,7 @@ fn manifest_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn read_manifest(path: &Path, stats: &EpicStats) -> Option<Game> {
+fn read_manifest(path: &Path, stats: &EpicStats, ignored: &mut Vec<IgnoredExecutable>) -> Option<Game> {
     let raw = std::fs::read_to_string(path).ok()?;
     let manifest: Manifest = serde_json::from_str(&raw).ok()?;
     let install_dir = PathBuf::from(&manifest.install_location);
@@ -478,16 +492,21 @@ fn read_manifest(path: &Path, stats: &EpicStats) -> Option<Game> {
         return None;
     }
 
-    let executable = if manifest.launch_executable.is_empty() {
-        find_executable(&install_dir, &[manifest.display_name.clone()])
-    } else {
-        let path = install_dir.join(&manifest.launch_executable);
-        if path.is_file() {
-            Some(path)
-        } else {
-            find_executable(&install_dir, &[manifest.display_name.clone()])
-        }
-    };
+    let direct = (!manifest.launch_executable.is_empty())
+        .then(|| install_dir.join(&manifest.launch_executable))
+        .filter(|path| path.is_file());
+    let executable = direct
+        .filter(|path| {
+            if let Some(reason) = executable_ignore_reason(&manifest.display_name, path) {
+                push_ignored(ignored, path, None, reason);
+                false
+            } else {
+                true
+            }
+        })
+        .or_else(|| {
+            find_executable_tracked(&install_dir, &[manifest.display_name.clone()], ignored)
+        });
 
     let mut game = Game::new(
         format!("epic:{}", manifest.app_name),

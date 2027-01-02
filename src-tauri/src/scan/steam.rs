@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{detect_platform, find_executable, steam_roots};
+use super::{detect_platform, find_executable_tracked, steam_roots, IgnoredExecutable};
 use crate::model::{Game, Source};
 use crate::vdf;
 
-pub fn scan(out: &mut Vec<Game>) {
+pub fn scan(out: &mut Vec<Game>, ignored: &mut Vec<IgnoredExecutable>) {
     for root in steam_roots() {
         let playtimes = playtime_map(&root);
         for library in libraries(&root) {
@@ -18,7 +18,7 @@ pub fn scan(out: &mut Vec<Game>) {
                 if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
                     continue;
                 }
-                if let Some(game) = read_manifest(&entry.path(), &steamapps, &playtimes) {
+                if let Some(game) = read_manifest(&entry.path(), &steamapps, &playtimes, ignored) {
                     out.push(game);
                 }
             }
@@ -26,7 +26,12 @@ pub fn scan(out: &mut Vec<Game>) {
     }
 }
 
-fn read_manifest(path: &Path, steamapps: &Path, playtimes: &HashMap<u32, u64>) -> Option<Game> {
+fn read_manifest(
+    path: &Path,
+    steamapps: &Path,
+    playtimes: &HashMap<u32, u64>,
+    ignored: &mut Vec<IgnoredExecutable>,
+) -> Option<Game> {
     let raw = std::fs::read_to_string(path).ok()?;
     let node = vdf::parse(&raw)?;
     let state = node.map("AppState")?;
@@ -53,7 +58,7 @@ fn read_manifest(path: &Path, steamapps: &Path, playtimes: &HashMap<u32, u64>) -
     }
 
     let hints = vec![title.clone(), installdir.to_string()];
-    let executable = find_executable(&install_path, &hints);
+    let executable = find_executable_tracked(&install_path, &hints, ignored);
     let mut game = Game::new(
         format!("steam:{app_id}"),
         title,

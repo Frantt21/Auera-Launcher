@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::{detect_platform, home_dir, is_emulator_app, normalize};
+use super::{detect_platform, executable_ignore_reason, home_dir, normalize, push_ignored, IgnoredExecutable};
 use crate::model::{Game, Source};
 
-pub fn scan(out: &mut Vec<Game>) {
+pub fn scan(out: &mut Vec<Game>, ignored: &mut Vec<IgnoredExecutable>) {
     let dirs = [
         home_dir().join(".local/share/applications"),
         PathBuf::from("/usr/share/applications"),
@@ -18,14 +18,14 @@ pub fn scan(out: &mut Vec<Game>) {
             if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
                 continue;
             }
-            if let Some(game) = read_entry(&path) {
+            if let Some(game) = read_entry(&path, ignored) {
                 out.push(game);
             }
         }
     }
 }
 
-fn read_entry(path: &std::path::Path) -> Option<Game> {
+fn read_entry(path: &std::path::Path, ignored: &mut Vec<IgnoredExecutable>) -> Option<Game> {
     let raw = std::fs::read_to_string(path).ok()?;
     let fields = parse_desktop(&raw);
 
@@ -62,7 +62,8 @@ fn read_entry(path: &std::path::Path) -> Option<Game> {
             .into()
     });
     // Los propios launchers y emuladores también publican accesos .desktop.
-    if is_launcher(&title, &executable) || is_emulator_app(&title, &executable) {
+    if let Some(reason) = executable_ignore_reason(&title, &executable) {
+        push_ignored(ignored, &executable, Some(&title), reason);
         return None;
     }
 
@@ -78,21 +79,6 @@ fn read_entry(path: &std::path::Path) -> Option<Game> {
     game.platform = detect_platform(Some(&executable));
     game.executable = Some(executable);
     Some(game)
-}
-
-fn is_launcher(title: &str, executable: &std::path::Path) -> bool {
-    const LAUNCHERS: [&str; 7] = [
-        "steam", "heroic", "lutris", "bottles", "hydra", "playnite", "itgm",
-    ];
-    let name = title.to_lowercase();
-    let binary = executable
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    LAUNCHERS
-        .iter()
-        .any(|launcher| name.contains(launcher) || binary.contains(launcher))
 }
 
 fn parse_desktop(raw: &str) -> HashMap<String, String> {

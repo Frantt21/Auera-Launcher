@@ -608,5 +608,19 @@
     "liveHint": "Los cambios se aplican al instante",
     "achievementsHeading": "Logros",
     "achievementsIntro": "Progreso de logros de este juego, actualizado mientras juegas."
+  },
+  "ignoredScan": {
+    "title": "Ejecutables ignorados",
+    "hint": "El escaneo ha descartado estos ejecutables. Puedes añadirlos a la biblioteca manualmente si alguno es un juego.",
+    "add": "Añadir",
+    "added": "«{name}» añadido a la biblioteca",
+    "reasons": {
+      "launcher": "Launcher",
+      "emulator": "Emulador",
+      "redistributable": "Paquete redistribuible",
+      "installer": "Instalador",
+      "helper": "Componente auxiliar",
+      "binary": "Binario auxiliar"
+    }
   }
 }
