@@ -72,6 +72,20 @@ impl Default for LaunchBehavior {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowCorners {
+    App,
+    Square,
+    Wm,
+}
+
+impl Default for WindowCorners {
+    fn default() -> Self {
+        Self::App
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupMode {
     Window,
@@ -149,6 +163,7 @@ pub struct Config {
     pub pcsx2_games_path: Option<PathBuf>,
     pub watched_folders: Vec<PathBuf>,
     pub window_size: [f32; 2],
+    pub window_corners: WindowCorners,
     pub console_mode: bool,
     pub startup_mode: StartupMode,
     pub launch_behavior: LaunchBehavior,
@@ -213,6 +228,7 @@ impl Default for Config {
             pcsx2_games_path: None,
             watched_folders: Vec::new(),
             window_size: [1280.0, 800.0],
+            window_corners: WindowCorners::App,
             console_mode: false,
             startup_mode: StartupMode::Window,
             launch_behavior: LaunchBehavior::Tray,
@@ -278,6 +294,7 @@ mod tests {
         assert!(cfg.pcsx2_path.is_none());
         assert_eq!(cfg.launch_behavior, LaunchBehavior::Tray);
         assert_eq!(cfg.startup_mode, StartupMode::Window);
+        assert_eq!(cfg.window_corners, WindowCorners::App);
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Pause);
         assert_eq!(cfg.overlay_style, "glass");
         assert_eq!(cfg.overlay_toast_style, "glass");
@@ -312,5 +329,18 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.startup_mode, StartupMode::Tray);
         assert_eq!(cfg.background_on_game, BackgroundOnGame::Nothing);
+    }
+
+    #[test]
+    fn modos_de_bordes_de_ventana_se_deserializan() {
+        for (raw, expected) in [
+            ("app", WindowCorners::App),
+            ("square", WindowCorners::Square),
+            ("wm", WindowCorners::Wm),
+        ] {
+            let cfg: Config =
+                serde_json::from_str(&format!(r#"{{"window_corners":"{raw}"}}"#)).unwrap();
+            assert_eq!(cfg.window_corners, expected);
+        }
     }
 }

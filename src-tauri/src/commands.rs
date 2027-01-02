@@ -27,6 +27,7 @@ pub struct Bootstrap {
     pub log: Vec<String>,
     pub accents: std::collections::HashMap<String, Rgb>,
     pub os: String,
+    pub hyprland: bool,
     pub minecraft: MinecraftStatus,
     pub cloud: CloudStatus,
 }
@@ -100,6 +101,7 @@ pub fn bootstrap(state: State<Service>) -> Bootstrap {
         log: state.log.lock().unwrap().clone(),
         accents: state.accent_map(),
         os: std::env::consts::OS.to_string(),
+        hyprland: crate::hyprland::available(),
         minecraft: state.minecraft_status(),
         cloud: state.cloud_status(),
     }
@@ -601,6 +603,7 @@ pub fn set_config(state: State<Service>, mut cfg: Config) {
         cfg.minecraft_sync_updated_at = crate::model::unix_millis();
     }
     cfg.save();
+    crate::hyprland::apply_window_corners(cfg.window_corners);
     *state.cfg.lock().unwrap() = cfg;
     if minecraft_changed && minecraft_enabled {
         let mut library = state.library.lock().unwrap();

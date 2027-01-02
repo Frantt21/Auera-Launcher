@@ -31,6 +31,7 @@
   export let running = null;
   export let lastSession = null;
   export let mediaBase = "";
+  export let hyprland = false;
   export let onOpenRunning = () => {};
   export let onOpenLastSession = () => {};
 
@@ -360,23 +361,6 @@
       </div>
     {/if}
 
-    {#if gamepadInfo?.name}
-      <div
-        class="title-gamepad"
-        class:low={batteryPercent !== null && batteryPercent <= 15 && battery?.state === "discharging"}
-        title={gamepadTitle}
-        data-tauri-drag-region="false"
-      >
-        <Icon name="gamepad" size={15} />
-        {#if batteryText}
-          <span class="title-battery">{batteryText}</span>
-        {/if}
-        {#if battery?.state === "charging"}
-          <span class="title-charging"><Icon name="zap" size={10} /></span>
-        {/if}
-      </div>
-    {/if}
-
     {#if running}
       <button
         class="title-running"
@@ -410,6 +394,23 @@
         <span class="title-running-name">{lastSession.title}</span>
         <span class="title-running-time">{lastSessionTime}</span>
       </button>
+    {/if}
+
+    {#if gamepadInfo?.name}
+      <div
+        class="title-gamepad"
+        class:low={batteryPercent !== null && batteryPercent <= 15 && battery?.state === "discharging"}
+        title={gamepadTitle}
+        data-tauri-drag-region="false"
+      >
+        <Icon name="gamepad" size={15} />
+        {#if batteryText}
+          <span class="title-battery">{batteryText}</span>
+        {/if}
+        {#if battery?.state === "charging"}
+          <span class="title-charging"><Icon name="zap" size={10} /></span>
+        {/if}
+      </div>
     {/if}
 
     <button
@@ -450,11 +451,13 @@
       <Icon name="settings" size={15} />
     </button>
 
-    <div class="window-cluster" data-tauri-drag-region="false">
-      <button aria-label={$t("titlebar.minimize")} onclick={minimize}><Icon name="min" size={12} /></button>
-      <span class="cluster-divider"></span>
-      <button class="danger" aria-label={$t("titlebar.close")} onclick={close}><Icon name="close" size={12} /></button>
-    </div>
+    {#if !hyprland}
+      <div class="window-cluster" data-tauri-drag-region="false">
+        <button aria-label={$t("titlebar.minimize")} onclick={minimize}><Icon name="min" size={12} /></button>
+        <span class="cluster-divider"></span>
+        <button class="danger" aria-label={$t("titlebar.close")} onclick={close}><Icon name="close" size={12} /></button>
+      </div>
+    {/if}
     </div>
   {/if}
 </div>
