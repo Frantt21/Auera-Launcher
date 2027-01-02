@@ -608,5 +608,19 @@
     "liveHint": "Changes apply instantly",
     "achievementsHeading": "Achievements",
     "achievementsIntro": "Achievement progress for this game, updated while you play."
+  },
+  "ignoredScan": {
+    "title": "Ignored executables",
+    "hint": "The scan skipped these executables. You can add them to your library manually if any of them is a game.",
+    "add": "Add",
+    "added": "“{name}” added to your library",
+    "reasons": {
+      "launcher": "Launcher",
+      "emulator": "Emulator",
+      "redistributable": "Redistributable package",
+      "installer": "Installer",
+      "helper": "Helper component",
+      "binary": "Auxiliary binary"
+    }
   }
 }

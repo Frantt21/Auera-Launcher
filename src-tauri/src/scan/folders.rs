@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::{detect_platform, find_executable, normalize};
+use super::{auxiliary_dir_reason, detect_platform, find_executable_tracked, normalize, IgnoredExecutable};
 use crate::model::{Game, Source};
 
 const CONTAINER_NAMES: [&str; 12] = [
@@ -21,20 +21,21 @@ const CONTAINER_NAMES: [&str; 12] = [
 
 /// Cada carpeta vigilada es un contenedor: sus subcarpetas se proponen como
 /// juegos, pero las carpetas que solo agrupan juegos se recorren.
-pub fn scan(folders: &[PathBuf], out: &mut Vec<Game>) {
+pub fn scan(folders: &[PathBuf], out: &mut Vec<Game>, ignored: &mut Vec<IgnoredExecutable>) {
     let mut visited = HashSet::new();
     for folder in folders {
         let folder = crate::prefix::expand(&folder.to_string_lossy());
         if !folder.is_dir() || !visited.insert(folder.clone()) {
             continue;
         }
-        scan_children(&folder, out, &mut visited, 0);
+        scan_children(&folder, out, ignored, &mut visited, 0);
     }
 }
 
 fn scan_children(
     container: &Path,
     out: &mut Vec<Game>,
+    ignored: &mut Vec<IgnoredExecutable>,
     visited: &mut HashSet<PathBuf>,
     depth: usize,
 ) {
@@ -59,20 +60,29 @@ fn scan_children(
     children.sort();
 
     for dir in children {
+        let name = dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if let Some(reason) = auxiliary_dir_reason(&name) {
+            super::collect_ignored_dir(&dir, ignored, reason, 0);
+            continue;
+        }
         if is_game_root(&dir) {
             if visited.insert(dir.clone()) {
-                if let Some(game) = build_game(&dir) {
+                if let Some(game) = build_game(&dir, ignored) {
                     out.push(game);
                 }
             }
             continue;
         }
         if has_direct_game_child(&dir) || is_container_name(&dir) {
-            scan_children(&dir, out, visited, depth + 1);
+            scan_children(&dir, out, ignored, visited, depth + 1);
             continue;
         }
         if visited.insert(dir.clone()) {
-            if let Some(game) = build_game(&dir) {
+            if let Some(game) = build_game(&dir, ignored) {
                 out.push(game);
             }
         }
@@ -87,7 +97,7 @@ fn is_game_root(dir: &Path) -> bool {
             .map(|entries| {
                 entries.flatten().any(|entry| {
                     let path = entry.path();
-                    path.is_file() && !is_skipped_exe(&path) && super::is_launchable(&path)
+                    path.is_file() && super::executable_ignore_reason("", &path).is_none() && super::is_launchable(&path)
                 })
             })
             .unwrap_or(false)
@@ -112,24 +122,13 @@ fn is_container_name(dir: &Path) -> bool {
     CONTAINER_NAMES.contains(&normalize(&name).as_str())
 }
 
-fn is_skipped_exe(path: &Path) -> bool {
-    let stem = normalize(&path.file_stem().unwrap_or_default().to_string_lossy());
-    let name = normalize(&path.file_name().unwrap_or_default().to_string_lossy());
-    super::SKIP_EXES
-        .iter()
-        .any(|skip| stem.starts_with(skip) || name.contains(skip))
-}
-
-fn build_game(dir: &Path) -> Option<Game> {
+fn build_game(dir: &Path, ignored: &mut Vec<IgnoredExecutable>) -> Option<Game> {
     let title = dir
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let executable = find_executable(dir, &[title.clone()])?;
-    if super::is_emulator_app(&title, &executable) {
-        return None;
-    }
+    let executable = find_executable_tracked(dir, &[title.clone()], ignored)?;
     Some(build(dir, &title, executable))
 }
 
@@ -159,7 +158,8 @@ mod tests {
         std::fs::write(watched.join("suelto.exe"), b"exe").unwrap();
 
         let mut games = Vec::new();
-        scan(&[watched.clone(), watched.clone()], &mut games);
+        let mut ignored = Vec::new();
+        scan(&[watched.clone(), watched.clone()], &mut games, &mut ignored);
 
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].title, "Mi Juego");
@@ -178,7 +178,8 @@ mod tests {
         std::fs::write(binaries.join("RocketLeague.exe"), b"exe").unwrap();
 
         let mut games = Vec::new();
-        scan(&[watched.clone()], &mut games);
+        let mut ignored = Vec::new();
+        scan(&[watched.clone()], &mut games, &mut ignored);
 
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].title, "rocketleague");
@@ -186,4 +187,33 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+    #[test]
+    fn registra_ejecutables_auxiliares_e_ignora_carpetas_de_redistribucion() {
+        let root = std::env::temp_dir().join(format!(
+            "auera_folders_ignored_{}",
+            std::process::id()
+        ));
+        let watched = root.join("Juegos");
+        let game_dir = watched.join("Mi Juego");
+        std::fs::create_dir_all(game_dir.join("_CommonRedist")).unwrap();
+        std::fs::write(game_dir.join("MiJuego.exe"), b"exe").unwrap();
+        std::fs::write(game_dir.join("VC_redist.x64.exe"), b"redist").unwrap();
+        std::fs::write(game_dir.join("_CommonRedist").join("dxsetup.exe"), b"dx").unwrap();
+
+        let mut games = Vec::new();
+        let mut ignored = Vec::new();
+        scan(&[watched.clone()], &mut games, &mut ignored);
+
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].title, "Mi Juego");
+        assert!(ignored
+            .iter()
+            .any(|item| item.executable.ends_with("VC_redist.x64.exe")));
+        assert!(ignored
+            .iter()
+            .any(|item| item.executable.ends_with("dxsetup.exe")));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }

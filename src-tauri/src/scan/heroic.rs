@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::{detect_platform, find_executable, home_dir};
+use super::{detect_platform, executable_ignore_reason, find_executable_tracked, home_dir, push_ignored, IgnoredExecutable};
 use crate::model::{Game, Platform, Source};
 
-pub fn scan(out: &mut Vec<Game>) {
+pub fn scan(out: &mut Vec<Game>, ignored: &mut Vec<IgnoredExecutable>) {
     for (store, file) in library_files() {
         let Ok(raw) = std::fs::read_to_string(&file) else {
             continue;
@@ -14,7 +14,7 @@ pub fn scan(out: &mut Vec<Game>) {
             continue;
         };
         for entry in entries(&value) {
-            if let Some(game) = read_entry(store, entry) {
+            if let Some(game) = read_entry(store, entry, ignored) {
                 out.push(game);
             }
         }
@@ -53,7 +53,7 @@ fn library_files() -> Vec<(&'static str, PathBuf)> {
     files
 }
 
-fn read_entry(store: &str, entry: &Value) -> Option<Game> {
+fn read_entry(store: &str, entry: &Value, ignored: &mut Vec<IgnoredExecutable>) -> Option<Game> {
     if entry.get("is_installed").and_then(Value::as_bool) == Some(false) {
         return None;
     }
@@ -66,7 +66,7 @@ fn read_entry(store: &str, entry: &Value) -> Option<Game> {
         .or_else(|| path_at(entry, &["folder_name"]))
         .filter(|path| path.is_dir())?;
 
-    let executable = install
+    let direct = install
         .and_then(|i| string_at(i, &["executable"]))
         .or_else(|| string_at(entry, &["executable"]))
         .filter(|exe| !exe.is_empty())
@@ -78,8 +78,17 @@ fn read_entry(store: &str, entry: &Value) -> Option<Game> {
                 install_dir.join(path)
             }
         })
-        .filter(|path| path.is_file())
-        .or_else(|| find_executable(&install_dir, &[title.clone()]));
+        .filter(|path| path.is_file());
+    let executable = direct
+        .filter(|path| {
+            if let Some(reason) = executable_ignore_reason(&title, path) {
+                push_ignored(ignored, path, None, reason);
+                false
+            } else {
+                true
+            }
+        })
+        .or_else(|| find_executable_tracked(&install_dir, &[title.clone()], ignored));
 
     let mut game = Game::new(
         format!("heroic:{store}:{app_id}"),

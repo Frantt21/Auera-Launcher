@@ -2487,26 +2487,36 @@ fn store_rawg_id(app: &AppHandle, game_id: &str, rawg_id: u32) {
     }
 }
 
-pub fn scan_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
+pub fn scan_blocking(app: AppHandle) -> Result<scan::ScanOutcome, String> {
     scan_with_scope(app, false)
 }
 
-pub fn scan_emulation_blocking(app: AppHandle) -> Result<Vec<Game>, String> {
+pub fn scan_emulation_blocking(app: AppHandle) -> Result<scan::ScanOutcome, String> {
     scan_with_scope(app, true)
 }
 
-fn scan_with_scope(app: AppHandle, emulation_only: bool) -> Result<Vec<Game>, String> {
+fn scan_with_scope(app: AppHandle, emulation_only: bool) -> Result<scan::ScanOutcome, String> {
     let service = app.state::<Service>();
     if service.scanning.swap(true, Ordering::SeqCst) {
-        return Ok(service.games());
+        return Ok(scan::ScanOutcome {
+            games: service.games(),
+            ignored: Vec::new(),
+        });
     }
     service.emit_busy();
     let cfg = service.cfg();
-    let found = if emulation_only {
-        scan::emulation::scan(&cfg)
+    let outcome = if emulation_only {
+        scan::ScanOutcome {
+            games: scan::emulation::scan(&cfg),
+            ignored: Vec::new(),
+        }
     } else {
         scan::scan_all(&cfg)
     };
+    let scan::ScanOutcome {
+        games: found,
+        ignored: mut candidates,
+    } = outcome;
     let count = found.len();
     {
         let mut lib = service.library.lock().unwrap();
@@ -2530,6 +2540,15 @@ fn scan_with_scope(app: AppHandle, emulation_only: bool) -> Result<Vec<Game>, St
                     .unwrap_or(false)
         });
         lib.merge(found);
+        let known: std::collections::HashSet<String> = lib
+            .games
+            .iter()
+            .filter_map(|game| game.executable.as_ref())
+            .map(|path| path.to_string_lossy().to_string())
+            .collect();
+        candidates.retain(|item| {
+            !known.contains(&item.executable) && std::path::Path::new(&item.executable).is_file()
+        });
     }
     if emulation_only {
         service.log(format!(
@@ -2548,7 +2567,10 @@ fn scan_with_scope(app: AppHandle, emulation_only: bool) -> Result<Vec<Game>, St
         start_prefix_scan(app.clone());
     }
     start_size_scan(app.clone());
-    Ok(service.games())
+    Ok(scan::ScanOutcome {
+        games: service.games(),
+        ignored: candidates,
+    })
 }
 
 pub fn start_art(app: AppHandle, only: Option<String>) {

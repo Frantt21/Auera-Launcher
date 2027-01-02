@@ -12,6 +12,7 @@
   import GameOptions from "./components/GameOptions.svelte";
   import Detail from "./components/Detail.svelte";
   import Settings from "./components/Settings.svelte";
+  import IgnoredScanDialog from "./components/IgnoredScanDialog.svelte";
   import Profile from "./components/Profile.svelte";
   import Toasts from "./components/Toasts.svelte";
   import GamepadHints from "./components/GamepadHints.svelte";
@@ -110,6 +111,7 @@
   let contextMenu = null;
   let contextConsole = false;
   let pendingDelete = null;
+  let ignoredScan = null;
   let detailOptions = false;
   let detailOptionsTab = null;
   let keyboardOpen = false;
@@ -1536,19 +1538,46 @@
     navLogNow();
   }
 
+  function handleScanResult(result) {
+    const next = Array.isArray(result) ? result : result?.games;
+    if (Array.isArray(next)) applyLibrary(next);
+    const ignored = Array.isArray(result?.ignored) ? result.ignored : [];
+    if (ignored.length) ignoredScan = { items: ignored, adding: "" };
+  }
   async function scan() {
     try {
-      const next = await invoke("scan");
-      if (Array.isArray(next)) applyLibrary(next);
+      handleScanResult(await invoke("scan"));
     } catch (e) {
       pushToast(String(e));
     }
   }
   async function scanEmulation() {
     try {
-      const next = await invoke("scan_emulation");
-      if (Array.isArray(next)) applyLibrary(next);
+      handleScanResult(await invoke("scan_emulation"));
     } catch (e) {
+      pushToast(String(e));
+    }
+  }
+  function closeIgnoredScan() {
+    if (ignoredScan?.adding) return;
+    ignoredScan = null;
+  }
+  async function addIgnoredExecutable(item) {
+    if (!ignoredScan || ignoredScan.adding) return;
+    const current = ignoredScan;
+    ignoredScan = { ...current, adding: item.executable };
+    try {
+      const added = await invoke("add_manual_game", {
+        title: item.title,
+        executable: item.executable,
+        installDir: item.install_dir || null,
+        platform: null,
+      });
+      const items = current.items.filter((entry) => entry.executable !== item.executable);
+      ignoredScan = items.length ? { items, adding: "" } : null;
+      pushToast($t("ignoredScan.added", { values: { name: added.title } }));
+    } catch (e) {
+      ignoredScan = { ...current, adding: "" };
       pushToast(String(e));
     }
   }
@@ -2505,6 +2534,14 @@
       </div>
     </div>
   {/if}
+
+  <IgnoredScanDialog
+    open={Boolean(ignoredScan)}
+    items={ignoredScan?.items ?? []}
+    adding={ignoredScan?.adding ?? ""}
+    onAdd={addIgnoredExecutable}
+    onClose={closeIgnoredScan}
+  />
 
   {#if pendingDelete}
     <div class="modal-backdrop" onclick={() => (pendingDelete = null)} data-gamepad-action="back" data-gamepad-label={$t("common.close")} transition:modalBackdrop>

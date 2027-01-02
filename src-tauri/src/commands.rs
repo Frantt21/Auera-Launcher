@@ -165,7 +165,7 @@ pub fn library_query(state: State<Service>, mut query: GameQuery) -> Result<Vec<
 }
 
 #[tauri::command]
-pub async fn scan(app: AppHandle) -> Result<Vec<Game>, String> {
+pub async fn scan(app: AppHandle) -> Result<crate::scan::ScanOutcome, String> {
     match tauri::async_runtime::spawn_blocking(move || service::scan_blocking(app)).await {
         Ok(result) => result,
         Err(err) => Err(err.to_string()),
@@ -173,7 +173,7 @@ pub async fn scan(app: AppHandle) -> Result<Vec<Game>, String> {
 }
 
 #[tauri::command]
-pub async fn scan_emulation(app: AppHandle) -> Result<Vec<Game>, String> {
+pub async fn scan_emulation(app: AppHandle) -> Result<crate::scan::ScanOutcome, String> {
     match tauri::async_runtime::spawn_blocking(move || {
         service::scan_emulation_blocking(app)
     })
