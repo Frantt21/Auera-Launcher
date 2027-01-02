@@ -1231,12 +1231,44 @@ fn merge_identity_game(existing: &Game, incoming: &Game) -> Game {
     merged
 }
 
+fn is_manual_art_path(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.contains("-manual-"))
+        .unwrap_or(false)
+}
+
+fn clear_manual_art_urls(art: &mut crate::model::Art) {
+    if art.cover.as_deref().map(is_manual_art_path).unwrap_or(false) {
+        art.urls.cover = None;
+    }
+    if art.hero.as_deref().map(is_manual_art_path).unwrap_or(false) {
+        art.urls.hero = None;
+    }
+    if art.logo.as_deref().map(is_manual_art_path).unwrap_or(false) {
+        art.urls.logo = None;
+    }
+    if art.icon.as_deref().map(is_manual_art_path).unwrap_or(false) {
+        art.urls.icon = None;
+    }
+    if art
+        .background
+        .as_deref()
+        .map(is_manual_art_path)
+        .unwrap_or(false)
+    {
+        art.urls.background = None;
+    }
+}
+
 fn add_snapshot_game(
     games: &mut Vec<Game>,
     aliases: &mut HashMap<String, String>,
     groups: &mut HashMap<String, Vec<String>>,
-    incoming: Game,
+    mut incoming: Game,
 ) {
+    clear_manual_art_urls(&mut incoming.art);
+    incoming.art.prune_missing();
     let found = games
         .iter()
         .position(|game| game.id == incoming.id)
@@ -1326,23 +1358,32 @@ fn merge_game(local: &Game, remote: &Game) -> Game {
     }
     // El arte puede venir de otro equipo con rutas distintas. Solo se acepta
     // una ruta si el archivo existe en este equipo; las URLs de origen se
-    // completan siempre para poder volver a descargar lo que falte.
+    // completan siempre para poder volver a descargar lo que falte. Una imagen
+    // elegida a mano no tiene URL y manda sobre una URL antigua de la nube.
+    let is_manual = |path: &Option<std::path::PathBuf>| {
+        path.as_deref().map(is_manual_art_path).unwrap_or(false)
+    };
     let merge_slot = |local_path: &Option<std::path::PathBuf>,
                       local_url: &Option<String>,
                       remote_path: &Option<std::path::PathBuf>,
                       remote_url: &Option<String>|
      -> (Option<std::path::PathBuf>, Option<String>) {
-        let path = local_path
-            .as_ref()
-            .filter(|path| path.is_file())
-            .cloned()
-            .or_else(|| {
-                remote_path
-                    .as_ref()
-                    .filter(|path| path.is_file())
-                    .cloned()
-            });
-        let url = local_url.clone().or_else(|| remote_url.clone());
+        let local_manual = is_manual(local_path);
+        let remote_manual = is_manual(remote_path);
+        let local_has_path = local_path.as_ref().filter(|path| path.is_file());
+        let path = local_has_path.cloned().or_else(|| {
+            remote_path
+                .as_ref()
+                .filter(|path| path.is_file())
+                .cloned()
+        });
+        let url = if local_manual || (local_has_path.is_none() && remote_manual) {
+            None
+        } else if local_path.is_some() {
+            local_url.clone()
+        } else {
+            local_url.clone().or_else(|| remote_url.clone())
+        };
         (path, url)
     };
     let (hero, hero_url) = merge_slot(
@@ -1599,15 +1640,59 @@ mod tests {
             merged.games[0].art.cover.as_deref(),
             Some(local_cover.as_path())
         );
-        assert_eq!(
-            merged.games[0].art.urls.cover.as_deref(),
-            Some("https://cdn.example/cover.png")
-        );
+        assert_eq!(merged.games[0].art.urls.cover, None);
         assert_eq!(
             merged.games[0].art.urls.hero.as_deref(),
             Some("https://cdn.example/hero.jpg")
         );
         let _ = std::fs::remove_file(local_cover);
+    }
+
+    #[test]
+    fn el_arte_manual_no_propaga_url_a_otro_equipo() {
+        let manual_cover = std::env::temp_dir().join(format!(
+            "cover-manual-{:08x}.png",
+            std::process::id()
+        ));
+        std::fs::write(&manual_cover, b"manual").unwrap();
+
+        let mut local_game = game("steam:1", "Alpha", false, 0);
+        local_game.art.cover = Some(manual_cover.clone());
+        local_game.art.urls.cover = None;
+        let mut remote_game = game("steam:1", "Alpha", false, 0);
+        remote_game.art.cover = Some(manual_cover.clone());
+        remote_game.art.urls.cover = Some("https://cdn.example/vieja.png".into());
+        let merged = merge_snapshots(
+            &CloudSnapshot {
+                games: vec![local_game],
+                ..CloudSnapshot::default()
+            },
+            &CloudSnapshot {
+                games: vec![remote_game],
+                ..CloudSnapshot::default()
+            },
+        );
+        assert_eq!(
+            merged.games[0].art.cover.as_deref(),
+            Some(manual_cover.as_path())
+        );
+        assert_eq!(merged.games[0].art.urls.cover, None);
+
+        let mut remote_manual = game("steam:2", "Beta", false, 0);
+        remote_manual.art.cover = Some(PathBuf::from(
+            "/art/otro-equipo/cover-manual-deadbeef.png",
+        ));
+        remote_manual.art.urls.cover = Some("https://cdn.example/vieja.png".into());
+        let fresh = merge_snapshots(
+            &CloudSnapshot::default(),
+            &CloudSnapshot {
+                games: vec![remote_manual],
+                ..CloudSnapshot::default()
+            },
+        );
+        assert!(fresh.games[0].art.cover.is_none());
+        assert_eq!(fresh.games[0].art.urls.cover, None);
+        let _ = std::fs::remove_file(manual_cover);
     }
 
     #[test]
