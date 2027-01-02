@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ use url::Url;
 
 use crate::config;
 use crate::folders::Folder;
-use crate::model::{unix_millis, unix_now, Game};
+use crate::model::{same_game_identity, unix_millis, unix_now, Game};
 use crate::prefs::Prefs;
 
 const SYNC_TABLE: &str = "auera_sync";
@@ -1054,36 +1054,43 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
         *entry = (*entry).max(*deleted_at);
     }
 
-    let mut games = local.games.clone();
-    games.retain(|game| {
-        deleted
+    let mut games = Vec::new();
+    let mut aliases: HashMap<String, String> = HashMap::new();
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for game in &local.games {
+        add_snapshot_game(&mut games, &mut aliases, &mut groups, game.clone());
+    }
+    for game in &remote.games {
+        add_snapshot_game(&mut games, &mut aliases, &mut groups, game.clone());
+    }
+
+    let mut kept = Vec::with_capacity(games.len());
+    for game in games {
+        let ids = groups
             .get(&game.id)
-            .map(|deleted_at| *deleted_at <= game.sync_updated_at)
-            .unwrap_or(true)
-    });
-    for remote_game in &remote.games {
-        if deleted
-            .get(&remote_game.id)
-            .map(|deleted_at| *deleted_at > remote_game.sync_updated_at)
-            .unwrap_or(false)
-        {
+            .cloned()
+            .unwrap_or_else(|| vec![game.id.clone()]);
+        let latest_deleted = ids
+            .iter()
+            .filter_map(|id| deleted.get(id).copied())
+            .max();
+        if let Some(deleted_at) = latest_deleted.filter(|at| *at > game.sync_updated_at) {
+            let entry = deleted.entry(game.id.clone()).or_insert(0);
+            *entry = (*entry).max(deleted_at);
             continue;
         }
-        if let Some(local_game) = games.iter_mut().find(|game| game.id == remote_game.id) {
-            *local_game = merge_game(local_game, remote_game);
-        } else {
-            games.push(remote_game.clone());
+        for id in &ids {
+            if deleted
+                .get(id)
+                .map(|deleted_at| game.sync_updated_at >= *deleted_at)
+                .unwrap_or(false)
+            {
+                deleted.remove(id);
+            }
         }
+        kept.push(game);
     }
-    for game in &games {
-        if deleted
-            .get(&game.id)
-            .map(|deleted_at| game.sync_updated_at >= *deleted_at)
-            .unwrap_or(false)
-        {
-            deleted.remove(&game.id);
-        }
-    }
+    let mut games = kept;
     games.sort_by_key(|game| game.title.to_lowercase());
 
     let mut folders = local.folders.clone();
@@ -1094,13 +1101,18 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
             folders.push(remote_folder.clone());
         }
     }
+    for folder in &mut folders {
+        remap_game_ids(&mut folder.games, &aliases);
+    }
     folders.sort_by_key(|folder| folder.name.to_lowercase());
 
-    let prefs = if remote.prefs.sync_updated_at > local.prefs.sync_updated_at {
+    let mut prefs = if remote.prefs.sync_updated_at > local.prefs.sync_updated_at {
         remote.prefs.clone()
     } else {
         local.prefs.clone()
     };
+    remap_game_ids(&mut prefs.library_order, &aliases);
+    remap_game_ids(&mut prefs.rail_order, &aliases);
 
     let remote_settings_win = remote.minecraft_updated_at > local.minecraft_updated_at
         || (remote.minecraft_updated_at == local.minecraft_updated_at
@@ -1120,6 +1132,160 @@ pub fn merge_snapshots(local: &CloudSnapshot, remote: &CloudSnapshot) -> CloudSn
         deleted_games: deleted,
         minecraft_enabled,
         minecraft_updated_at,
+    }
+}
+
+fn remap_game_ids(ids: &mut Vec<String>, aliases: &HashMap<String, String>) {
+    let mut seen = HashSet::new();
+    let remapped: Vec<String> = ids
+        .iter()
+        .filter_map(|id| {
+            let mapped = aliases.get(id).cloned().unwrap_or_else(|| id.clone());
+            seen.insert(mapped.clone()).then_some(mapped)
+        })
+        .collect();
+    *ids = remapped;
+}
+
+fn canonical_rank(game: &Game) -> (u8, &str) {
+    let priority = if game.id.starts_with("folder:") {
+        2
+    } else if game.id.starts_with("manual:") {
+        1
+    } else {
+        0
+    };
+    (priority, game.id.as_str())
+}
+
+fn merge_identity_game(existing: &Game, incoming: &Game) -> Game {
+    if existing.id == incoming.id {
+        return merge_game(existing, incoming);
+    }
+    let winner = if canonical_rank(incoming) < canonical_rank(existing) {
+        incoming
+    } else {
+        existing
+    };
+    let mut merged = merge_game(existing, incoming);
+    merged.id = winner.id.clone();
+    merged.source = winner.source;
+    if winner.app_id.is_some() {
+        merged.app_id = winner.app_id;
+    } else if merged.app_id.is_none() {
+        merged.app_id = existing.app_id.or(incoming.app_id);
+    }
+    if merged.emulator.is_none() {
+        merged.emulator = winner.emulator.or(incoming.emulator).or(existing.emulator);
+    }
+    if merged.console.is_none() {
+        merged.console = winner
+            .console
+            .clone()
+            .or_else(|| incoming.console.clone())
+            .or_else(|| existing.console.clone());
+    }
+    if winner.platform_locked {
+        merged.platform = winner.platform;
+        merged.platform_locked = true;
+    }
+    if !existing.custom_title && !incoming.custom_title {
+        merged.title = winner.title.clone();
+    } else if existing.custom_title
+        && incoming.custom_title
+        && existing.sync_updated_at == incoming.sync_updated_at
+    {
+        merged.title = winner.title.clone();
+    }
+    if merged.executable.is_none() {
+        merged.executable = incoming
+            .executable
+            .clone()
+            .or_else(|| existing.executable.clone());
+    }
+    if merged.install_dir.as_os_str().is_empty() {
+        merged.install_dir = if incoming.install_dir.as_os_str().is_empty() {
+            existing.install_dir.clone()
+        } else {
+            incoming.install_dir.clone()
+        };
+    }
+    if merged.prefix.is_none() {
+        merged.prefix = incoming
+            .prefix
+            .clone()
+            .or_else(|| existing.prefix.clone());
+        if merged.proton.is_none() {
+            merged.proton = incoming.proton.clone().or_else(|| existing.proton.clone());
+        }
+    }
+    if merged.size_bytes.is_none() {
+        merged.size_bytes = existing.size_bytes.or(incoming.size_bytes);
+    }
+    if merged.sgdb_id.is_none() {
+        merged.sgdb_id = existing.sgdb_id.or(incoming.sgdb_id);
+    }
+    if merged.rawg_id.is_none() {
+        merged.rawg_id = existing.rawg_id.or(incoming.rawg_id);
+    }
+    merged
+}
+
+fn add_snapshot_game(
+    games: &mut Vec<Game>,
+    aliases: &mut HashMap<String, String>,
+    groups: &mut HashMap<String, Vec<String>>,
+    incoming: Game,
+) {
+    let found = games
+        .iter()
+        .position(|game| game.id == incoming.id)
+        .or_else(|| {
+            aliases.get(&incoming.id).and_then(|canonical| {
+                games.iter().position(|game| &game.id == canonical)
+            })
+        })
+        .or_else(|| {
+            games
+                .iter()
+                .position(|game| same_game_identity(game, &incoming))
+        });
+    match found {
+        Some(index) => {
+            let existing = games[index].clone();
+            let old_id = existing.id.clone();
+            let incoming_id = incoming.id.clone();
+            let merged = merge_identity_game(&existing, &incoming);
+            let new_id = merged.id.clone();
+            if new_id != old_id {
+                for value in aliases.values_mut() {
+                    if *value == old_id {
+                        *value = new_id.clone();
+                    }
+                }
+            }
+            aliases.insert(old_id.clone(), new_id.clone());
+            aliases.insert(incoming_id.clone(), new_id.clone());
+            aliases.insert(new_id.clone(), new_id.clone());
+            let mut ids = groups.remove(&old_id).unwrap_or_default();
+            if !ids.iter().any(|id| id == &old_id) {
+                ids.push(old_id);
+            }
+            if !ids.iter().any(|id| id == &incoming_id) {
+                ids.push(incoming_id);
+            }
+            if !ids.iter().any(|id| id == &new_id) {
+                ids.push(new_id.clone());
+            }
+            groups.insert(new_id, ids);
+            games[index] = merged;
+        }
+        None => {
+            let id = incoming.id.clone();
+            aliases.insert(id.clone(), id.clone());
+            groups.insert(id.clone(), vec![id]);
+            games.push(incoming);
+        }
     }
 }
 
@@ -1614,6 +1780,86 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(idle.playing(), None);
+    }
+
+    #[test]
+    fn fusiona_por_titulo_normalizado_aunque_cambie_el_id() {
+        let mut local_game = game("folder:juego1", "Juego1", true, 50);
+        local_game.playtime_min = 120;
+        local_game.sync_updated_at = 100;
+        let mut remote_game = game("steam:123", "Juego 1", false, 0);
+        remote_game.playtime_min = 90;
+        remote_game.sync_updated_at = 100;
+
+        let local = CloudSnapshot {
+            games: vec![local_game],
+            folders: vec![Folder {
+                id: "folder-1".into(),
+                name: "Favoritos".into(),
+                games: vec!["folder:juego1".into()],
+                sync_updated_at: 10,
+            }],
+            ..CloudSnapshot::default()
+        };
+        let remote = CloudSnapshot {
+            games: vec![remote_game],
+            folders: vec![Folder {
+                id: "folder-1".into(),
+                name: "Favoritos".into(),
+                games: vec!["steam:123".into()],
+                sync_updated_at: 20,
+            }],
+            ..CloudSnapshot::default()
+        };
+
+        let merged = merge_snapshots(&local, &remote);
+        assert_eq!(merged.games.len(), 1);
+        let game = &merged.games[0];
+        assert_eq!(game.id, "steam:123");
+        assert_eq!(game.title, "Juego 1");
+        assert_eq!(game.source, crate::model::Source::Steam);
+        assert_eq!(game.playtime_min, 120);
+        assert!(game.favorite);
+        assert_eq!(merged.folders[0].games, ["steam:123"]);
+
+        let reversed = merge_snapshots(&remote, &local);
+        assert_eq!(reversed.games.len(), 1);
+        assert_eq!(reversed.games[0].id, "steam:123");
+        assert_eq!(reversed.games[0].title, "Juego 1");
+        assert_eq!(reversed.games[0].playtime_min, 120);
+        assert!(reversed.games[0].favorite);
+        assert_eq!(reversed.folders[0].games, ["steam:123"]);
+    }
+
+    #[test]
+    fn consolida_duplicados_locales_por_titulo_normalizado() {
+        let mut folder_game = game("folder:juego1", "Juego1", false, 0);
+        folder_game.playtime_min = 30;
+        let mut steam_game = game("steam:5", "Juego 1", false, 0);
+        steam_game.playtime_min = 75;
+        let local = CloudSnapshot {
+            games: vec![folder_game, steam_game],
+            folders: vec![Folder {
+                id: "folder-1".into(),
+                name: "Favoritos".into(),
+                games: vec!["folder:juego1".into(), "steam:5".into()],
+                sync_updated_at: 10,
+            }],
+            prefs: Prefs {
+                sort: crate::prefs::Sort::Manual,
+                library_order: vec!["folder:juego1".into(), "steam:5".into()],
+                sync_updated_at: 10,
+                ..Prefs::default()
+            },
+            ..CloudSnapshot::default()
+        };
+
+        let merged = merge_snapshots(&local, &CloudSnapshot::default());
+        assert_eq!(merged.games.len(), 1);
+        assert_eq!(merged.games[0].id, "steam:5");
+        assert_eq!(merged.games[0].playtime_min, 75);
+        assert_eq!(merged.folders[0].games, ["steam:5"]);
+        assert_eq!(merged.prefs.library_order, ["steam:5"]);
     }
 
 }
