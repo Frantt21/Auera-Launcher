@@ -68,6 +68,7 @@
   let mediaBase = "";
   let dataDir = "";
   let os = "";
+  let hyprland = false;
   let busy = { scanning: false, art: false, tiers: false, prefix: false };
   let running = null;
   let minecraft = null;
@@ -635,6 +636,7 @@
         mediaBase = b.media_base;
         dataDir = b.data_dir;
         os = b.os;
+        hyprland = Boolean(b.hyprland);
         busy = b.busy;
         running = b.running ?? null;
         minecraft = b.minecraft ?? null;
@@ -935,7 +937,7 @@
   }
 
   function focusSettingsContent() {
-    const pane = document.querySelector(".settings-pane");
+    const pane = document.querySelector(".settings-pane > .side-pane");
     const first = pane ? focusables(pane)[0] : null;
     if (first) focusElement(first);
     return true;
@@ -1010,7 +1012,7 @@
   }
 
   function navigateSettingsContent(direction, active) {
-    const pane = active.closest(".settings-pane");
+    const pane = active.closest(".settings-pane > .side-pane");
     return pane ? navigateRows(pane, direction, active) : false;
   }
 
@@ -2073,7 +2075,13 @@
   onresize={() => (viewport = { w: window.innerWidth, h: window.innerHeight })}
 />
 
-<div class="shell" class:adjusting class:console={cfg?.console_mode}>
+<div
+  class="shell"
+  class:adjusting
+  class:console={cfg?.console_mode}
+  class:square-corners={cfg?.window_corners === "square"}
+  class:wm-corners={cfg?.window_corners === "wm"}
+>
   {#if cfg?.light_rays}
     {#if cfg.background_effect === "aurora"}
       <Aurora paused={backgroundPaused} colorStops={auroraStops} fps={effectFps} />
@@ -2107,6 +2115,7 @@
   <div class="backdrop-dim" class:visible={bgActive >= 0}></div>
 
   <Titlebar
+    {hyprland}
     {query}
     onQuery={(q) => (query = q)}
     {prefs}

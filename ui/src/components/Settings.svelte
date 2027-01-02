@@ -90,6 +90,11 @@
     { value: "window", label: $t("settings.startupModeWindow") },
     { value: "tray", label: $t("settings.startupModeTray") },
   ];
+  $: windowCornersOptions = [
+    { value: "app", label: $t("settings.windowCornersApp") },
+    { value: "square", label: $t("settings.windowCornersSquare") },
+    { value: "wm", label: $t("settings.windowCornersWm") },
+  ];
   $: backgroundOnGameOptions = [
     { value: "pause", label: $t("settings.backgroundOnGamePause") },
     { value: "nothing", label: $t("settings.backgroundOnGameNothing") },
@@ -282,6 +287,11 @@
 
   async function setStartupMode(value) {
     patchCfg({ startup_mode: value });
+    await save();
+  }
+
+  async function setWindowCorners(value) {
+    patchCfg({ window_corners: value });
     await save();
   }
 
@@ -603,16 +613,16 @@
 />
 
 <div class="settings">
-  <nav class="settings-nav">
-    {#each visibleTabs as entry (entry.key)}
-      <button class:active={tab === entry.key} onclick={() => (tab = entry.key)}>
-        <Icon name={entry.icon} size={15} />
-        {entry.label}
-      </button>
-    {/each}
-  </nav>
-
   <div class="settings-pane">
+    <nav class="settings-nav">
+      {#each visibleTabs as entry (entry.key)}
+        <button class:active={tab === entry.key} onclick={() => (tab = entry.key)}>
+          <Icon name={entry.icon} size={15} />
+          {entry.label}
+        </button>
+      {/each}
+    </nav>
+
     <div class="side-pane scroll">
       <div class="settings-card">
       {#if tab === "general"}
@@ -626,6 +636,15 @@
           <p class="side-hint">
             {$t("settings.windowHint", { values: { w: Math.round(cfg.window_size[0]), h: Math.round(cfg.window_size[1]) } })}
           </p>
+          <label class="settings-field" style="margin-top:12px;">
+            <span>{$t("settings.windowCorners")}</span>
+            <Dropdown
+              value={cfg.window_corners ?? "app"}
+              options={windowCornersOptions}
+              onChange={setWindowCorners}
+            />
+          </label>
+          <p class="side-hint">{$t("settings.windowCornersHint")}</p>
           <label class="check-row" style="margin-top:14px;">
             <input type="checkbox" bind:checked={cfg.console_mode} onchange={save} />
             {$t("settings.consoleMode")}

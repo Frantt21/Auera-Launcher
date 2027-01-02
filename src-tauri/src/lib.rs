@@ -173,6 +173,7 @@ pub fn run() {
             }
 
             let cfg = config::Config::load();
+            crate::hyprland::apply_window_corners(cfg.window_corners);
             if let Some(window) = app.get_webview_window("main") {
                 let size = tauri::LogicalSize::new(
                     cfg.window_size[0].max(1280.0) as f64,

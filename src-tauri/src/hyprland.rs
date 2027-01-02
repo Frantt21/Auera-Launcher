@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use crate::config::WindowCorners;
+
 pub const OVERLAY_HANDLE: &str = "__auera_overlay_menu_bind";
 pub const SCREENSHOT_HANDLE: &str = "__auera_screenshot_bind";
 
@@ -122,6 +124,25 @@ pub fn release_all() {
     }
     let _ = unbind(OVERLAY_HANDLE);
     let _ = unbind(SCREENSHOT_HANDLE);
+}
+
+/// Fuerza el redondeo del compositor a 0 cuando Auera dibuja sus propias
+/// esquinas, para que el radio final sea exactamente el de la app.
+pub fn apply_window_corners(mode: WindowCorners) {
+    if !available() {
+        return;
+    }
+    let compositor_rounding = !matches!(mode, WindowCorners::Wm);
+    let code = format!(
+        "local r = _G.__auera_corner_rule; \
+         if not r then \
+           r = hl.window_rule({{ name = \"auera-corners\", match = {{ class = \"^auera$\" }}, rounding = 0, enabled = false }}); \
+           _G.__auera_corner_rule = r; \
+         end; \
+         r:set_enabled({}); return 'ok'",
+        if compositor_rounding { "true" } else { "false" }
+    );
+    let _ = hyprctl(&["repl", &code]);
 }
 
 fn valid_handle(handle: &str) -> bool {
