@@ -845,12 +845,26 @@
           <section class="side-section">
             <h4><Icon name="gauge" size={16} />{$t("settings.overlayHud")}</h4>
             <label class="check-row">
-              <input type="checkbox" bind:checked={cfg.overlay_fps} onchange={save} />
+              <input
+                type="checkbox"
+                checked={cfg.overlay_fps}
+                onchange={(event) => {
+                  patchCfg({ overlay_fps: event.currentTarget.checked });
+                  save();
+                }}
+              />
               {$t("settings.overlayFps")}
             </label>
             <p class="side-hint">{$t("settings.overlayFpsHint")}</p>
             <label class="check-row" style="margin-top:12px;">
-              <input type="checkbox" bind:checked={cfg.overlay_resources} onchange={save} />
+              <input
+                type="checkbox"
+                checked={cfg.overlay_resources}
+                onchange={(event) => {
+                  patchCfg({ overlay_resources: event.currentTarget.checked });
+                  save();
+                }}
+              />
               {$t("settings.overlayResources")}
             </label>
             <p class="side-hint">{$t("settings.overlayResourcesHint")}</p>

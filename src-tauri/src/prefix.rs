@@ -96,13 +96,61 @@ fn slug(id: &str) -> String {
         .collect()
 }
 
+/// Convierte un nombre visible en una carpeta legible y estable.
+fn folder_slug(value: &str) -> String {
+    let mut out = String::new();
+    let mut separator = false;
+    for ch in value.trim().chars() {
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+            separator = false;
+        } else if !separator && !out.is_empty() {
+            out.push('_');
+            separator = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.chars().count() > 80 {
+        out = out.chars().take(80).collect();
+        while out.ends_with('_') {
+            out.pop();
+        }
+    }
+    out
+}
+
+fn prefix_folder_name(game: &Game) -> String {
+    let title = folder_slug(&game.title);
+    if !title.is_empty() {
+        return title;
+    }
+    if let Some(stem) = game
+        .executable
+        .as_ref()
+        .and_then(|path| path.file_stem())
+        .and_then(|stem| stem.to_str())
+        .map(folder_slug)
+        .filter(|name| !name.is_empty())
+    {
+        return stem;
+    }
+    let id = slug(&game.id);
+    if id.is_empty() {
+        "game".to_string()
+    } else {
+        id
+    }
+}
+
 /// Prefijo por defecto cuando el juego no viene de un launcher con compatdata.
 pub fn default_prefix(game: &Game, root: Option<&Path>) -> PathBuf {
     let base = root
         .map(|path| expand(&path.to_string_lossy()))
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| config::data_dir().join("prefixes"));
-    base.join(slug(&game.id)).join("pfx")
+    base.join(prefix_folder_name(game)).join("pfx")
 }
 
 /// Busca en la carpeta configurada un prefijo que corresponda al juego por id,
@@ -138,9 +186,11 @@ pub fn detect_in_root(game: &Game, root: &Path) -> Option<(PathBuf, Option<Strin
         .filter(|name| name.len() >= 10)
         .collect();
 
-    let direct = root.join(slug(&game.id));
-    if let Some(prefix) = normalize(&direct) {
-        return Some((prefix.clone(), proton_label(&compat_dir(&prefix))));
+    for name in [slug(&game.id), prefix_folder_name(game)] {
+        let direct = root.join(name);
+        if let Some(prefix) = normalize(&direct) {
+            return Some((prefix.clone(), proton_label(&compat_dir(&prefix))));
+        }
     }
 
     let mut pending = vec![(root, 0u8)];
@@ -884,7 +934,24 @@ mod tests {
         );
         assert_eq!(
             super::default_prefix(&game, Some(std::path::Path::new("/tmp/prefijos"))),
-            std::path::PathBuf::from("/tmp/prefijos/manual_test/pfx")
+            std::path::PathBuf::from("/tmp/prefijos/test/pfx")
+        );
+    }
+
+    #[test]
+    fn el_prefijo_usa_el_nombre_del_juego_y_no_la_ruta_del_ejecutable() {
+        let mut game = crate::model::Game::new(
+            "manual:mnt_disco_ssd_juegos_mi_juego_ejecutable_exe".into(),
+            "Mi Juego: Edición Especial".into(),
+            crate::model::Source::Manual,
+            std::path::PathBuf::from("/juegos/Mi Juego"),
+        );
+        game.executable = Some(std::path::PathBuf::from(
+            "/juegos/Mi Juego/Mi Juego.exe",
+        ));
+        assert_eq!(
+            super::default_prefix(&game, Some(std::path::Path::new("/tmp/prefijos"))),
+            std::path::PathBuf::from("/tmp/prefijos/mi_juego_edición_especial/pfx")
         );
     }
 

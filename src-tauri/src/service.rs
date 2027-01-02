@@ -49,6 +49,8 @@ pub struct RunningGame {
     pub id: String,
     pub title: String,
     pub launching: bool,
+    #[serde(default)]
+    pub creating_prefix: bool,
     pub started_at: i64,
     #[serde(skip)]
     pub pid: Option<u32>,
@@ -434,6 +436,23 @@ impl Service {
 
     pub fn emit_running(&self) {
         let _ = self.app.emit("running", self.running());
+    }
+
+    fn set_creating_prefix(&self, value: bool) {
+        let changed = {
+            let mut running = self.running.lock().unwrap();
+            match running.as_mut() {
+                Some(current) => {
+                    let changed = current.creating_prefix != value;
+                    current.creating_prefix = value;
+                    changed
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.emit_running();
+        }
     }
 
     fn clear_running(&self) {
@@ -1494,6 +1513,7 @@ impl Service {
                 id: id.to_string(),
                 title: game.title.clone(),
                 launching: true,
+                creating_prefix: false,
                 started_at: unix_now(),
                 pid: None,
                 external: false,
@@ -1569,7 +1589,10 @@ impl Service {
 
         if cfg!(unix) && game.needs_wine() && game.proton.is_some() {
             if game.prefix.is_none() || game.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true) {
-                match prefix::ensure(&mut game, &self.protons, prefix_root.as_deref()) {
+                self.set_creating_prefix(true);
+                let result = prefix::ensure(&mut game, &self.protons, prefix_root.as_deref());
+                self.set_creating_prefix(false);
+                match result {
                     Ok(p) => {
                         game.prefix = Some(p);
                         {
@@ -1667,6 +1690,7 @@ impl Service {
             return Ok(());
         }
         self.emit_running();
+        self.start_achievement_watch(&game);
         if !matches!(plan.kind(), crate::launch::PlanKind::SteamUri) {
             if let Some(layer) = overlay.as_ref() {
                 self.start_overlay_hud(
@@ -1846,6 +1870,80 @@ impl Service {
             finish_session(&app, &id_owned, started);
         });
         Ok(())
+    }
+
+    fn start_achievement_watch(&self, game: &Game) {
+        if matches!(game.source, Source::Emulation | Source::Minecraft) {
+            return;
+        }
+        let app = self.app.clone();
+        let id = game.id.clone();
+        let game = game.clone();
+        std::thread::spawn(move || {
+            let mut known: Option<std::collections::BTreeSet<String>> = None;
+            loop {
+                if !running_is(&app, &id) {
+                    break;
+                }
+                let service = app.state::<Service>();
+                let lang = service.cfg.lock().unwrap().lang;
+                if let Some(snapshot) = crate::achievements::for_game(&game, lang) {
+                    let unlocked: std::collections::BTreeSet<String> = snapshot
+                        .items
+                        .iter()
+                        .filter(|item| item.unlocked)
+                        .map(|item| item.id.clone())
+                        .collect();
+                    let changed = known
+                        .as_ref()
+                        .map(|previous| *previous != unlocked)
+                        .unwrap_or(true);
+                    if changed {
+                        if let Some(previous) = known.as_ref() {
+                            let fresh: Vec<_> = snapshot
+                                .items
+                                .iter()
+                                .filter(|item| {
+                                    item.unlocked && !previous.contains(&item.id)
+                                })
+                                .collect();
+                            if !fresh.is_empty() {
+                                let spanish = lang == crate::config::Lang::Es;
+                                let header = if fresh.len() == 1 {
+                                    if spanish {
+                                        "Logro desbloqueado"
+                                    } else {
+                                        "Achievement unlocked"
+                                    }
+                                } else if spanish {
+                                    "Logros desbloqueados"
+                                } else {
+                                    "Achievements unlocked"
+                                };
+                                let message = fresh
+                                    .iter()
+                                    .map(|item| item.title.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" · ");
+                                let image = fresh
+                                    .iter()
+                                    .find_map(|item| item.icon_path.as_deref())
+                                    .and_then(|path| path.to_str());
+                                if let Err(error) =
+                                    service.try_notify_overlay(header, &message, image)
+                                {
+                                    service.log(format!("Logro: {error}"));
+                                }
+                            }
+                        }
+                        let _ = service.db.save_achievements(&snapshot);
+                        known = Some(unlocked);
+                        let _ = app.emit("achievements-updated", &id);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        });
     }
 
     fn apply_launch_behavior(&self) {
@@ -3378,6 +3476,26 @@ pub fn create_prefix(app: AppHandle, id: String, proton_label: String) {
                 game.proton = Some(label);
             }
         }
+        if let Some((prefix, proton)) =
+            prefix::detect_for_with_root(&game, prefix_root.as_deref())
+        {
+            let service = app2.state::<Service>();
+            {
+                let mut lib = service.library.lock().unwrap();
+                if let Some(stored) = lib.get_mut(&id) {
+                    stored.prefix = Some(prefix);
+                    if let Some(label) = proton {
+                        stored.proton = Some(
+                            prefix::best_proton(&service.protons, &label).unwrap_or(label),
+                        );
+                    }
+                }
+                lib.save();
+            }
+            service.emit_library();
+            service.toast("Ya existe un prefijo para este juego".into());
+            return;
+        }
         match prefix::ensure(&mut game, &service.protons, prefix_root.as_deref()) {
             Ok(p) => {
                 let service = app2.state::<Service>();
@@ -3536,6 +3654,7 @@ mod tests {
             id: "steam:1".into(),
             title: "Juego".into(),
             launching: false,
+            creating_prefix: false,
             started_at: 0,
             pid: Some(10),
             external: false,

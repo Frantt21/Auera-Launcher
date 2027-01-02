@@ -80,10 +80,16 @@
   $: sessionSeconds = running?.started_at
     ? Math.max(0, Math.floor(sessionNow / 1000) - running.started_at)
     : 0;
-  $: sessionTime = running?.launching ? $t("card.launching") : formatSession(sessionSeconds);
+  $: sessionTime = running?.launching
+    ? running.creating_prefix
+      ? $t("detail.creatingPrefix")
+      : $t("card.launching")
+    : formatSession(sessionSeconds);
   $: runningTitle = running
     ? running.launching
-      ? $t("titlebar.launchingTitle", { values: { name: running.title } })
+      ? running.creating_prefix
+        ? $t("titlebar.creatingPrefixTitle", { values: { name: running.title } })
+        : $t("titlebar.launchingTitle", { values: { name: running.title } })
       : $t("titlebar.inGameTitle", { values: { name: running.title } })
     : "";
   $: lastSessionTime = lastSession?.last_session_min

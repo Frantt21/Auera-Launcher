@@ -132,7 +132,7 @@
     "search": "Buscar",
     "closeSearch": "Cerrar búsqueda",
     "settings": "Ajustes",
-    "console": "Modo consola",
+    "console": "Consola",
     "profile": "Perfil",
     "inGameTitle": "En juego: {name}",
     "lastSessionTitle": "Última sesión: {name} · {time}",
@@ -146,7 +146,6 @@
     "searchPlaceholder": "Buscar...",
     "source": "Origen",
     "platform": "Plataforma",
-    "console": "Consola",
     "sortRecent": "Recientes",
     "sortName": "Nombre",
     "sortPlaytime": "Tiempo",
@@ -156,7 +155,8 @@
     "sourceFolders": "Carpetas",
     "sourceEmulation": "Emulación",
     "platformAll": "Todas",
-    "favoritesOnly": "Solo favoritos"
+    "favoritesOnly": "Solo favoritos",
+    "creatingPrefixTitle": "Creando prefijo de «{name}»"
   },
   "rail": {
     "home": "Inicio"
@@ -201,7 +201,7 @@
       "loading": "Leyendo logros…",
       "error": "No se pudieron leer los logros.",
       "retry": "Reintentar",
-      "empty": "Este juego no tiene logros de Steam disponibles.",
+      "empty": "Este juego no tiene logros disponibles.",
       "progress": "{unlocked} de {total} desbloqueados",
       "progressLabel": "Progreso de logros",
       "hidden": "Logro oculto",
@@ -273,7 +273,10 @@
     "galleryLabel": "Capturas de {name}",
     "launchFailed": "Error al lanzar",
     "retry": "Reintentar",
-    "manageVersions": "Gestionar versiones"
+    "manageVersions": "Gestionar versiones",
+    "creatingPrefix": "Creando prefijo…",
+    "prefixExists": "Ya hay un prefijo detectado",
+    "prefixExistsHint": "Ya existe un prefijo para este juego. Bórralo si quieres crear otro desde cero."
   },
   "background": {
     "noBackground": "Este juego no tiene fondo",
@@ -602,6 +605,8 @@
     "captureHint": "El botón oculta el menú, captura el juego y guarda la imagen. También puedes usar F10 mientras juegas.",
     "saving": "Guardando cambios…",
     "saved": "Cambios guardados",
-    "liveHint": "Los cambios se aplican al instante"
+    "liveHint": "Los cambios se aplican al instante",
+    "achievementsHeading": "Logros",
+    "achievementsIntro": "Progreso de logros de este juego, actualizado mientras juegas."
   }
 }

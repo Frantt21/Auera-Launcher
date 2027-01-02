@@ -8,6 +8,8 @@ use crate::model::{Game, Source};
 use crate::scan::steam_roots;
 use crate::vdf;
 
+mod local;
+
 const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
 const ICON_CDN: &str = "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps";
 
@@ -33,6 +35,8 @@ pub struct Achievement {
     pub unlocked_at: Option<i64>,
     pub icon: Option<String>,
     pub icon_gray: Option<String>,
+    #[serde(skip)]
+    pub icon_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -253,7 +257,7 @@ struct UserGroup {
 
 pub fn app_id_for(game: &Game) -> Option<u32> {
     if game.source != Source::Steam {
-        return None;
+        return game.app_id.filter(|app_id| *app_id > 0);
     }
     game.app_id.or_else(|| {
         game.id
@@ -263,8 +267,11 @@ pub fn app_id_for(game: &Game) -> Option<u32> {
 }
 
 pub fn for_game(game: &Game, lang: Lang) -> Option<Achievements> {
-    let app_id = app_id_for(game)?;
-    load(app_id, lang)
+    if game.source == Source::Steam {
+        let app_id = app_id_for(game)?;
+        return load(app_id, lang);
+    }
+    local::for_game(game, lang)
 }
 
 pub fn load(app_id: u32, lang: Lang) -> Option<Achievements> {
@@ -303,6 +310,7 @@ pub fn load(app_id: u32, lang: Lang) -> Option<Achievements> {
                 unlocked_at: timed,
                 icon: icon_url(app_id, def.icon.as_deref()),
                 icon_gray: icon_url(app_id, def.icon_gray.as_deref()),
+                icon_path: None,
             }
         })
         .collect();
