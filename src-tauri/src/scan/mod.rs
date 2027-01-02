@@ -43,26 +43,94 @@ const SKIP_EXES: [&str; 12] = [
     "install",
 ];
 
-pub fn scan_all(cfg: &Config) -> Vec<Game> {
+const SCAN_WORKERS: usize = 2;
+
+#[derive(Clone, Copy)]
+enum ScanSource {
+    Steam,
+    Epic,
+    Heroic,
+    Hydra,
+    Desktop,
+    Emulation,
+}
+
+fn scan_source(source: ScanSource, cfg: &Config) -> Vec<Game> {
     let mut games = Vec::new();
+    match source {
+        ScanSource::Steam => steam::scan(&mut games),
+        ScanSource::Epic => epic::scan(&mut games),
+        ScanSource::Heroic => heroic::scan(&mut games),
+        ScanSource::Hydra => hydra::scan(&mut games),
+        // El launcher «Escritorio» cubre los accesos .desktop y las carpetas vigiladas.
+        ScanSource::Desktop => {
+            desktop::scan(&mut games);
+            folders::scan(&cfg.watched_folders, &mut games);
+        }
+        ScanSource::Emulation => games = emulation::scan(cfg),
+    }
+    games
+}
+
+pub fn scan_all(cfg: &Config) -> Vec<Game> {
+    let mut sources = Vec::new();
     if cfg.scan_steam {
-        steam::scan(&mut games);
+        sources.push(ScanSource::Steam);
     }
     if cfg.scan_epic {
-        epic::scan(&mut games);
+        sources.push(ScanSource::Epic);
     }
     if cfg.scan_heroic {
-        heroic::scan(&mut games);
+        sources.push(ScanSource::Heroic);
     }
     if cfg.scan_hydra {
-        hydra::scan(&mut games);
+        sources.push(ScanSource::Hydra);
     }
-    // El launcher «Escritorio» cubre los accesos .desktop y las carpetas vigiladas.
     if cfg.scan_desktop {
-        desktop::scan(&mut games);
-        folders::scan(&cfg.watched_folders, &mut games);
+        sources.push(ScanSource::Desktop);
     }
-    games.extend(emulation::scan(cfg));
+    sources.push(ScanSource::Emulation);
+
+    let workers = sources.len().min(SCAN_WORKERS);
+    let batches: Vec<Vec<Game>> = if workers <= 1 {
+        sources
+            .iter()
+            .map(|source| scan_source(*source, cfg))
+            .collect()
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut slots: Vec<Option<Vec<Game>>> = (0..sources.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut batches = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(source) = sources.get(index) else {
+                                break;
+                            };
+                            batches.push((index, scan_source(*source, cfg)));
+                        }
+                        batches
+                    })
+                })
+                .collect();
+            for handle in handles {
+                if let Ok(batches) = handle.join() {
+                    for (index, games) in batches {
+                        slots[index] = Some(games);
+                    }
+                }
+            }
+        });
+        slots.into_iter().map(Option::unwrap_or_default).collect()
+    };
+
+    let mut games = Vec::new();
+    for batch in batches {
+        games.extend(batch);
+    }
 
     // Un mismo juego puede llegar por launcher y por carpeta vigilada: se
     // conserva el primero (más metadatos) y se descarta el resto.
