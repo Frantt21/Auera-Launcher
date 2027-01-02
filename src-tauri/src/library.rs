@@ -1,8 +1,25 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use crate::db::{Database, GameQuery};
-use crate::model::{unix_millis, Game, Source};
+use crate::model::{same_game_identity, unix_millis, Game, Source};
+
+/// Refresca solo las rutas que aporta un escaneo. El prefijo existente se
+/// conserva tal cual; únicamente se rellena cuando el juego no tiene uno.
+fn refresh_scanned_paths(existing: &mut Game, fresh: &Game) {
+    if !existing.manual_exe {
+        let fallback = existing.executable.clone().filter(|path| path.is_file());
+        existing.executable = fresh.executable.clone().or(fallback);
+    }
+    existing.install_dir = fresh.install_dir.clone();
+    if existing.prefix.is_none() {
+        existing.prefix = fresh.prefix.clone();
+        if fresh.proton.is_some() || existing.proton.is_none() {
+            existing.proton = fresh.proton.clone().or_else(|| existing.proton.clone());
+        }
+    } else if existing.proton.is_none() {
+        existing.proton = fresh.proton.clone();
+    }
+}
 
 pub struct Library {
     pub games: Vec<Game>,
@@ -77,80 +94,70 @@ impl Library {
     /// Fusiona un escaneo con la biblioteca existente conservando los ajustes manuales.
     pub fn merge(&mut self, scanned: Vec<Game>) -> usize {
         self.games.retain(|game| !game.is_emulator_application());
-        let fresh_dirs: Vec<PathBuf> = scanned
-            .iter()
-            .map(|game| game.install_dir.clone())
-            .collect();
         self.games.retain(|existing| {
             if !existing.id.starts_with("folder:") {
                 return true;
             }
-            !fresh_dirs
+            if scanned
                 .iter()
-                .any(|dir| dir.starts_with(&existing.install_dir))
+                .any(|fresh| fresh.install_dir == existing.install_dir && same_game_identity(existing, fresh))
+            {
+                return true;
+            }
+            !scanned.iter().any(|fresh| {
+                fresh.install_dir == existing.install_dir
+                    || fresh.install_dir.starts_with(&existing.install_dir)
+            })
         });
 
         let mut added = 0;
         let mut deleted_changed = false;
         for fresh in scanned {
-            match self.games.iter_mut().find(|g| g.id == fresh.id) {
-                Some(existing) => {
-                    if !existing.custom_title {
-                        existing.title = fresh.title;
-                    }
-                    if !existing.manual_exe {
-                        existing.executable = fresh.executable.clone().or_else(|| {
-                            existing
-                                .executable
-                                .clone()
-                                .filter(|path| path.is_file())
-                        });
-                    }
-                    existing.install_dir = fresh.install_dir;
-                    if !existing.platform_locked {
-                        existing.platform = fresh.platform;
-                    }
-                    let prefix_valid = existing
-                        .prefix
-                        .as_ref()
-                        .map(|path| {
-                            crate::prefix::expand(&path.to_string_lossy()).is_dir()
-                        })
-                        .unwrap_or(false);
-                    if !prefix_valid {
-                        existing.prefix = fresh.prefix.clone();
-                        if fresh.proton.is_some() || existing.proton.is_none() {
-                            existing.proton = fresh.proton.clone().or(existing.proton.clone());
+            let existing_index = self
+                .games
+                .iter()
+                .position(|g| g.id == fresh.id)
+                .or_else(|| self.games.iter().position(|g| same_game_identity(g, &fresh)));
+            match existing_index {
+                Some(index) => {
+                    let existing = &mut self.games[index];
+                    if existing.id == fresh.id {
+                        if !existing.custom_title {
+                            existing.title = fresh.title.clone();
                         }
-                    } else if existing.proton.is_none() {
-                        existing.proton = fresh.proton;
-                    }
-                    if fresh.size_bytes.is_some() {
-                        existing.size_bytes = fresh.size_bytes;
-                    }
-                    if fresh.playtime_min > existing.playtime_min {
-                        existing.playtime_min = fresh.playtime_min;
-                    }
-                    if fresh.last_played > existing.last_played {
-                        existing.last_played = fresh.last_played;
-                    }
-                    if existing.app_id.is_none() {
-                        existing.app_id = fresh.app_id;
-                    }
-                    if fresh.source == Source::Emulation {
-                        existing.emulator = fresh.emulator;
-                        if fresh.console.is_some() {
-                            existing.console = fresh.console.clone();
+                        if !existing.platform_locked {
+                            existing.platform = fresh.platform;
                         }
-                        let has_cover = existing
-                            .art
-                            .cover
-                            .as_ref()
-                            .map(|path| path.is_file())
-                            .unwrap_or(false);
-                        if !has_cover {
-                            existing.art.cover = fresh.art.cover.clone();
+                        refresh_scanned_paths(existing, &fresh);
+                        if fresh.size_bytes.is_some() {
+                            existing.size_bytes = fresh.size_bytes;
                         }
+                        if fresh.playtime_min > existing.playtime_min {
+                            existing.playtime_min = fresh.playtime_min;
+                        }
+                        if fresh.last_played > existing.last_played {
+                            existing.last_played = fresh.last_played;
+                        }
+                        if existing.app_id.is_none() {
+                            existing.app_id = fresh.app_id;
+                        }
+                        if fresh.source == Source::Emulation {
+                            existing.emulator = fresh.emulator;
+                            if fresh.console.is_some() {
+                                existing.console = fresh.console.clone();
+                            }
+                            let has_cover = existing
+                                .art
+                                .cover
+                                .as_ref()
+                                .map(|path| path.is_file())
+                                .unwrap_or(false);
+                            if !has_cover {
+                                existing.art.cover = fresh.art.cover.clone();
+                            }
+                        }
+                    } else {
+                        refresh_scanned_paths(existing, &fresh);
                     }
                 }
                 None => {
@@ -186,6 +193,7 @@ mod tests {
     use super::*;
     use crate::db::Database;
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn game(value: serde_json::Value) -> Game {
         serde_json::from_value(value).unwrap()
@@ -256,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_descarta_ejecutable_y_prefijo_obsoletos() {
+    fn merge_descarta_ejecutable_obsoleto_y_conserva_prefijo_existente() {
         let stale = game(json!({
             "id": "steam:413150",
             "title": "Stardew Valley",
@@ -288,7 +296,7 @@ mod tests {
         let game = &library.games[0];
         assert_eq!(game.executable, None);
         assert_eq!(game.platform, crate::model::Platform::Linux);
-        assert_eq!(game.prefix, None);
+        assert_eq!(game.prefix, Some(PathBuf::from("/tmp/auera-no-existe/pfx")));
     }
 
     #[test]
@@ -369,4 +377,145 @@ mod tests {
         assert!(library.games[0].custom_title);
     }
 
+    #[test]
+    fn merge_por_titulo_refresca_rutas_sin_duplicar_y_conserva_prefijo() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db);
+        let mut existing = Game::new(
+            "manual:juego-viejo".into(),
+            "Mi Juego: Duplicado".into(),
+            Source::Manual,
+            "/tmp/auera-viejo".into(),
+        );
+        existing.custom_title = true;
+        existing.favorite = true;
+        existing.playtime_min = 300;
+        existing.executable = Some(PathBuf::from("/tmp/auera-viejo/viejo.exe"));
+        existing.prefix = Some(PathBuf::from("/prefijos/existente"));
+        existing.proton = Some("GE-Proton-1".into());
+        library.games.push(existing);
+
+        let fresh = game(json!({
+            "id": "steam:12345",
+            "title": "mi juego duplicado",
+            "source": "steam",
+            "app_id": 12345,
+            "executable": "/tmp/auera-nuevo/nuevo.exe",
+            "install_dir": "/tmp/auera-nuevo",
+            "platform": "windows",
+            "prefix": "/prefijos/nuevo",
+            "proton": "GE-Proton-2",
+            "playtime_min": 999
+        }));
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        assert_eq!(library.games.len(), 1);
+        let game = &library.games[0];
+        assert_eq!(game.id, "manual:juego-viejo");
+        assert_eq!(game.title, "Mi Juego: Duplicado");
+        assert!(game.custom_title);
+        assert!(game.favorite);
+        assert_eq!(game.playtime_min, 300);
+        assert_eq!(game.source, Source::Manual);
+        assert_eq!(game.app_id, None);
+        assert_eq!(game.platform, crate::model::Platform::Linux);
+        assert_eq!(game.executable, Some(PathBuf::from("/tmp/auera-nuevo/nuevo.exe")));
+        assert_eq!(game.install_dir, PathBuf::from("/tmp/auera-nuevo"));
+        assert_eq!(game.prefix, Some(PathBuf::from("/prefijos/existente")));
+        assert_eq!(game.proton.as_deref(), Some("GE-Proton-1"));
+    }
+
+    #[test]
+    fn merge_por_titulo_coloca_prefijo_si_falta() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db);
+        let mut existing = Game::new(
+            "folder:viejoid".into(),
+            "Juego Compartido".into(),
+            Source::Manual,
+            "/tmp/auera-viejo".into(),
+        );
+        existing.executable = Some(PathBuf::from("/tmp/auera-viejo/viejo.exe"));
+        library.games.push(existing);
+
+        let fresh = game(json!({
+            "id": "steam:777",
+            "title": "Juego Compartido",
+            "source": "steam",
+            "executable": "/tmp/auera-nuevo/nuevo.exe",
+            "install_dir": "/tmp/auera-nuevo",
+            "platform": "windows",
+            "prefix": "/prefijos/nuevo",
+            "proton": "GE-Proton-2"
+        }));
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        assert_eq!(library.games.len(), 1);
+        let game = &library.games[0];
+        assert_eq!(game.id, "folder:viejoid");
+        assert_eq!(game.executable, Some(PathBuf::from("/tmp/auera-nuevo/nuevo.exe")));
+        assert_eq!(game.install_dir, PathBuf::from("/tmp/auera-nuevo"));
+        assert_eq!(game.prefix, Some(PathBuf::from("/prefijos/nuevo")));
+        assert_eq!(game.proton.as_deref(), Some("GE-Proton-2"));
+    }
+
+    #[test]
+    fn merge_por_titulo_respeta_ejecutable_manual() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db);
+        let mut existing = Game::new(
+            "manual:juego-manual".into(),
+            "Juego Manual".into(),
+            Source::Manual,
+            "/tmp/auera-viejo".into(),
+        );
+        existing.manual_exe = true;
+        existing.executable = Some(PathBuf::from("/tmp/auera-viejo/manual.exe"));
+        library.games.push(existing);
+
+        let fresh = game(json!({
+            "id": "steam:888",
+            "title": "Juego Manual",
+            "source": "steam",
+            "executable": "/tmp/auera-nuevo/nuevo.exe",
+            "install_dir": "/tmp/auera-nuevo",
+            "platform": "windows"
+        }));
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        let game = &library.games[0];
+        assert_eq!(game.executable, Some(PathBuf::from("/tmp/auera-viejo/manual.exe")));
+        assert_eq!(game.install_dir, PathBuf::from("/tmp/auera-nuevo"));
+    }
+
+    #[test]
+    fn merge_conserva_juego_folder_si_coincide_titulo_y_carpeta() {
+        let db = Database::open_memory().unwrap();
+        let mut library = Library::load(db);
+        let mut existing = Game::new(
+            "folder:juego".into(),
+            "Mismo Juego".into(),
+            Source::Manual,
+            "/tmp/auera-mismo".into(),
+        );
+        existing.executable = Some(PathBuf::from("/tmp/auera-mismo/viejo.exe"));
+        library.games.push(existing);
+
+        let fresh = game(json!({
+            "id": "steam:999",
+            "title": "Mismo Juego",
+            "source": "steam",
+            "executable": "/tmp/auera-mismo/nuevo.exe",
+            "install_dir": "/tmp/auera-mismo",
+            "platform": "windows"
+        }));
+
+        assert_eq!(library.merge(vec![fresh]), 0);
+        assert_eq!(library.games.len(), 1);
+        assert_eq!(library.games[0].id, "folder:juego");
+        assert_eq!(
+            library.games[0].executable,
+            Some(PathBuf::from("/tmp/auera-mismo/nuevo.exe"))
+        );
+    }
 }

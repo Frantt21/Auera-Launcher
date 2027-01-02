@@ -2783,10 +2783,7 @@ pub fn start_prefix_scan(app: AppHandle) {
     let pending: Vec<Game> = service
         .games()
         .into_iter()
-        .filter(|g| {
-            g.may_use_prefix()
-                && (g.prefix.is_none() || g.prefix.as_ref().map(|p| !p.exists()).unwrap_or(true))
-        })
+        .filter(|g| g.may_use_prefix() && g.prefix.is_none())
         .collect();
     if pending.is_empty() {
         return;
@@ -2805,8 +2802,7 @@ pub fn start_prefix_scan(app: AppHandle) {
                 let service = app2.state::<Service>();
                 let mut lib = service.library.lock().unwrap();
                 if let Some(stored) = lib.get_mut(&game.id) {
-                    let exists = stored.prefix.as_ref().map(|p| p.exists()).unwrap_or(false);
-                    if !exists {
+                    if stored.prefix.is_none() {
                         stored.prefix = Some(prefix);
                         if let Some(label) = proton {
                             if let Some(p) = prefix::best_proton(&service.protons, &label) {

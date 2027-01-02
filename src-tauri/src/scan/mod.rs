@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::model::{Game, Platform};
+use crate::model::{title_key, Game, Platform};
 
 const SKIP_DIRS: [&str; 13] = [
     "redist",
@@ -68,6 +68,7 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
     // conserva el primero (más metadatos) y se descarta el resto.
     let mut seen_dirs = HashSet::new();
     let mut seen_exes = HashSet::new();
+    let mut seen_titles = HashSet::new();
     games.retain(|g| {
         if g.source == crate::model::Source::Emulation {
             // Varios ISOs pueden compartir carpeta: solo se deduplica por ejecutable.
@@ -77,12 +78,14 @@ pub fn scan_all(cfg: &Config) -> Vec<Game> {
                 .map(|exe| seen_exes.insert(exe.clone()))
                 .unwrap_or(true);
         }
+        let key = title_key(&g.title);
         seen_dirs.insert(g.install_dir.clone())
             && g
                 .executable
                 .as_ref()
                 .map(|exe| seen_exes.insert(exe.clone()))
                 .unwrap_or(true)
+            && (key.is_empty() || seen_titles.insert(key))
     });
     games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
     games

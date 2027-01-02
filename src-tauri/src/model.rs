@@ -245,6 +245,44 @@ impl Art {
     }
 }
 
+/// Clave de comparación de títulos: ignora mayúsculas, espacios, signos y
+/// tildes, de modo que "Juego1" y "Juego 1" se consideren el mismo juego.
+pub fn title_key(title: &str) -> String {
+    title
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .filter_map(|c| {
+            let folded = match c {
+                'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
+                'é' | 'è' | 'ë' | 'ê' => 'e',
+                'í' | 'ì' | 'ï' | 'î' => 'i',
+                'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+                'ú' | 'ù' | 'ü' | 'û' => 'u',
+                'ñ' => 'n',
+                'ç' => 'c',
+                _ => c,
+            };
+            folded.is_alphanumeric().then_some(folded)
+        })
+        .collect()
+}
+
+pub fn titles_match(a: &str, b: &str) -> bool {
+    let key = title_key(a);
+    !key.is_empty() && key == title_key(b)
+}
+
+/// Misma identidad de juego aunque cambie la fuente o el id del escaneo.
+pub fn same_game_identity(a: &Game, b: &Game) -> bool {
+    if titles_match(&a.title, &b.title) {
+        return true;
+    }
+    a.source == Source::Steam
+        && b.source == Source::Steam
+        && a.app_id.is_some()
+        && a.app_id == b.app_id
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
@@ -658,4 +696,13 @@ mod tests {
         assert_eq!(game.bg_zoom, 1.0);
         assert!(!game.banner_background);
     }
+    #[test]
+    fn normaliza_titulos_para_compararlos() {
+        assert_eq!(title_key("Juego1"), title_key("Juego 1"));
+        assert_eq!(title_key("Juego  1"), title_key("¡JUEGO-1!"));
+        assert_eq!(title_key("Pokémon: Edición"), title_key("pokemon edicion"));
+        assert!(titles_match("Juego1", "Juego 1"));
+        assert!(!titles_match("Juego 1", "Juego 2"));
+    }
+
 }
