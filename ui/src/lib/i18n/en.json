@@ -132,7 +132,7 @@
     "search": "Search",
     "closeSearch": "Close search",
     "settings": "Settings",
-    "console": "Console mode",
+    "console": "Console",
     "profile": "Profile",
     "inGameTitle": "In game: {name}",
     "lastSessionTitle": "Last session: {name} · {time}",
@@ -146,7 +146,6 @@
     "searchPlaceholder": "Search...",
     "source": "Source",
     "platform": "Platform",
-    "console": "Console",
     "sortRecent": "Recent",
     "sortName": "Name",
     "sortPlaytime": "Time",
@@ -156,7 +155,8 @@
     "sourceFolders": "Folders",
     "sourceEmulation": "Emulation",
     "platformAll": "All",
-    "favoritesOnly": "Favorites only"
+    "favoritesOnly": "Favorites only",
+    "creatingPrefixTitle": "Creating prefix for «{name}»"
   },
   "rail": {
     "home": "Home"
@@ -201,7 +201,7 @@
       "loading": "Reading achievements…",
       "error": "Could not read achievements.",
       "retry": "Retry",
-      "empty": "This game has no Steam achievements available.",
+      "empty": "This game has no achievements available.",
       "progress": "{unlocked} of {total} unlocked",
       "progressLabel": "Achievement progress",
       "hidden": "Hidden achievement",
@@ -273,7 +273,10 @@
     "galleryLabel": "Screenshots of {name}",
     "launchFailed": "Launch failed",
     "retry": "Retry",
-    "manageVersions": "Manage versions"
+    "manageVersions": "Manage versions",
+    "creatingPrefix": "Creating prefix…",
+    "prefixExists": "A prefix is already detected",
+    "prefixExistsHint": "A prefix already exists for this game. Delete it if you want to create a new one."
   },
   "background": {
     "noBackground": "This game has no background",
@@ -602,6 +605,8 @@
     "captureHint": "The button hides the menu, captures the game and saves the image. You can also press F10 while playing.",
     "saving": "Saving changes…",
     "saved": "Changes saved",
-    "liveHint": "Changes apply instantly"
+    "liveHint": "Changes apply instantly",
+    "achievementsHeading": "Achievements",
+    "achievementsIntro": "Achievement progress for this game, updated while you play."
   }
 }

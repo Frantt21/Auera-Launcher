@@ -7,6 +7,7 @@
   import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import MinecraftPanel from "./MinecraftPanel.svelte";
+  import OverlayAchievementsPanel from "./OverlayAchievementsPanel.svelte";
   import OverlayScreenshotsPanel from "./OverlayScreenshotsPanel.svelte";
   import OverlaySettingsPanel from "./OverlaySettingsPanel.svelte";
   import ScreenshotGallery from "./ScreenshotGallery.svelte";
@@ -83,12 +84,14 @@
   $: size = game.size_bytes ? `${(game.size_bytes / 1073741824).toFixed(1)} GB` : "—";
   $: isMinecraft = game.source === "minecraft";
   $: isEmulation = game.source === "emulation";
+  $: hasAchievements = !isMinecraft && !isEmulation;
 
   $: if (opened !== lastOpen) {
     lastOpen = opened;
     if (opened) {
       if (overlayMode) {
-        tab = startTab === "screenshots" ? "screenshots" : "overlay";
+        const overlayTabs = ["overlay", "screenshots", ...(hasAchievements ? ["achievements"] : [])];
+        tab = overlayTabs.includes(startTab) ? startTab : "overlay";
       } else {
         const mc = game.source === "minecraft";
         const emulation = game.source === "emulation";
@@ -112,7 +115,10 @@
     }
   }
 
-  $: if (overlayMode && tab !== "overlay" && tab !== "screenshots") tab = "overlay";
+  $: if (overlayMode) {
+    const overlayTabs = ["overlay", "screenshots", ...(hasAchievements ? ["achievements"] : [])];
+    if (!overlayTabs.includes(tab)) tab = "overlay";
+  }
   $: if (!overlayMode && !linux && tab === "compat") tab = "files";
 
   // Resultados de arte de Steam y SteamGridDB, por tandas.
@@ -285,9 +291,19 @@
     onChanged();
   }
 
+  let prefixBusy = false;
+
   async function createPrefix() {
-    await invoke("create_prefix", { id: game.id, protonLabel: game.proton ?? "" });
-    onChanged();
+    if (prefixBusy || game.prefix) return;
+    prefixBusy = true;
+    try {
+      await invoke("create_prefix", { id: game.id, protonLabel: game.proton ?? "" });
+      onChanged();
+    } catch (error) {
+      onToast(String(error));
+    } finally {
+      prefixBusy = false;
+    }
   }
 
   async function openFolder() {
@@ -394,6 +410,12 @@
               <Icon name="monitor" size={16} />
               {$t("settings.tabScreenshots")}
             </button>
+            {#if hasAchievements}
+              <button class:active={tab === "achievements"} onclick={() => openTab("achievements")}>
+                <Icon name="trophy" size={16} />
+                {$t("overlayMenu.achievementsHeading")}
+              </button>
+            {/if}
             <button class:active={tab === "screenshots"} onclick={() => openTab("screenshots")}>
               <Icon name="camera" size={16} />
               {$t("detail.tabScreenshots")}
@@ -458,6 +480,8 @@
               saveState={overlaySaveState}
               onPatch={onOverlayPatch}
             />
+          {:else if overlayMode && tab === "achievements" && hasAchievements}
+            <OverlayAchievementsPanel {game} />
           {:else if overlayMode && tab === "screenshots"}
             <OverlayScreenshotsPanel
               cfg={overlayCfg}
@@ -491,11 +515,21 @@
               <div class="side-row">
                 <button class="ghost" onclick={pickPrefix}>{$t("detail.choose")}</button>
                 <button class="ghost" onclick={detectPrefix}>{$t("detail.detect")}</button>
-                <button class="ghost" onclick={createPrefix}>{$t("detail.create")}</button>
+                <button
+                  class="ghost"
+                  onclick={createPrefix}
+                  disabled={prefixBusy || Boolean(game.prefix)}
+                  title={game.prefix ? $t("detail.prefixExists") : undefined}
+                >
+                  {$t("detail.create")}
+                </button>
                 <button class="ghost mc-remove" onclick={() => clearField("prefix")} disabled={!game.prefix}>
                   {$t("common.delete")}
                 </button>
               </div>
+              {#if game.prefix}
+                <p class="side-hint">{$t("detail.prefixExistsHint")}</p>
+              {/if}
             </section>
 
             <section class="side-section">

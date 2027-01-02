@@ -1353,6 +1353,7 @@ mod tests {
                 unlocked_at: Some(1733685543),
                 icon: Some("https://example.test/icon.jpg".into()),
                 icon_gray: None,
+                icon_path: None,
             }],
         };
         db.save_achievements(&achievements).unwrap();

@@ -1782,6 +1782,12 @@ mod tests {
             hud_lines(true, None, false, None, HudLayout::Default),
             vec!["FPS --"]
         );
+        assert_eq!(
+            hud_lines(false, Some(144), true, Some(usage), HudLayout::Default),
+            vec!["CPU 37%   RAM 2.0 GB"]
+        );
+        assert!(hud_lines(false, Some(144), false, Some(usage), HudLayout::Default).is_empty());
+        assert!(hud_lines(false, None, false, None, HudLayout::Row).is_empty());
         assert_eq!(format_bytes(512 * 1024 * 1024), "512 MB");
     }
 

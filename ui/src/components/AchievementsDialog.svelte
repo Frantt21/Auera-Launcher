@@ -1,5 +1,7 @@
 <script>
+  import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { locale, t } from "../lib/i18n";
   import Icon from "./Icon.svelte";
   import Spinner from "./Spinner.svelte";
@@ -26,17 +28,38 @@
   }
   $: if (!open) loadedId = null;
 
-  async function load() {
-    busy = true;
-    error = "";
+  async function load(silent = false) {
+    const id = game.id;
+    if (!silent) {
+      busy = true;
+      error = "";
+    }
     try {
-      data = await invoke("game_achievements", { id: game.id });
+      const next = await invoke("game_achievements", { id });
+      if (game?.id !== id) return;
+      data = next;
+      error = "";
     } catch (e) {
-      error = String(e);
+      if (!silent) error = String(e);
     } finally {
-      busy = false;
+      if (game?.id === id) busy = false;
     }
   }
+
+  onMount(() => {
+    let alive = true;
+    let stop = null;
+    listen("achievements-updated", (event) => {
+      if (open && game?.id === event.payload) load(true);
+    }).then((unlisten) => {
+      if (alive) stop = unlisten;
+      else unlisten();
+    }).catch(() => {});
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  });
 
   function iconOf(item) {
     return item.unlocked ? item.icon ?? item.icon_gray : item.icon_gray ?? item.icon;

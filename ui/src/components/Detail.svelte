@@ -188,8 +188,8 @@
   $: otherRunning = running && !isRunning ? running : null;
   $: isMinecraft = game.source === "minecraft";
   $: isEmulation = game.source === "emulation";
-  $: isSteam = game.source === "steam";
-  $: if (!isSteam) achievementsOpen = false;
+  $: hasAchievements = !isMinecraft && !isEmulation;
+  $: if (!hasAchievements) achievementsOpen = false;
   $: selectedVersion = mc?.selected ?? mc?.settings?.version ?? null;
   $: if (isMinecraft && !mc && !mcLoading) loadMinecraft();
   $: if (!isMinecraft) {
@@ -329,7 +329,9 @@
           {#if busy || (isRunning && (running.launching || stopping))}<Spinner size={16} />{/if}
           {isRunning
             ? running.launching
-              ? $t("detail.launching")
+              ? running.creating_prefix
+                ? $t("detail.creatingPrefix")
+                : $t("detail.launching")
               : stopping
                 ? $t("detail.stopping")
                 : $t("detail.closeGame")
@@ -348,7 +350,7 @@
           </button>
         {/if}
       </div>
-      {#if isSteam}
+      {#if hasAchievements}
         <button
           class="detail-options detail-trophy"
           onclick={() => (achievementsOpen = true)}
@@ -519,4 +521,4 @@
   {onAdjustBackground}
 />
 
-<AchievementsDialog {game} open={achievementsOpen && isSteam} onClose={() => (achievementsOpen = false)} />
+<AchievementsDialog {game} open={achievementsOpen && hasAchievements} onClose={() => (achievementsOpen = false)} />
