@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
@@ -72,6 +73,7 @@ impl Plan {
         let (program, args) = self.command();
         let mut command = Command::new(program);
         command.args(args).current_dir(&self.cwd);
+        scrub_appimage_env(&mut command);
         if is_external(self.kind) {
             scrub_external_env(&mut command);
         }
@@ -103,6 +105,76 @@ impl Plan {
 
 fn is_external(kind: PlanKind) -> bool {
     matches!(kind, PlanKind::SteamUri | PlanKind::EpicUri)
+}
+
+const APPIMAGE_ENV_VARS: [&str; 4] = ["APPIMAGE", "APPDIR", "OWD", "ARGV0"];
+const APPIMAGE_PATH_VARS: [&str; 9] = [
+    "LD_LIBRARY_PATH",
+    "PATH",
+    "XDG_DATA_DIRS",
+    "GTK_PATH",
+    "QT_PLUGIN_PATH",
+    "GI_TYPELIB_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "PYTHONPATH",
+];
+const APPIMAGE_FILE_VARS: [&str; 4] = [
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_IM_MODULE_FILE",
+    "VSSCRIPT_PATH",
+];
+
+fn appimage_list_clean(value: &OsStr, appdir: &Path) -> Option<OsString> {
+    let kept: Vec<PathBuf> = std::env::split_paths(value)
+        .filter(|entry| !entry.starts_with(appdir))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    std::env::join_paths(kept).ok()
+}
+
+fn appimage_file_clean(value: &OsStr, appdir: &Path) -> Option<OsString> {
+    (!Path::new(value).starts_with(appdir)).then(|| value.to_os_string())
+}
+
+/// Al lanzar otro AppImage o un juego nativo desde Auera, no se debe heredar
+/// el entorno que el runtime de AppImage añadió para el propio Auera: en
+/// especial `LD_LIBRARY_PATH`, que apunta a las librerías montadas de Auera y
+/// hace que Dolphin/PCSX2 carguen versiones incompatibles y terminen en SIGSEGV.
+fn scrub_appimage_env(command: &mut Command) {
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    scrub_appimage_env_with(command, appdir.as_deref());
+}
+
+fn scrub_appimage_env_with(command: &mut Command, appdir: Option<&Path>) {
+    let Some(appdir) = appdir else {
+        return;
+    };
+    for key in APPIMAGE_ENV_VARS {
+        command.env_remove(key);
+    }
+    for key in APPIMAGE_PATH_VARS {
+        if let Some(value) = std::env::var_os(key) {
+            match appimage_list_clean(&value, appdir) {
+                Some(clean) => {
+                    command.env(key, clean);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
+    }
+    for key in APPIMAGE_FILE_VARS {
+        if let Some(value) = std::env::var_os(key) {
+            if appimage_file_clean(&value, appdir).is_none() {
+                command.env_remove(key);
+            }
+        }
+    }
 }
 
 fn scrub_external_env(command: &mut Command) {
@@ -964,6 +1036,42 @@ mod tests {
             let (program, args) = plan.command();
             assert_eq!(program, PathBuf::from("/bin/true"));
             assert!(args.is_empty());
+        }
+    }
+
+    #[test]
+    fn entorno_appimage_limpia_rutas_del_montaje() {
+        let appdir = Path::new("/tmp/.mount_AueraTest");
+        let mixed = OsStr::new(
+            "/tmp/.mount_AueraTest/usr/lib:/usr/lib:/tmp/.mount_AueraTest/lib:/usr/local/lib",
+        );
+        assert_eq!(
+            appimage_list_clean(mixed, appdir),
+            Some(OsString::from("/usr/lib:/usr/local/lib"))
+        );
+        let only_mount = OsStr::new("/tmp/.mount_AueraTest/usr/lib:/tmp/.mount_AueraTest/lib");
+        assert_eq!(appimage_list_clean(only_mount, appdir), None);
+        assert_eq!(
+            appimage_file_clean(OsStr::new("/tmp/.mount_AueraTest//usr/share"), appdir),
+            None
+        );
+        assert_eq!(
+            appimage_file_clean(OsStr::new("/usr/share"), appdir),
+            Some(OsString::from("/usr/share"))
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn lanzamiento_no_hereda_variables_del_runtime_appimage() {
+        let mut command = Command::new("/bin/true");
+        scrub_appimage_env_with(&mut command, Some(Path::new("/tmp/.mount_AueraTest")));
+        let envs: Vec<_> = command.get_envs().collect();
+        for key in APPIMAGE_ENV_VARS {
+            assert!(
+                envs.iter().any(|(name, value)| *name == key && value.is_none()),
+                "no se limpió {key}"
+            );
         }
     }
 
